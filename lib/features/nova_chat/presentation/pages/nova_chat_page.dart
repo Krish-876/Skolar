@@ -62,10 +62,17 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
     final hasUserMessage = chatState.messages.any(
       (m) => m.role == MessageRole.user,
     );
+    final canPop = Navigator.of(context).canPop();
+    final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final inShell = !canPop;
+    final navBarOffset = (inShell && !isKeyboardOpen)
+        ? (76.0 + MediaQuery.of(context).padding.bottom)
+        : 0.0;
     final topPadding = MediaQuery.of(context).padding.top + 64;
     final bottomPadding =
         (chatState.suggestions.isNotEmpty ? 120.0 : 72.0) +
-        MediaQuery.of(context).padding.bottom;
+        MediaQuery.of(context).padding.bottom +
+        navBarOffset;
 
     // Scroll to bottom whenever messages list grows or thinking state updates
     ref.listen(novaChatProvider, (previous, next) {
@@ -117,7 +124,14 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
           ),
 
           // 2. Full-bleed Scrollable Chat Stream (leaks under top and bottom frosted bars)
-          if (hasUserMessage)
+          if (chatState.isSignedOut)
+            const Center(
+              child: Text(
+                'Please sign in again to use Nova.',
+                style: TextStyle(color: Colors.white70, fontSize: 16),
+              ),
+            )
+          else if (hasUserMessage)
             ListView.builder(
               controller: _scrollCtrl,
               padding: EdgeInsets.only(
@@ -160,44 +174,48 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
 
           // 4. Frosted Bottom Dock & Suggestions (Chat content leaks through)
           Positioned(
-            bottom: 0,
+            bottom: navBarOffset,
             left: 0,
             right: 0,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Suggestions Pills (Loads question into input dock on click)
-                // Hidden once a suggestion is picked (fills the textbox);
-                // reappear only once the textbox is emptied again.
-                if (chatState.suggestions.isNotEmpty && !_inputHasText)
-                  NovaQuickSuggestions(
-                    suggestions: chatState.suggestions,
-                    onSelectSuggestion: (suggestion) {
-                      final state = _inputDockKey.currentState;
-                      if (state != null) {
-                        (state as dynamic).setInputText(suggestion);
-                      } else {
-                        chatNotifier.sendMessage(suggestion);
-                      }
-                    },
-                  ),
+            child: chatState.isSignedOut
+                ? const SizedBox.shrink()
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Suggestions Pills (Loads question into input dock on click)
+                      // Hidden once a suggestion is picked (fills the textbox);
+                      // reappear only once the textbox is emptied again.
+                      if (chatState.suggestions.isNotEmpty && !_inputHasText)
+                        NovaQuickSuggestions(
+                          suggestions: chatState.suggestions,
+                          onSelectSuggestion: (suggestion) {
+                            final state = _inputDockKey.currentState;
+                            if (state != null) {
+                              (state as dynamic).setInputText(suggestion);
+                            } else {
+                              chatNotifier.sendMessage(suggestion);
+                            }
+                          },
+                        ),
 
-                // Frosted Input Dock
-                NovaChatInputDock(
-                  key: _inputDockKey,
-                  isThinking: chatState.isThinking,
-                  onSendMessage: (text) => chatNotifier.sendMessage(text),
-                  onFocusChanged: (hasFocus) {
-                    chatNotifier.setMascotState(
-                      hasFocus ? MascotState.watchingEmail : MascotState.idle,
-                    );
-                  },
-                  onHasTextChanged: (hasText) {
-                    setState(() => _inputHasText = hasText);
-                  },
-                ),
-              ],
-            ),
+                      // Frosted Input Dock
+                      NovaChatInputDock(
+                        key: _inputDockKey,
+                        isThinking: chatState.isThinking,
+                        onSendMessage: (text) => chatNotifier.sendMessage(text),
+                        onFocusChanged: (hasFocus) {
+                          chatNotifier.setMascotState(
+                            hasFocus
+                                ? MascotState.watchingEmail
+                                : MascotState.idle,
+                          );
+                        },
+                        onHasTextChanged: (hasText) {
+                          setState(() => _inputHasText = hasText);
+                        },
+                      ),
+                    ],
+                  ),
           ),
         ],
       ),

@@ -111,8 +111,8 @@ final generateQuestionProvider =
 
 // ---------------------------------------------------------------------------
 // Upload PYQ notifier
-// Now passes subjectId, campusId, uploadedBy through to the datasource so
-// the backend can populate uploaded_pdfs and questions with proper uuid refs.
+// Passes subjectId and campusId through so the backend can populate the
+// corresponding question-bank references. Identity comes from the auth token.
 // All new params are optional — existing call sites that don't supply them
 // continue to work unchanged.
 // ---------------------------------------------------------------------------
@@ -144,7 +144,6 @@ class UploadPyqNotifier extends AsyncNotifier<UploadResult?> {
           college: college,
           subjectId: subjectId,
           campusId: campusId ?? user.campusId,
-          uploadedBy: user.id,
           docType: docType ?? 'pyq',
         );
     state = result.fold(

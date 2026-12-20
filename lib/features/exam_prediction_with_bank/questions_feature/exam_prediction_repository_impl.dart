@@ -39,7 +39,6 @@ class ExamPredictionRepositoryImpl implements ExamPredictionRepository {
     required String college,
     String? subjectId,
     String? campusId,
-    String? uploadedBy,
     String? docType,
   }) async {
     try {
@@ -51,7 +50,6 @@ class ExamPredictionRepositoryImpl implements ExamPredictionRepository {
         college: college,
         subjectId: subjectId,
         campusId: campusId,
-        uploadedBy: uploadedBy,
         docType: docType,
       );
       return Right(dto.toDomain());
