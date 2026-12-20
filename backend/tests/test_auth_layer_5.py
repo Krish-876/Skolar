@@ -1,9 +1,10 @@
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
 
-from nova.services.chat_service import ask_nova
+from nova.services.chat_service import MAX_INPUT_CHARS, ask_nova
 from shared.privacy import PrivacyPolicyError, sanitize_for_external
 
 
@@ -93,3 +94,52 @@ def test_privacy_shield_handles_missing_and_null_values():
         "email": "[REDACTED]",
         "phone": "[REDACTED]",
     }
+
+
+def test_privacy_shield_adversarial_email_scan_is_linear():
+    adversarial = "a." * 10_000
+    start = time.perf_counter()
+    result = sanitize_for_external(adversarial)
+    elapsed = time.perf_counter() - start
+    assert result == adversarial
+    assert elapsed < 0.2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Explain rolling friction",
+        "Roll the dice",
+        "Registration for physics exam",
+    ],
+)
+def test_privacy_shield_does_not_redact_non_roll_phrases(text):
+    assert sanitize_for_external(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "My roll no: 24A71A0501",
+        "Roll number is CSE-2024-007",
+        "Registration no. 2024/CS/001",
+    ],
+)
+def test_privacy_shield_redacts_labelled_roll_numbers(text):
+    assert "[REDACTED_ROLL_NUMBER]" in sanitize_for_external(text)
+
+
+def test_ask_nova_rejects_oversized_input_before_sanitizing(monkeypatch):
+    groq = FakeGroq()
+    called = False
+
+    def _spy(payload):
+        nonlocal called
+        called = True
+        return payload
+
+    monkeypatch.setattr("nova.services.chat_service.sanitize_for_external", _spy)
+    with pytest.raises(ValueError, match="maximum length"):
+        ask_nova(groq, {}, "x" * (MAX_INPUT_CHARS + 1), [])
+    assert called is False
+    assert groq.messages is None

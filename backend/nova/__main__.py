@@ -44,7 +44,9 @@ def main() -> None:
             continue
         try:
             snapshot, _ = facts_state.get()
-            parsed = ask_nova(groq, snapshot.model_dump(), question, history, groq_backup, GROQ_MODEL)
+            parsed = ask_nova(
+                groq, snapshot.model_dump(mode="json"), question, history, groq_backup, GROQ_MODEL
+            )
             answer = parsed.response.message
         except Exception as e:
             logging.exception("ask_nova turn failed")

@@ -121,7 +121,12 @@ def _get_candidate_pool(
 
 def _build_messages(raw_text: str, candidate_pool: dict[str, SubjectCandidate]) -> list[dict]:
     candidate_payload = [
-        {"id": c.id, "name": c.name, "short_name": c.short_name} for c in candidate_pool.values()
+        {
+            "id": c.id,
+            "name": sanitize_for_external(c.name),
+            "short_name": sanitize_for_external(c.short_name),
+        }
+        for c in candidate_pool.values()
     ]
     return [
         {"role": "system", "content": _MATCH_INSTRUCTIONS},
@@ -129,7 +134,7 @@ def _build_messages(raw_text: str, candidate_pool: dict[str, SubjectCandidate]) 
             "role": "user",
             "content": (
                 f"Student typed: {sanitize_for_external(raw_text)!r}\n\n"
-                f"Candidates:\n{json.dumps(sanitize_for_external(candidate_payload))}"
+                f"Candidates:\n{json.dumps(candidate_payload)}"
             ),
         },
     ]

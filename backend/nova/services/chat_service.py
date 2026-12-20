@@ -18,6 +18,7 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 CEREBRAS_MODEL = "gpt-oss-120b"
 CEREBRAS_CONTEXT_CAP = 8192
 GROQ_TPM_CAP = 8000
+MAX_INPUT_CHARS = GROQ_TPM_CAP * 4
 
 STRUCTURED_FORMAT_INSTRUCTIONS = """
 You are Nova, an AI Academic Copilot.
@@ -299,6 +300,12 @@ def ask_nova(
     model: str = GROQ_MODEL,
     cerebras=None,
 ) -> ParsedChatResponse:
+    if len(question) > MAX_INPUT_CHARS:
+        raise ValueError(f"question exceeds maximum length of {MAX_INPUT_CHARS} characters")
+    for turn in history:
+        if len(turn.content) > MAX_INPUT_CHARS:
+            raise ValueError(f"history turn exceeds maximum length of {MAX_INPUT_CHARS} characters")
+
     messages = [
         {"role": "system", "content": NOVA_SYSTEM_PROMPT + "\n\n" + STRUCTURED_FORMAT_INSTRUCTIONS},
         _facts_message(full_snapshot),

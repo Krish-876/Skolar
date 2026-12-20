@@ -14,13 +14,18 @@ _DIRECT_IDENTIFIER_FIELDS = frozenset({
     "email", "email_address", "phone", "phone_number", "full_name",
     "roll_number", "roll_no", "student_roll_number", "user_id",
 })
-_EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
+_EMAIL_PATTERN = re.compile(
+    r"(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+    re.IGNORECASE,
+)
 _PHONE_PATTERN = re.compile(
     r"(?<!\d)(?:\+\d{1,3}[\s().-]*)?(?:\d[\s().-]*){10,}(?!\d)"
 )
 _ROLL_PATTERN = re.compile(
-    r"\b(?:roll(?:\s*number|\s*no\.?)?|registration(?:\s*number|\s*no\.?)?)"
-    r"\s*(?::|#|-|is|=)?\s*[A-Z0-9][A-Z0-9/-]{2,}\b", re.IGNORECASE,
+    r"\b(?:roll\b(?:\s+(?:number\b|no\b\.?))?|registration\b(?:\s+(?:number\b|no\b\.?))?)"
+    r"(?:\s*(?::|#|-|=|\bis\b)\s*|\s+|(?<=\.)\s*)"
+    r"(?=[A-Z0-9/-]*\d)[A-Z0-9][A-Z0-9/-]{2,}\b",
+    re.IGNORECASE,
 )
 
 
