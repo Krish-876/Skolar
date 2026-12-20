@@ -28,6 +28,20 @@ class SlidingWindowRateLimiter:
         self._clock = clock
         self._events: Dict[Tuple[str, str], Deque[float]] = {}
         self._lock = threading.Lock()
+        self._sweep_interval = max(self._limits.values(), key=lambda v: v[1])[1] if self._limits else 60.0
+        self._next_sweep = self._clock() + self._sweep_interval
+
+    def _sweep(self, now: float) -> None:
+        """Drop keys whose events have all left their window. Active keys
+        (any event still inside its window) are untouched, so quotas are
+        never reset. Caller holds the lock."""
+        for event_key in list(self._events):
+            events = self._events[event_key]
+            window = self._limits[event_key[0]][1]
+            if not events or events[-1] <= now - window:
+                del self._events[event_key]
+        self._sweep_interval = max((w for _, w in self._limits.values()), default=60.0)
+        self._next_sweep = now + self._sweep_interval
 
     @staticmethod
     def _validate_limits(
@@ -56,6 +70,8 @@ class SlidingWindowRateLimiter:
         event_key = (category, key)
 
         with self._lock:
+            if now >= self._next_sweep:
+                self._sweep(now)
             events = self._events.setdefault(event_key, deque())
             cutoff = now - window_seconds
             while events and events[0] <= cutoff:

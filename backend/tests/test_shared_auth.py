@@ -1,6 +1,9 @@
 """shared.auth: get_user-based verification, ownership, profile/roles, rate limits."""
 
+import base64
+import json
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -92,6 +95,12 @@ def client(fake):
     return TestClient(app)
 
 
+def make_exp_token(exp: float) -> str:
+    """Opaque 3-part token with an exp claim, built at runtime (no literal)."""
+    enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+    return ".".join([enc({"alg": "none"}), enc({"exp": exp}), "sig"])
+
+
 def bearer(tok):
     return {"Authorization": f"Bearer {tok}"}
 
@@ -109,18 +118,84 @@ def test_invalid_token_is_401(client):
 
 
 def test_valid_token_returns_uid_and_caches(client, fake):
+    tok = make_exp_token(time.time() + 3600)
+    fake.tokens[tok] = "user-a"
     for _ in range(3):
-        assert client.get("/uid", headers=bearer("tok-a")).json() == {"uid": "user-a"}
+        assert client.get("/uid", headers=bearer(tok)).json() == {"uid": "user-a"}
     assert fake.get_user_calls == 1
 
 
 def test_token_cache_expires(client, fake, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(auth, "_token_cache", auth._TTLCache(30.0, 1000, clock=lambda: clock[0]))
-    client.get("/uid", headers=bearer("tok-a"))
+    tok = make_exp_token(time.time() + 3600)
+    fake.tokens[tok] = "user-a"
+    client.get("/uid", headers=bearer(tok))
     clock[0] = 31.0
-    client.get("/uid", headers=bearer("tok-a"))
+    client.get("/uid", headers=bearer(tok))
     assert fake.get_user_calls == 2
+
+
+def test_cache_ttl_capped_at_token_expiry(client, fake, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(auth, "_token_cache", auth._TTLCache(30.0, 1000, clock=lambda: clock[0]))
+    tok = make_exp_token(time.time() + 5)  # expires well before the 30s TTL
+    fake.tokens[tok] = "user-a"
+    client.get("/uid", headers=bearer(tok))
+    clock[0] = 4.0
+    client.get("/uid", headers=bearer(tok))
+    assert fake.get_user_calls == 1  # still cached inside token lifetime
+    clock[0] = 6.0
+    client.get("/uid", headers=bearer(tok))
+    assert fake.get_user_calls == 2  # not served from cache past exp
+
+
+def test_token_without_readable_exp_is_not_cached(client, fake):
+    for _ in range(3):
+        client.get("/uid", headers=bearer("tok-a"))
+    assert fake.get_user_calls == 3
+
+
+def test_expired_token_exp_is_not_cached(client, fake):
+    tok = make_exp_token(time.time() - 10)
+    fake.tokens[tok] = "user-a"
+    client.get("/uid", headers=bearer(tok))
+    client.get("/uid", headers=bearer(tok))
+    assert fake.get_user_calls == 2
+
+
+def test_exp_is_never_trusted_for_auth(client):
+    # A well-formed unexpired token that get_user rejects is still 401.
+    assert client.get("/uid", headers=bearer(make_exp_token(time.time() + 3600))).status_code == 401
+
+
+def test_fresh_role_bypasses_profile_cache(client, fake):
+    client.get("/profile", headers=bearer("tok-a"))  # populate cache (student)
+    fake.profiles["user-a"]["role"] = "admin"
+    assert client.get("/profile", headers=bearer("tok-a")).json()["role"] == "student"  # stale
+    assert auth.get_fresh_role("user-a") == "admin"
+
+
+def test_get_auth_client_loads_dotenv_first(monkeypatch):
+    order = []
+    monkeypatch.setattr(auth, "load_dotenv", lambda *a, **k: (order.append("dotenv"), monkeypatch.setenv("SUPABASE_URL", "http://x"), monkeypatch.setenv("SUPABASE_KEY", "k")))
+    monkeypatch.setattr(auth, "create_client", lambda u, k: order.append(("client", u, k)) or "C")
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_KEY", raising=False)
+    auth.get_auth_client.cache_clear()
+    try:
+        assert auth.get_auth_client() == "C"
+    finally:
+        auth.get_auth_client.cache_clear()
+    assert order == ["dotenv", ("client", "http://x", "k")]
+
+
+def test_rate_limiter_reads_quota_env_lazily_after_dotenv(monkeypatch):
+    lim = auth._LazyRateLimiter()  # constructing it must not read env
+    monkeypatch.delenv("SKOLAR_RATE_LIMIT_GENERAL_REQUESTS", raising=False)
+    monkeypatch.setattr(auth, "load_dotenv", lambda *a, **k: monkeypatch.setenv("SKOLAR_RATE_LIMIT_GENERAL_REQUESTS", "1"))
+    assert lim.check("k", "general").allowed
+    assert not lim.check("k", "general").allowed  # quota of 1 came from "the .env"
 
 
 def test_token_cache_is_capped():

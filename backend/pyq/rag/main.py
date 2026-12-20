@@ -27,7 +27,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from shared.auth import get_current_profile, get_current_user_id, rate_limit
+from shared.auth import get_current_profile, get_current_user_id, get_fresh_role, rate_limit
 
 from .llm.extraction import ExamTypeUndeterminedError
 from .services.generate import run_generate, run_generate_mcq_batch, run_generate_open_batch
@@ -549,7 +549,8 @@ async def upload_pyq(
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     resolved_uploaded_by = profile["id"]
-    resolved_uploaded_as = _uploaded_as_from_role(profile.get("role"))
+    # Attribution uses the live DB role, not the (up to 60s stale) cached profile.
+    resolved_uploaded_as = _uploaded_as_from_role(get_fresh_role(resolved_uploaded_by))
 
     try:
         result = run_upload_pyq(

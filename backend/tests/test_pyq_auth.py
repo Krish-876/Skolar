@@ -169,6 +169,7 @@ def test_upload_ignores_spoofed_uploaded_by_and_derives_uploaded_as(
     clean_client, monkeypatch, profile, expected_uploaded_as
 ):
     _override_auth(profile)
+    monkeypatch.setattr(main_mod, "get_fresh_role", lambda uid: profile["role"])
     captured = {}
 
     def fake_upload(**kwargs):
@@ -491,3 +492,19 @@ def test_pyq_does_not_import_from_nova():
                     offenders.append(f"{path.relative_to(BACKEND_DIR)}: from {node.module} import ...")
 
     assert not offenders, f"PYQ must not import from nova: {offenders}"
+
+
+def test_upload_attribution_uses_fresh_role_not_cached_profile(clean_client, monkeypatch):
+    # Cached profile still says student, but the DB role is now admin.
+    _override_auth(_STUDENT_PROFILE)
+    monkeypatch.setattr(main_mod, "get_fresh_role", lambda uid: "admin")
+    captured = {}
+    monkeypatch.setattr(main_mod, "run_upload_pyq", lambda **kw: captured.update(kw) or {"added": 0, "new_questions": [], "pdf_id": "p"})
+    monkeypatch.setattr(main_mod, "load_bank_and_embeddings", lambda *a, **kw: ([{}], None))
+    resp = clean_client.post(
+        "/upload-pyq",
+        files={"file": ("paper.pdf", b"%PDF-1.4\nhello", "application/pdf")},
+        data={"subject": "OS", "paper_year": "2024", "exam_type": "midsem", "college": "BPHC"},
+    )
+    assert resp.status_code == 200
+    assert captured["uploaded_as"] == "admin"

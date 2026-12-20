@@ -7,7 +7,9 @@ from ``public.users.role`` - never from JWT claims.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -16,6 +18,7 @@ from collections.abc import Callable
 from functools import lru_cache
 from typing import Any
 
+from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import Client, create_client
@@ -53,7 +56,11 @@ class _TTLCache:
                 return None
             return value
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+        """Store ``value``; ``ttl`` can only shorten the default TTL."""
+        entry_ttl = self._ttl if ttl is None else min(self._ttl, ttl)
+        if entry_ttl <= 0:
+            return
         with self._lock:
             now = self._clock()
             if len(self._data) >= self._max and key not in self._data:
@@ -61,7 +68,7 @@ class _TTLCache:
                     del self._data[k]
                 while len(self._data) >= self._max:
                     del self._data[next(iter(self._data))]
-            self._data[key] = (now + self._ttl, value)
+            self._data[key] = (now + entry_ttl, value)
 
     def clear(self) -> None:
         with self._lock:
@@ -82,11 +89,29 @@ def clear_auth_caches() -> None:
 def get_auth_client() -> Client:
     """Lazily built service-role client used for token verification and the
     profile lookup. Tests patch this function."""
+    load_dotenv()  # credentials may live only in .env (existing env vars win)
     url = os.environ.get("SUPABASE_URL")
     key = os.environ.get("SUPABASE_KEY")
     if not url or not key:
         raise RuntimeError("SUPABASE_URL and SUPABASE_KEY must be set.")
     return create_client(url, key)
+
+
+def _token_remaining_seconds(token: str) -> float:
+    """Seconds until the token's ``exp``, read from the UNVERIFIED payload.
+
+    Used only to shorten a cache TTL, never to trust the token (that is
+    ``get_user``'s job). Returns 0 when exp cannot be read, so such tokens
+    are not cached."""
+    try:
+        payload_b64 = token.split(".")[1]
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4)))
+        exp = payload["exp"]
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            return 0.0
+        return max(0.0, float(exp) - time.time())
+    except Exception:
+        return 0.0
 
 
 def _unauthorized() -> HTTPException:
@@ -118,7 +143,7 @@ def get_current_user_id(
     if not user or not getattr(user, "id", None):
         raise _unauthorized()
     uid = str(user.id)
-    _token_cache.set(cache_key, uid)
+    _token_cache.set(cache_key, uid, ttl=_token_remaining_seconds(token))
     return uid
 
 
@@ -133,6 +158,22 @@ def require_same_user(
             detail="Cannot access another user's data.",
         )
     return authenticated_user_id
+
+
+def get_fresh_role(uid: str) -> str | None:
+    """Current ``public.users.role`` read straight from the DB, bypassing the
+    profile cache. Use for attribution that must reflect a just-changed role."""
+    try:
+        rows = get_auth_client().table("users").select("role").eq("id", uid).limit(1).execute().data
+    except Exception:
+        logger.exception("Fresh role lookup failed.")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to load profile.",
+        ) from None
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Profile not found")
+    return rows[0].get("role")
 
 
 def get_current_profile(uid: str = Depends(get_current_user_id)) -> dict:
@@ -216,15 +257,48 @@ def _category_limit(category: str, default_requests: int) -> tuple[int, float]:
     )
 
 
-# Provisional defaults until deployment-specific quotas are approved.
-# Categories are fixed here; add one (e.g. "pyq") by extending this dict.
-rate_limiter = SlidingWindowRateLimiter(
-    {
-        "general": _category_limit("general", 100),
-        "nova": _category_limit("nova", 30),
-        "pyq": _category_limit("pyq", 30),
-    }
-)
+class _LazyRateLimiter:
+    """Builds the real limiter on first use, so SKOLAR_RATE_LIMIT_* values
+    that exist only in .env are honoured (.env is loaded just before the
+    quotas are read, never at import)."""
+
+    def __init__(self) -> None:
+        self._inner: SlidingWindowRateLimiter | None = None
+        self._lock = threading.Lock()
+
+    def _get(self) -> SlidingWindowRateLimiter:
+        if self._inner is None:
+            with self._lock:
+                if self._inner is None:
+                    load_dotenv()
+                    # Provisional defaults until deployment-specific quotas are approved.
+                    # Categories are fixed here; add one (e.g. "pyq") by extending this dict.
+                    self._inner = SlidingWindowRateLimiter(
+                        {
+                            "general": _category_limit("general", 100),
+                            "nova": _category_limit("nova", 30),
+                            "pyq": _category_limit("pyq", 30),
+                        }
+                    )
+        return self._inner
+
+    def check(self, key: str, category: str):
+        return self._get().check(key, category)
+
+    def ensure_category(self, category: str, maximum: int, window_seconds: float) -> None:
+        self._get().ensure_category(category, maximum, window_seconds)
+
+    def clear(self) -> None:
+        if self._inner is not None:  # nothing to clear before first use
+            self._inner.clear()
+
+    def reset(self) -> None:
+        """Drop the built limiter so quotas are re-read on next use (tests)."""
+        with self._lock:
+            self._inner = None
+
+
+rate_limiter = _LazyRateLimiter()
 
 
 def check_rate_limit(key: str, category: str) -> None:
