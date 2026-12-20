@@ -106,6 +106,10 @@ final debugTaskSectionStateProvider = StateProvider<DebugTaskSectionState>(
 /// had swiped to.
 final dashboardRefreshSignalProvider = StateProvider<int>((ref) => 0);
 
+/// Last task-action error (e.g. a missed task could not be completed), for
+/// the UI to show once. The plan itself stays on screen when an action fails.
+final taskActionErrorProvider = StateProvider<String?>((ref) => null);
+
 final dashboardPlanProvider =
     AsyncNotifierProvider<DashboardPlanNotifier, DashboardPlan>(
       DashboardPlanNotifier.new,
@@ -130,9 +134,11 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     final result = await ref.read(_toggleTaskCompletionProvider)(
       ToggleTaskParams(taskId),
     );
-    state = result.fold(
-      (failure) => AsyncError(Exception(failure.message), StackTrace.current),
-      (plan) => AsyncData(plan),
-    );
+    result.fold((failure) {
+      // Keep the visible plan; surface the reason and re-sync, since the
+      // task may have changed server-side (missed/dropped).
+      ref.read(taskActionErrorProvider.notifier).state = failure.message;
+      ref.invalidateSelf();
+    }, (plan) => state = AsyncData(plan));
   }
 }

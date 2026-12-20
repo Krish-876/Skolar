@@ -3,6 +3,8 @@ import '../../../../core/errors/failures.dart';
 import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
 import '../datasources/dashboard_datasource.dart';
+import '../datasources/dashboard_supabase_datasource.dart'
+    show TaskCompletionException;
 
 class DashboardRepositoryImpl implements DashboardRepository {
   final DashboardDataSource dataSource;
@@ -35,6 +37,8 @@ class DashboardRepositoryImpl implements DashboardRepository {
     try {
       final dto = await dataSource.toggleTask(taskId);
       return Right(dto.toEntity());
+    } on TaskCompletionException catch (e) {
+      return Left(ServerFailure(e.message));
     } catch (e) {
       return Left(ServerFailure());
     }
