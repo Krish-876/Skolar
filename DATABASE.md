@@ -19,6 +19,7 @@ Back to [README](README.md).
 - [Supabase Storage](#supabase-storage)
 - [RLS Conventions](#rls-conventions)
 - [Migrations](#migrations)
+- [Planned Tables](#planned-tables)
 
 ---
 
@@ -467,3 +468,41 @@ in the same migration, not a follow-up one.
   `questions` and the Flutter `UserModel` but isn't used as a filter in
   Flutter or the pipeline. Needed before a year-scoped daily question plan
   can ship.
+
+---
+
+## Planned Tables
+
+Everything below is **planned, not built**. All schema changes are
+**additive** — no drops and no renames.
+
+| Table | Purpose |
+|---|---|
+| `curriculum_topics` | Versioned, human-owned catalog of required topics, prerequisites, and order (section link + size for sheet-style DSA topics; verified page links for concept topics like OOP, DBMS, OS, CN) |
+| `topic_practice_links` | Source registry (or equivalent table): ranked free, trusted links per topic with last-verified date and status; replaceable without losing progress (progress belongs to the topic, not the link) |
+| `student_placement_profile` | Student placement state: goal dates, weekly hours, derived level, opt-in state |
+| `topic_progress` | Per-student completion proof, `"already known"` with proof, and section counters (e.g. `"18 of 32"`) |
+| `weekly_milestones` | Weekly placement pacing milestones (stored as data, not code) |
+| `college_milestones` | Human-owned, versioned: one row per milestone for a college, with `stage` (e.g. `1-1`, `2-1`, `3-1`), `kind` (`subjects_preview`, `eligibility_gate`, `process_start`), `title`, short description, `rule` (e.g. metric `cgpa`, minimum value, measured at a stage), last-confirmed date, and who confirmed it. Cutoffs are data with a confirmed-on date, never hard-coded, because they change between years |
+| `student_academics` | Private: self-reported CGPA per semester; own-row access only (RLS), optional, editable and deletable by the student; never shown to other students |
+
+> **Current schema note:** the live schema has **no CGPA field** anywhere
+> today, and the existing `subjects` table already has `academic_year`,
+> `semester`, `credits`, and `campus_id` (verified in
+> `00000000000000_baseline.sql`).
+>
+> **Example `college_milestones` entries** (product-owner-stated examples,
+> **to confirm**, not facts about any year):
+> - Online PS-I allotment: CGPA through `2-1`, minimum about `7.6` to `8`.
+> - DSA preparation: main preparation window after `2-1`.
+> - SI eligibility: CGPA above `7`.
+
+### Planned Columns on `tasks`
+
+The existing `tasks` table (added in
+`20261012143354_add_tasks_and_complete_task_rpc.sql`) will receive three
+nullable, additive columns:
+
+- `milestone_id` (nullable FK to `weekly_milestones`)
+- `resource_url` (nullable text)
+- `topic_id` (nullable FK to `curriculum_topics` / `topics`)

@@ -27,6 +27,7 @@ Back to [README](README.md).
 - [Math Game](#math-game)
 - [Authentication](#authentication)
 - [Tech Debt](#tech-debt)
+- [Planned](#planned)
 
 ---
 
@@ -545,3 +546,26 @@ backend auth requires this to change too.
 - **No feature attaches an auth bearer token to outgoing requests.**
   `DioHttpClient`'s interceptor exists and is unused everywhere — blocks
   fixing [Nova's auth gap](NOVA.md#auth--the-real-gap) from the client side.
+
+---
+
+## Planned
+
+Everything below is **planned, not built**:
+
+- **Placement-readiness screens:** new screens for syllabus-gated topic
+  roadmaps, weekly milestones, section counters (e.g. `"18 of 32"` for
+  sheet-style DSA topics), outbound links to free trusted sources, and
+  proof-of-completion / `"already known"` recording (no hosted, copied, or
+  assessed learning content), alongside Nova's first-chat intake and
+  proposals confirmation flow.
+- **Dashboard data-source seam:** `DashboardDataSource`
+  (`lib/features/dashboard/data/datasources/dashboard_datasource.dart`,
+  currently implemented only by `DashboardDummyDataSource`) is the seam for
+  wiring the dashboard to the live Nova/placement backend. In the first
+  slice, opening the dashboard will also evaluate placement/Nova triggers.
+- **Road ahead screen:** timeline from the student's current semester to
+  graduation showing next semesters' subjects, upcoming gates with the
+  student's standing, and process start points. Previewing next semester's
+  subjects is information only; it does not add subjects to the student's
+  plan.

@@ -27,6 +27,7 @@ core academic tables are in [DATABASE.md](DATABASE.md).
 - [Prior Audits](#prior-audits)
 - [Tech Debt](#tech-debt)
 - [Nova — Still To Build](#nova--still-to-build)
+- [Planned: Placement Mentor](#planned-placement-mentor)
 
 ---
 
@@ -625,3 +626,59 @@ against source before relying on it if enough time has passed:
 > previously listed here but are already live — see
 > [Nova Schema Tables](#nova-schema-tables) and
 > [Proposals Flow](#proposals-flow-confirmation-gate) above.
+
+---
+
+## Planned: Placement Mentor
+
+Everything below is **planned, not built**. All changes are **additive** —
+nothing in current Nova (API endpoints, proposals gate, trigger function, or
+schema) is removed or modified.
+
+- **First chat intake:** Nova talks with the student to learn where they
+  stand per topic area (`not started` / `learning` / `comfortable`), their
+  goal, and weekly hours. Fixed rules — not the model — convert this into
+  a level (`Starting` under 25% of required topics done, `Progressing`
+  25–75%, `Strong` over 75%, `Complete` 100%; thresholds to be reviewed).
+  The student confirms through the existing proposals gate. No assumptions
+  are made about any student's year or starting point.
+- **Syllabus-gated progression:** a student's plan includes only topics from
+  subjects of their current year (from enrolled courses) plus topics they
+  explicitly opt into; nothing from higher years is suggested unprompted.
+  When all required topics for current subjects are done or marked
+  `"already known"` (with proof), Nova asks once, via the proposals gate,
+  whether to move to higher-level subjects; if no, it does not ask again
+  until the next semester or until the student asks.
+- **Planner scope:** the planner changes order and pace only, never which
+  topics are required. `"Already known"` with proof is the only way to skip
+  a topic. Placement pacing is stored as data, not code.
+- **Spontaneous but grounded:** Nova uses only the student's profile, the
+  conversation, and the catalog — no live web search and no advice from
+  general knowledge. Claims about what works for others require verified
+  senior-experience records, which are not built yet; until then, Nova makes
+  no such claims.
+- **Additive triggers:** `get_nova_triggers` stays untouched. A new
+  `get_placement_triggers` function will return the same row shape, and
+  `POST /nova/trigger/check` will merge both. Planned new triggers:
+  `week_rollover`, `behind_schedule`, `section_completed`,
+  `goal_date_changed`, `semester_changed`, `source_flagged`, and
+  `gate_at_risk` (fires when the student's latest self-reported CGPA is
+  below the threshold of an upcoming gate). Existing `staleness_career`,
+  `capacity_changed`, and `career_unit_new` will be reused as-is.
+- **Road-ahead gate behaviour:** Nova mentions a gate only when it is within
+  one stage of the student or the student is below its threshold, in a
+  calm, factual tone; it says nothing for a student who is comfortably
+  clear, and if the student has not entered a CGPA, gates are shown without
+  a status. Previewing next semester's subjects is information only and
+  does not conflict with the syllabus-gated rule.
+- **CGPA privacy:** CGPA is sensitive and must pass through the existing
+  privacy shield (`sanitize_for_external` in `backend/shared/privacy.py`)
+  before any text reaches an outside model. Today `sanitize_for_external`
+  redacts only direct identifier keys (`email`, `email_address`, `phone`,
+  `phone_number`, `full_name`, `roll_number`, `roll_no`,
+  `student_roll_number`, `user_id`) and email/phone/roll-number patterns in
+  free text — it **does not** cover `cgpa` yet and **needs extending**
+  before CGPA data is sent to an external LLM.
+- **Senior subject-difficulty feedback:** a later addition built on
+  verified-experience records; not built and not relied on. Until it
+  exists, the subject preview shows no difficulty ratings.

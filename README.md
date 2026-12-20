@@ -1,16 +1,81 @@
 # Skolar
 
-An AI-powered exam preparation platform built with Flutter. Helps students
-track syllabus progress, attempt mock tests, get AI-driven predictions, and
-visualize their performance — all in one place. Authentication through
-college email ensures secure, college-specific access to resources and data
-isolation.
+An AI-powered student companion built with Flutter, moving from exam
+preparation to a placement-readiness companion. Existing exam-prep features
+help students track syllabus progress, attempt mock tests calibrated to their
+college difficulty level using Diverse In-Context Learning (DICL) over
+college PYQs, get AI-driven predictions, and visualize performance — all
+with college-email authentication for secure, college-specific access and
+data isolation.
 
-Personalized mock tests are calibrated to a student's college difficulty
-level using Diverse In-Context Learning (DICL) over the college's own PYQs.
 Nova, an AI mentor, reasons over a fresh daily facts snapshot (exam urgency,
 weakness type, capacity, career relevance, history) to tell a student where
 to put their hours — with no hardcoded priority rules.
+
+---
+
+## Direction (Planned)
+
+Everything in this section is **planned, not built**:
+
+- **Plan and track, never teach or host:** Skolar plans and tracks; it does
+  not teach, host, copy, or assess learning content. It links out to free,
+  trusted sources only (for example `takeuforward.org`, `geeksforgeeks.org`,
+  MIT Missing Semester) and records proof of completion, not mastery.
+- **Three layers:**
+  1. **Catalog:** required topics, prerequisites, order; human-owned and
+     versioned.
+  2. **Source registry:** ranked trusted links per topic with last-verified
+     date and status; replaceable without losing progress (progress belongs
+     to the topic, not the link).
+  3. **Student state:** progress, goal dates, weekly hours.
+- **Syllabus-gated:** a student's plan contains only topics from subjects
+  of their current year (from their enrolled courses) plus topics they
+  explicitly opt into. Nothing from higher years is suggested unprompted.
+  When all required topics for their current subjects are done or marked
+  "already known" (with proof), Nova asks once, via the proposals gate,
+  whether to move to higher-level subjects; if no, it does not ask again
+  until the next semester or until the student asks.
+- **Topic formats:** sheet-style topics (DSA) store the section link and
+  size, with a student counter (e.g. `"18 of 32"`); concept topics (OOP,
+  DBMS, OS, CN) list specific verified pages. Skolar never mirrors other
+  people's problem lists.
+- **Planner scope:** the planner changes order and pace only, never which
+  topics are required; `"already known"` with proof is the only way to skip
+  a topic.
+- **Timeline context (BPHC first, college-neutral core):** placement pacing
+  is stored as data, not code. No year's schedule is hard-coded.
+
+### Road ahead (Planned)
+
+From the first semester, a student sees upcoming college milestones: the next semesters' subjects, CGPA-dependent gates, and when each process
+starts. Nova turns each gate into a goal and nudges only when the student
+is at risk of missing it. Previewing next semester's subjects is
+information only (it does not add subjects to the student's plan), so it
+does not conflict with the syllabus-gated rule above.
+
+Example milestones (product-owner-stated examples, **to confirm**, not
+facts about any year):
+
+- **Online PS-I allotment:** CGPA through 2-1, minimum about 7.6 to 8.
+- **DSA preparation:** main preparation window after 2-1.
+- **SI eligibility:** CGPA above 7.
+
+### Road ahead (Planned)
+
+From the first semester, a student sees upcoming college milestones: the
+next semesters' subjects, CGPA-dependent gates, and when each process
+starts. Nova turns each gate into a goal and nudges only when the student
+is at risk of missing it. Previewing next semester's subjects is
+information only (it does not add subjects to the student's plan), so it
+does not conflict with the syllabus-gated rule above.
+
+Example milestones (product-owner-stated examples, **to confirm**, not
+facts about any year):
+
+- **Online PS-I allotment:** CGPA through 2-1, minimum about 7.6 to 8.
+- **DSA preparation:** main preparation window after 2-1.
+- **SI eligibility:** CGPA above 7.
 
 ---
 
@@ -112,6 +177,8 @@ Phase 5 — Personalisation (in progress):
     ⬜ Study plan display UI, test_attempts/question_results/ai_evaluations wired into the app
     ⬜ Trigger layer called from anywhere (currently live but unused)
 Phase 6 — ML Extension (planned): full top-15→MMR DICL, fine-tuning experiments
+Phase 7 — Placement companion (planned): catalog/source-registry/student-state layers,
+    syllabus-gated planner, placement triggers, and placement-readiness UI
 ```
 
 ---

@@ -27,6 +27,7 @@ own service is documented in full in [NOVA.md](NOVA.md).
 - [CI](#ci)
 - [Tech Stack](#tech-stack)
 - [Tech Debt](#tech-debt)
+- [Planned](#planned)
 
 ---
 
@@ -427,9 +428,10 @@ prefer this over hand-listing packages).
   run through `batch_upload.py`, which calls `run_upload_pyq` directly. The
   public endpoint still hard-rejects any filename not ending in `.pdf`.
 - **`_triggerPlanExtraction` needs a real deployed URL.** Currently calls
-  the `extract-plan-proxy` Edge Function as a placeholder — needs to point
-  at the real deployed target before study plan generation works end to end
-  for real users.
+  the `extract-plan-proxy` Edge Function (which is **not deployed** on the
+  live Supabase project) as a placeholder — needs to point at a real
+  deployed target before study plan generation works end to end for real
+  users.
 - **Full DICL — top-15 cosine retrieval not implemented.** MMR runs over
   the entire bank instead of a pre-filtered top-15. Needs 100+ questions per
   subject to be measurable.
@@ -443,3 +445,31 @@ prefer this over hand-listing packages).
   `INDEX.md`, and `create_security_issues.ps1`. None of these are
   documentation files this pass covers, but they're wrong and worth fixing
   in a follow-up pass.
+
+---
+
+## Planned
+
+Everything below is **planned, not built**:
+
+- **Placement router & planner module:** a new router and planner module to
+  manage syllabus-gated placement plans. The planner changes order and pace
+  only, never which topics are required (`"already known"` with proof is
+  the only way to skip a topic). Fixed rules — not the LLM — compute a
+  student's level from intake/progress (`Starting` < 25%, `Progressing`
+  25–75%, `Strong` > 75%, `Complete` 100%; thresholds to be reviewed), and
+  placement pacing is stored as data, not code.
+- **Trigger function (`get_placement_triggers`):** `get_nova_triggers` stays
+  untouched. A new `get_placement_triggers` Postgres function will return
+  the same row shape, and the existing `POST /nova/trigger/check` route
+  (`backend/app/main.py`) will merge both. New triggers: `week_rollover`,
+  `behind_schedule`, `section_completed`, `goal_date_changed`,
+  `semester_changed`, `source_flagged`. Existing `staleness_career`,
+  `capacity_changed`, and `career_unit_new` are reused as-is.
+- **Scheduler options:** no scheduler exists today (`pg_cron` and `pg_net`
+  are not installed, and no Supabase Edge Functions are deployed). The first
+  slice evaluates triggers when the dashboard opens; a daily scheduled call
+  to the backend with a service-level secret is the preferred later option.
+- **Road-ahead data:** served from the new planned tables
+  (`college_milestones`, `student_academics`) plus the existing `subjects`
+  table; no new backend service is needed.
