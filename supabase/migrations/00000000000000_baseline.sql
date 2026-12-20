@@ -6,6 +6,8 @@
 -- Dumped from database version 17.6
 -- Dumped by pg_dump version 18.4
 
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
