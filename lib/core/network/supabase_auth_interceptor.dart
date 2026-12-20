@@ -57,25 +57,64 @@ class SupabaseAuthInterceptor extends Interceptor {
       return;
     }
 
+    String? refreshedToken;
     try {
-      final refreshedToken = await _refreshAccessToken();
-      if (refreshedToken == null || refreshedToken.isEmpty) {
-        handler.reject(_signInAgain(err));
-        return;
-      }
-
-      request.extra[_retryKey] = true;
-      request.extra[_retryTokenKey] = refreshedToken;
-      request.headers['Authorization'] = 'Bearer $refreshedToken';
-      handler.resolve(await _dio.fetch<dynamic>(request));
+      refreshedToken = await _refreshAccessToken();
     } catch (error) {
-      if (error is DioException &&
-          error.requestOptions.extra[_retryKey] == true) {
+      if (_isInvalidRefresh(error)) {
+        handler.reject(_signInAgain(err));
+      } else {
+        handler.next(err);
+      }
+      return;
+    }
+
+    if (refreshedToken == null || refreshedToken.isEmpty) {
+      handler.reject(_signInAgain(err));
+      return;
+    }
+
+    request.extra[_retryKey] = true;
+    request.extra[_retryTokenKey] = refreshedToken;
+    request.headers['Authorization'] = 'Bearer $refreshedToken';
+    if (request.data is FormData) {
+      request.data = (request.data as FormData).clone();
+    }
+
+    try {
+      handler.resolve(await _dio.fetch<dynamic>(request));
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 401) {
         handler.reject(_signInAgain(error));
       } else {
-        handler.reject(_signInAgain(err));
+        handler.reject(error);
       }
     }
+  }
+
+  bool _isInvalidRefresh(Object error) {
+    if (error is AuthSessionMissingException) return true;
+    if (error is! AuthException || error is AuthRetryableFetchException) {
+      return false;
+    }
+    final code = error.code?.toLowerCase();
+    if (code != null &&
+        {
+          'invalid_grant',
+          'invalid_refresh_token',
+          'refresh_token_already_used',
+          'refresh_token_not_found',
+          'session_not_found',
+        }.contains(code)) {
+      return true;
+    }
+    final message = error.message.toLowerCase();
+    return message.contains('invalid refresh') ||
+        message.contains('refresh token') &&
+            (message.contains('not found') ||
+                message.contains('revoked') ||
+                message.contains('already used')) ||
+        message.contains('session not found');
   }
 
   DioException _signInAgain(DioException error) => DioException(

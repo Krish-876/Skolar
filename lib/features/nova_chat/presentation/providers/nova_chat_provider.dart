@@ -59,6 +59,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       final suggestions = await _repository.getInitialSuggestions(
         userId: userId,
       );
+      _clearSignedOut();
       if (suggestions.isNotEmpty && state.messages.length <= 1) {
         state = state.copyWith(suggestions: suggestions);
       }
@@ -81,6 +82,11 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       errorMessage: 'Please sign in again.',
       suggestions: const [],
     );
+  }
+
+  void _clearSignedOut() {
+    if (!state.isSignedOut) return;
+    state = state.copyWith(isSignedOut: false, errorMessage: null);
   }
 
   bool _isSignInAgain(Object error) =>
@@ -166,6 +172,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
         userId: userId,
         question: trimmed,
       );
+      _clearSignedOut();
 
       debugPrint(
         '🟢 [NovaChatNotifier] Received assistant response: ${assistantMessage.content}',
@@ -219,6 +226,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
         userId: userId,
         triggerType: 'full_pass',
       );
+      _clearSignedOut();
 
       debugPrint(
         '🟢 [NovaChatNotifier] Study plan received: ${plan.items.length} items',
@@ -289,6 +297,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       } else {
         await _repository.rejectProposalTurn(userId: userId, turnId: turnId);
       }
+      _clearSignedOut();
       _setTurnStatus(
         turnId,
         confirm ? ProposalTurnStatus.confirmed : ProposalTurnStatus.rejected,

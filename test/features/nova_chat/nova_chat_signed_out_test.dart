@@ -26,10 +26,48 @@ void main() {
       );
     },
   );
+
+  test(
+    'clears signed-out state after a later authenticated request succeeds',
+    () async {
+      String? userId;
+      final repository = _RecordingNovaRepository();
+      final notifier = NovaChatNotifier(
+        repository,
+        currentUserId: () => userId,
+      );
+      addTearDown(notifier.dispose);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(notifier.state.isSignedOut, isTrue);
+
+      userId = 'user-a';
+      await notifier.sendMessage('Can you help me study?');
+
+      expect(notifier.state.isSignedOut, isFalse);
+      expect(notifier.state.errorMessage, isNull);
+    },
+  );
+
+  test('keeps signed-out state when the recovery request fails', () async {
+    String? userId;
+    final repository = _RecordingNovaRepository();
+    final notifier = NovaChatNotifier(repository, currentUserId: () => userId);
+    addTearDown(notifier.dispose);
+
+    await Future<void>.delayed(Duration.zero);
+    userId = 'user-a';
+    repository.sendMessageFailure = Exception('Please sign in again.');
+    await notifier.sendMessage('Can you help me study?');
+
+    expect(notifier.state.isSignedOut, isTrue);
+    expect(notifier.state.errorMessage, 'Please sign in again.');
+  });
 }
 
 class _RecordingNovaRepository implements INovaChatRepository {
   int backendCalls = 0;
+  Object? sendMessageFailure;
 
   @override
   Future<List<String>> getInitialSuggestions({required String userId}) async {
@@ -49,7 +87,15 @@ class _RecordingNovaRepository implements INovaChatRepository {
     required String question,
   }) async {
     backendCalls++;
-    throw UnimplementedError();
+    final failure = sendMessageFailure;
+    if (failure != null) throw failure;
+    return ChatMessageEntity(
+      id: 'assistant-message',
+      role: MessageRole.assistant,
+      content: 'I can help with that.',
+      timestamp: DateTime.now(),
+      status: MessageStatus.sent,
+    );
   }
 
   @override
