@@ -23,6 +23,7 @@ core academic tables are in [DATABASE.md](DATABASE.md).
 - [Nova Schema Tables](#nova-schema-tables)
 - [Onboarding Seed Context](#onboarding-seed-context)
 - [Nova Facts Snapshot](#nova-facts-snapshot)
+- [Evaluating Nova](#evaluating-nova)
 - [AI Subject Matching (in review, not merged)](#ai-subject-matching-in-review-not-merged)
 - [Prior Audits](#prior-audits)
 - [Tech Debt](#tech-debt)
@@ -530,6 +531,48 @@ under [Nova CLI](#nova-cli-dev-prototype) and mirrored in the API service's
 before the reasoning LLM call runs, so a concurrent write could in principle
 land in that gap. No scheduler exists yet to make this reachable in
 practice, but the code isn't hardened against it either.
+
+## Evaluating Nova
+
+`backend/nova/evals/` is a repeatable harness for scoring Nova's chat replies,
+so a prompt or model change can be compared before and after. It runs fixed
+scenarios (fake snapshots, no database) through the real `ask_nova`.
+
+```
+cd backend
+python -m nova.evals.run_evals                      # all scenarios + LLM judge
+python -m nova.evals.run_evals --no-judge           # mechanical rules only
+python -m nova.evals.run_evals --only extract-raw-json
+python -m nova.evals.run_evals --out results.json   # save replies and rule outcomes
+```
+
+It builds its Groq clients with `get_clients()` in `nova/services/clients.py`,
+so it needs the same environment variables as the app (it makes real LLM
+calls). It prints one row per scenario plus a total score, and exits non-zero
+if any mechanical rule fails or a scenario errors. Judge criteria are
+reported but never affect the exit code. Use `--delay <seconds>` if you hit
+rate limits.
+
+**Rules** (in a scenario's `expect`; matching is case-insensitive):
+
+| Rule | Meaning |
+|---|---|
+| `must_contain_any` | at least one string appears in the visible text (message, data payload, suggestions) |
+| `must_not_contain` | none of the strings appear (substring) |
+| `must_not_mention` | none of the terms appear as whole words (so `table` doesn't trip on "timetable") |
+| `must_be_valid_json_with_keys` | the structured `data` payload is an object with all these keys (`data=None` means the model's JSON failed to parse) |
+| `max_words` | the message is at most this many words |
+| `must_propose_fact` | `true`: a proposed fact was emitted; `false`: none was |
+| `judge` | plain-English criteria graded by an LLM (e.g. "gives one concrete next action") |
+
+**Adding a scenario:** append `_s(id, description, message, expect, snapshot=..., history=...)`
+to `SCENARIOS` in `backend/nova/evals/scenarios.py`. Build the snapshot with
+`make_snapshot(...)` and the row helpers (`subj`, `exam`, `topic`, `weight`,
+and so on); it must validate against `FactsSnapshot`. Ids are unique kebab-case.
+Prefer mechanical rules; add `judge` criteria only for what strings can't
+capture. `backend/tests/test_nova_evals.py` checks ids, snapshot shapes and
+rule scoring offline (no network, no key), so run `pytest tests/test_nova_evals.py`
+after editing.
 
 ## AI Subject Matching (in review, not merged)
 
