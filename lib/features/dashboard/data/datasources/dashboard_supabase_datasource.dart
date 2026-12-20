@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../../../core/utils/semester_utils.dart';
 import '../../../../core/utils/week_utils.dart';
@@ -14,8 +15,12 @@ import 'dashboard_datasource.dart';
 /// - this week total = sum of counted_focus_seconds within the calendar week
 /// - heatmap data    = 30-day daily completions array with session counts
 ///
-/// Plan/task/development-axis methods delegate to [DashboardDummyDataSource]
-/// until Nova endpoints are wired up.
+/// Plan and task completion read the `tasks` table (RLS: SELECT own rows only)
+/// and write through the `complete_task` RPC. Development axes still delegate
+/// to [DashboardDummyDataSource] until Nova endpoints are wired up.
+///
+/// `tasks` has no client INSERT/UPDATE path, so adding a task from the app is
+/// not supported here until a write RPC exists.
 class DashboardSupabaseDataSource implements DashboardDataSource {
   final SupabaseClient _client;
   final DashboardDummyDataSource _dummy = DashboardDummyDataSource();
@@ -23,6 +28,12 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
   /// Sunday = 7 (Dart's DateTime.weekday convention).
   /// Cached in memory; call [invalidateConfigCache] to refresh.
   int? _cachedWeekStartDay;
+
+  /// Idempotency keys for in-flight completions, keyed by task id. A retry of
+  /// the same task reuses its key, so a request that actually succeeded but
+  /// whose response was lost is recognised server-side as `already_completed`.
+  final Map<String, String> _completionKeys = {};
+  final Uuid _uuid = const Uuid();
 
   DashboardSupabaseDataSource(this._client);
 
@@ -107,6 +118,7 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
     final fromStr = _dateStr(queryStart);
     final toStr = _dateStr(queryEnd);
+    final weekTaskCounts = await _weekTaskCounts(weekStart, weekEnd);
 
     // Call RPC — returns rows for days that have at least one counted session.
     final dynamic rows = await _client.rpc(
@@ -156,21 +168,116 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     });
 
     return ProgressStatsDto(
-      tasksCompletedThisWeek: 0, // not wired — task-linking is deferred
-      tasksPlannedThisWeek: 0,
+      tasksCompletedThisWeek: weekTaskCounts.completed,
+      tasksPlannedThisWeek: weekTaskCounts.planned,
       focusSecondsThisSemester: semesterSeconds,
       focusSecondsThisWeek: weekSeconds,
       dailyCompletions: completions,
     );
   }
 
-  // Plan / task / development-axis delegate to dummy until Nova is wired
-  @override
-  Future<DashboardPlanDto> getPlan() => _dummy.getPlan();
+  static const _taskColumns =
+      'id, title, topic, timer_seconds, status, user_subject_id';
 
+  /// Today's tasks (device-local date), dropped ones hidden. Tasks Nova
+  /// rolled forward carry the new `planned_for`, so they appear here too.
   @override
-  Future<DashboardPlanDto> toggleTask(String taskId) =>
-      _dummy.toggleTask(taskId);
+  Future<DashboardPlanDto> getPlan() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return _fetchPlan(today);
+  }
+
+  Future<DashboardPlanDto> _fetchPlan(DateTime today) async {
+    final rows = await _client
+        .from('tasks')
+        .select(_taskColumns)
+        .eq('planned_for', _dateStr(today))
+        .neq('status', 'dropped')
+        .order('priority', ascending: true);
+    return DashboardPlanDto(
+      plan: (rows as List<dynamic>)
+          .map((r) => _taskFromRow(r as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  static DashboardTaskDto _taskFromRow(Map<String, dynamic> r) =>
+      DashboardTaskDto(
+        id: r['id'] as String,
+        title: r['title'] as String,
+        // No join to subject names yet; the topic is the closest label.
+        subject: r['topic'] as String,
+        timerMinutes: ((r['timer_seconds'] as num) / 60).ceil(),
+        completed: r['status'] == 'done',
+      );
+
+  Future<({int planned, int completed})> _weekTaskCounts(
+    DateTime weekStart,
+    DateTime weekEnd,
+  ) async {
+    try {
+      final rows = await _client
+          .from('tasks')
+          .select('status')
+          .gte('planned_for', _dateStr(weekStart))
+          .lte('planned_for', _dateStr(weekEnd))
+          .neq('status', 'dropped');
+      final list = rows as List<dynamic>;
+      final done = list.where((r) => (r as Map)['status'] == 'done').length;
+      return (planned: list.length, completed: done);
+    } catch (_) {
+      // Task counts must never break the rest of the progress stats.
+      return (planned: 0, completed: 0);
+    }
+  }
+
+  /// Completes [taskId] via the `complete_task` RPC, then returns the
+  /// refreshed plan. The RPC cannot un-complete, so toggling a task that is
+  /// already done is a no-op.
+  ///
+  /// Throws [TaskCompletionException] for the RPC's business errors, except
+  /// TK001 (already done) which is success: the goal state is reached.
+  @override
+  Future<DashboardPlanDto> toggleTask(String taskId) async {
+    final row = await _client
+        .from('tasks')
+        .select('status, timer_seconds')
+        .eq('id', taskId)
+        .maybeSingle();
+    if (row == null) {
+      throw const TaskCompletionException(
+        TaskCompletionError.notFound,
+        'This task no longer exists.',
+      );
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (row['status'] == 'done') return _fetchPlan(today);
+
+    final key = _completionKeys.putIfAbsent(taskId, _uuid.v4);
+    try {
+      await _client.rpc(
+        'complete_task',
+        params: {
+          'p_task_id': taskId,
+          'p_client_id': key,
+          // The RPC requires logged time >= the task's own timer. A manual
+          // check-off has no timer session, so it claims exactly the timer.
+          'p_duration_seconds': (row['timer_seconds'] as num).toInt(),
+          'p_completed_on': _dateStr(today),
+        },
+      );
+      _completionKeys.remove(taskId);
+    } on PostgrestException catch (e) {
+      final error = TaskCompletionException.fromCode(e.code, e.message);
+      if (error == null) rethrow; // unknown/network: keep key for the retry
+      // Every known code is terminal for this attempt, so drop the key.
+      _completionKeys.remove(taskId);
+      if (error.error != TaskCompletionError.alreadyCompleted) throw error;
+    }
+    return _fetchPlan(today);
+  }
 
   @override
   Future<List<DevelopmentAxisDto>> getDevelopmentAxes() =>
@@ -180,4 +287,63 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   static String _dateStr(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+/// Business failures of the `complete_task` RPC (SQLSTATE -> meaning).
+enum TaskCompletionError {
+  /// TK001 - treated as success by the data source; never thrown.
+  alreadyCompleted,
+
+  /// TK002 - the week ended before the task was done.
+  missed,
+
+  /// TK003 - Nova dropped the task from the plan.
+  dropped,
+
+  /// TK004 - logged duration shorter than the task's timer.
+  durationTooShort,
+
+  /// 42501 - no such task for this user.
+  notFound,
+}
+
+class TaskCompletionException implements Exception {
+  final TaskCompletionError error;
+  final String message;
+  const TaskCompletionException(this.error, this.message);
+
+  /// Maps a Postgres error code, or null if it is not a known RPC code.
+  static TaskCompletionException? fromCode(String? code, String? raw) {
+    switch (code) {
+      case 'TK001':
+        return const TaskCompletionException(
+          TaskCompletionError.alreadyCompleted,
+          'This task is already completed.',
+        );
+      case 'TK002':
+        return const TaskCompletionException(
+          TaskCompletionError.missed,
+          'This task was missed and can no longer be completed.',
+        );
+      case 'TK003':
+        return const TaskCompletionException(
+          TaskCompletionError.dropped,
+          'Nova removed this task from your plan.',
+        );
+      case 'TK004':
+        return const TaskCompletionException(
+          TaskCompletionError.durationTooShort,
+          'Focus for the full timer before completing this task.',
+        );
+      case '42501':
+        return const TaskCompletionException(
+          TaskCompletionError.notFound,
+          'This task could not be found.',
+        );
+    }
+    return null;
+  }
+
+  @override
+  String toString() => 'TaskCompletionException($error): $message';
 }

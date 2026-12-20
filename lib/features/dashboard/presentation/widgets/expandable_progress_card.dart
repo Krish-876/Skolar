@@ -1263,6 +1263,13 @@ class _TodaysTasks extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.listen<String?>(taskActionErrorProvider, (_, message) {
+      if (message == null) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
+      ref.read(taskActionErrorProvider.notifier).state = null;
+    });
     final planAsync = ref.watch(dashboardPlanProvider);
     return planAsync.when(
       loading: () => const Center(
