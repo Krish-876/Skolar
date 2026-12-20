@@ -19,6 +19,7 @@ Back to [README](README.md).
 - [Supabase Storage](#supabase-storage)
 - [RLS Conventions](#rls-conventions)
 - [Migrations](#migrations)
+- [Planned Tables](#planned-tables)
 
 ---
 
@@ -467,3 +468,28 @@ in the same migration, not a follow-up one.
   `questions` and the Flutter `UserModel` but isn't used as a filter in
   Flutter or the pipeline. Needed before a year-scoped daily question plan
   can ship.
+
+---
+
+## Planned Tables
+
+Everything below is **planned, not built**. All schema changes are
+**additive** — no drops and no renames.
+
+| Table | Purpose |
+|---|---|
+| `curriculum_topics` | Versioned, human-owned catalog of required topics, prerequisites, and order (section link + size for sheet-style DSA topics; verified page links for concept topics like OOP, DBMS, OS, CN) |
+| `topic_practice_links` | Source registry (or equivalent table): ranked free, trusted links per topic with last-verified date and status; replaceable without losing progress (progress belongs to the topic, not the link) |
+| `student_placement_profile` | Student placement state: goal dates, weekly hours, derived level, opt-in state |
+| `topic_progress` | Per-student completion proof, `"already known"` with proof, and section counters (e.g. `"18 of 32"`) |
+| `weekly_milestones` | Weekly placement pacing milestones (stored as data, not code) |
+
+### Planned Columns on `tasks`
+
+The existing `tasks` table (added in
+`20261012143354_add_tasks_and_complete_task_rpc.sql`) will receive three
+nullable, additive columns:
+
+- `milestone_id` (nullable FK to `weekly_milestones`)
+- `resource_url` (nullable text)
+- `topic_id` (nullable FK to `curriculum_topics` / `topics`)
