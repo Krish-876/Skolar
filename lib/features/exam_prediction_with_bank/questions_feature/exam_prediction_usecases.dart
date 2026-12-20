@@ -36,6 +36,7 @@ class UploadPyqUseCase {
     required String college,
     String? subjectId,
     String? campusId,
+    String? uploadedBy,
     String? docType,
   }) {
     return _repository.uploadPyq(
@@ -46,6 +47,7 @@ class UploadPyqUseCase {
       college: college,
       subjectId: subjectId,
       campusId: campusId,
+      uploadedBy: uploadedBy,
       docType: docType,
     );
   }

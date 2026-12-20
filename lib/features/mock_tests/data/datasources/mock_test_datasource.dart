@@ -1,7 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
-import 'package:Skolar/core/config/environment.dart';
-import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:Skolar/features/mock_tests/data/dtos/mock_test_dto.dart';
 
 abstract class MockTestRemoteDataSource {
@@ -34,25 +32,18 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
   final Dio _dio;
   final _supabase = Supabase.instance.client;
 
+  static const String _baseUrl = 'http://localhost:8090';
+
   MockTestRemoteDataSourceImpl({Dio? dio})
     : _dio =
           dio ??
           Dio(
             BaseOptions(
-              baseUrl: Environment.currentEnvironment().pyqApiBaseUrl,
+              baseUrl: _baseUrl,
               connectTimeout: const Duration(seconds: 30),
               receiveTimeout: const Duration(minutes: 5),
             ),
-          ) {
-    _dio.interceptors.add(SupabaseAuthInterceptor(dio: _dio));
-  }
-
-  void _requireSignedInSession() {
-    if (Supabase.instance.client.auth.currentUser == null ||
-        Supabase.instance.client.auth.currentSession?.accessToken == null) {
-      throw const PleaseSignInAgainException();
-    }
-  }
+          );
 
   @override
   Future<List<QuizQuestionDto>> fetchMcqQuestions({
@@ -64,7 +55,6 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
     int? yearFrom,
     int? yearTo,
   }) async {
-    _requireSignedInSession();
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '/generate-batch',
@@ -83,7 +73,6 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
           .map((e) => QuizQuestionDto.fromJson(e as Map<String, dynamic>))
           .toList();
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       throw Exception('Failed to fetch MCQ questions: ${e.message}');
     }
   }
@@ -98,7 +87,6 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
     int? yearFrom,
     int? yearTo,
   }) async {
-    _requireSignedInSession();
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '/generate-open-batch',
@@ -118,7 +106,6 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
           .map((e) => OpenQuestionDto.fromJson(e as Map<String, dynamic>))
           .toList();
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       throw Exception('Failed to fetch open questions: ${e.message}');
     }
   }

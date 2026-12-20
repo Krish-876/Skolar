@@ -1,13 +1,12 @@
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
-from nova.api.deps import get_session, get_supabase_and_groq, rate_limit
+from nova.api.deps import get_session, get_supabase_and_groq
 from nova.schemas.api import ReasoningRunRequest, ReasoningRunResponse
 from nova.schemas.reasoning_why_log import DeferredPassEntry
 from nova.services.reasoning_service import GROQ_MODEL, run_reasoning_pass
 from nova.services.clients import get_shadow_clients
-from shared.http import server_error
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["reasoning"])
@@ -28,7 +27,6 @@ router = APIRouter(tags=["reasoning"])
 def run_reasoning(
     user_id: str,
     req: ReasoningRunRequest,
-    _limited: str = Depends(rate_limit("nova")),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     supabase, groq, groq_backup = clients
@@ -72,9 +70,10 @@ def run_reasoning(
             log_deferred_pass=_log_deferred_pass,
             groq_backup=groq_backup,
         )
-    except Exception:
+    except Exception as e:
         session.facts_state.rollback()
-        raise server_error(logger, "Reasoning pass failed.") from None
+        logger.error(f"🔴 [Reasoning Router Error]: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
 
     session.facts_state.commit()
 

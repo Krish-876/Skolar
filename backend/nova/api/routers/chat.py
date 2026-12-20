@@ -1,18 +1,15 @@
-import logging
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from nova.api.deps import get_session, get_supabase_and_groq, rate_limit
+from nova.api.deps import get_session, get_supabase_and_groq
 from nova.schemas.api import ChatRequest, ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.services.chat_service import GROQ_MODEL, ask_nova, generate_initial_suggestions
 from nova.services.proposals_service import create_proposals
-from shared.http import server_error
 
 router = APIRouter(tags=["chat"])
-logger = logging.getLogger(__name__)
 
 
 class SuggestionsResponse(BaseModel):
@@ -31,13 +28,13 @@ def get_suggestions(
         snapshot, _patch = session.facts_state.get()
         suggestions = generate_initial_suggestions(
             groq,
-            snapshot.model_dump(mode="json"),
+            snapshot.model_dump(),
             groq_backup,
             GROQ_MODEL,
         )
         return SuggestionsResponse(suggestions=suggestions)
-    except Exception:
-        logger.exception("Suggestions generation failed.")
+    except Exception as e:
+        print(f"🔴 [Suggestions Router Error]: {e}")
         return SuggestionsResponse(
             suggestions=[
                 "What should I study today?",
@@ -52,7 +49,6 @@ def get_suggestions(
 def chat(
     user_id: str,
     req: ChatRequest,
-    _limited: str = Depends(rate_limit("nova")),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     supabase, groq, groq_backup = clients
@@ -60,7 +56,7 @@ def chat(
 
     try:
         snapshot, _patch = session.facts_state.get()
-        snapshot_dict = snapshot.model_dump(mode="json")
+        snapshot_dict = snapshot.model_dump()
         parsed = ask_nova(
             groq,
             snapshot_dict,
@@ -78,9 +74,12 @@ def chat(
             )
             response.turn_id = turn_id
             response.pending_proposals = proposals
-    except Exception:
+    except Exception as e:
         session.facts_state.rollback()
-        raise server_error(logger, "Chat generation failed.") from None
+        print(f"🔴 [Chat Router Error]: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
 
     session.facts_state.commit()
     session.history.append(ChatTurn(role="user", content=req.question))

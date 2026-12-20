@@ -1,8 +1,5 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
-import 'package:Skolar/core/config/environment.dart';
-import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_dto.dart';
 
 abstract class ExamPredictionRemoteDataSource {
@@ -23,6 +20,7 @@ abstract class ExamPredictionRemoteDataSource {
     // ── New optional fields — wired to uploaded_pdfs + questions tables ──
     String? subjectId,
     String? campusId,
+    String? uploadedBy,
     String? docType,
   });
 
@@ -41,26 +39,19 @@ class ExamPredictionRemoteDataSourceImpl
     implements ExamPredictionRemoteDataSource {
   final Dio _dio;
 
+  static const String _baseUrl = 'http://localhost:8090';
+
   ExamPredictionRemoteDataSourceImpl({Dio? dio})
     : _dio =
           dio ??
           Dio(
             BaseOptions(
-              baseUrl: Environment.currentEnvironment().pyqApiBaseUrl,
+              baseUrl: _baseUrl,
               connectTimeout: const Duration(seconds: 30),
               receiveTimeout: const Duration(minutes: 5),
               sendTimeout: const Duration(minutes: 2),
             ),
-          ) {
-    _dio.interceptors.add(SupabaseAuthInterceptor(dio: _dio));
-  }
-
-  void _requireSignedInSession() {
-    if (Supabase.instance.client.auth.currentUser == null ||
-        Supabase.instance.client.auth.currentSession?.accessToken == null) {
-      throw const PleaseSignInAgainException();
-    }
-  }
+          );
 
   @override
   Future<GeneratedQuestionDto> generateQuestion({
@@ -70,7 +61,6 @@ class ExamPredictionRemoteDataSourceImpl
     int? yearFrom,
     int? yearTo,
   }) async {
-    _requireSignedInSession();
     try {
       final body = <String, dynamic>{
         'subject': subject,
@@ -85,7 +75,6 @@ class ExamPredictionRemoteDataSourceImpl
       );
       return GeneratedQuestionDto.fromJson(response.data!);
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       throw Exception('Failed to generate question: ${e.message}');
     }
   }
@@ -99,9 +88,9 @@ class ExamPredictionRemoteDataSourceImpl
     required String college,
     String? subjectId,
     String? campusId,
+    String? uploadedBy,
     String? docType,
   }) async {
-    _requireSignedInSession();
     try {
       final formData = FormData.fromMap({
         'file': await MultipartFile.fromFile(
@@ -115,6 +104,7 @@ class ExamPredictionRemoteDataSourceImpl
         // Only include new fields if provided — backend treats them as optional
         'subject_id': ?subjectId,
         'campus_id': ?campusId,
+        'uploaded_by': ?uploadedBy,
         'doc_type': ?docType,
       });
       final response = await _dio.post<Map<String, dynamic>>(
@@ -123,14 +113,12 @@ class ExamPredictionRemoteDataSourceImpl
       );
       return UploadResultDto.fromJson(response.data!);
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       throw Exception('Failed to upload PYQ: ${e.message}');
     }
   }
 
   @override
   Future<QuestionBankStatsDto> getStats({required String college}) async {
-    _requireSignedInSession();
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '/stats',
@@ -138,7 +126,6 @@ class ExamPredictionRemoteDataSourceImpl
       );
       return QuestionBankStatsDto.fromJson(response.data!);
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       throw Exception('Failed to fetch stats: ${e.message}');
     }
   }
@@ -151,7 +138,6 @@ class ExamPredictionRemoteDataSourceImpl
     String? examType,
     String? questionType,
   }) async {
-    _requireSignedInSession();
     try {
       final queryParams = <String, dynamic>{
         'college': college,
@@ -166,7 +152,6 @@ class ExamPredictionRemoteDataSourceImpl
       );
       return QuestionsResponseDto.fromJson(response.data!);
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       throw Exception('Failed to fetch questions: ${e.message}');
     }
   }

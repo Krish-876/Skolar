@@ -7,10 +7,7 @@ router = APIRouter(tags=["facts"])
 
 
 @router.get("/facts/{user_id}", response_model=FactsResponse)
-def get_facts(
-    user_id: str,
-    clients: tuple = Depends(get_supabase_and_groq),
-):
+def get_facts(user_id: str, clients: tuple = Depends(get_supabase_and_groq)):
     session = get_session(user_id, clients)
     try:
         snapshot, patch = session.facts_state.get()

@@ -171,9 +171,6 @@ class _UploadBatchNotifier extends Notifier<_UploadBatchState> {
   }
 
   String _friendlyError(String raw) {
-    if (raw.toLowerCase().contains('please sign in again')) {
-      return 'Please sign in again.';
-    }
     if (raw.contains('422')) return 'No questions found in PDF.';
     if (raw.contains('400')) return 'Invalid file or missing fields.';
     if (raw.contains('SocketException') || raw.contains('Connection')) {

@@ -124,14 +124,7 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
           ),
 
           // 2. Full-bleed Scrollable Chat Stream (leaks under top and bottom frosted bars)
-          if (chatState.isSignedOut)
-            const Center(
-              child: Text(
-                'Please sign in again to use Nova.',
-                style: TextStyle(color: Colors.white70, fontSize: 16),
-              ),
-            )
-          else if (hasUserMessage)
+          if (hasUserMessage)
             ListView.builder(
               controller: _scrollCtrl,
               padding: EdgeInsets.only(
@@ -177,45 +170,41 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
             bottom: navBarOffset,
             left: 0,
             right: 0,
-            child: chatState.isSignedOut
-                ? const SizedBox.shrink()
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Suggestions Pills (Loads question into input dock on click)
-                      // Hidden once a suggestion is picked (fills the textbox);
-                      // reappear only once the textbox is emptied again.
-                      if (chatState.suggestions.isNotEmpty && !_inputHasText)
-                        NovaQuickSuggestions(
-                          suggestions: chatState.suggestions,
-                          onSelectSuggestion: (suggestion) {
-                            final state = _inputDockKey.currentState;
-                            if (state != null) {
-                              (state as dynamic).setInputText(suggestion);
-                            } else {
-                              chatNotifier.sendMessage(suggestion);
-                            }
-                          },
-                        ),
-
-                      // Frosted Input Dock
-                      NovaChatInputDock(
-                        key: _inputDockKey,
-                        isThinking: chatState.isThinking,
-                        onSendMessage: (text) => chatNotifier.sendMessage(text),
-                        onFocusChanged: (hasFocus) {
-                          chatNotifier.setMascotState(
-                            hasFocus
-                                ? MascotState.watchingEmail
-                                : MascotState.idle,
-                          );
-                        },
-                        onHasTextChanged: (hasText) {
-                          setState(() => _inputHasText = hasText);
-                        },
-                      ),
-                    ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Suggestions Pills (Loads question into input dock on click)
+                // Hidden once a suggestion is picked (fills the textbox);
+                // reappear only once the textbox is emptied again.
+                if (chatState.suggestions.isNotEmpty && !_inputHasText)
+                  NovaQuickSuggestions(
+                    suggestions: chatState.suggestions,
+                    onSelectSuggestion: (suggestion) {
+                      final state = _inputDockKey.currentState;
+                      if (state != null) {
+                        (state as dynamic).setInputText(suggestion);
+                      } else {
+                        chatNotifier.sendMessage(suggestion);
+                      }
+                    },
                   ),
+
+                // Frosted Input Dock
+                NovaChatInputDock(
+                  key: _inputDockKey,
+                  isThinking: chatState.isThinking,
+                  onSendMessage: (text) => chatNotifier.sendMessage(text),
+                  onFocusChanged: (hasFocus) {
+                    chatNotifier.setMascotState(
+                      hasFocus ? MascotState.watchingEmail : MascotState.idle,
+                    );
+                  },
+                  onHasTextChanged: (hasText) {
+                    setState(() => _inputHasText = hasText);
+                  },
+                ),
+              ],
+            ),
           ),
         ],
       ),

@@ -110,13 +110,8 @@ def _seed_task(service_client: Client, user_id: str, *, status: str = "pending",
 
 
 def test_unauthenticated_client_cannot_read_tasks(anon_client: Client):
-    try:
-        response = anon_client.table("tasks").select("*").execute()
-    except APIError as exc:
-        # anon has no table privilege at all: PostgREST rejects with 42501.
-        assert exc.code == "42501", f"Unexpected error for anon read of tasks: {exc}"
-    else:
-        assert response.data == [], f"RLS Failure: unauthenticated client read {len(response.data)} row(s) from tasks"
+    response = anon_client.table("tasks").select("*").execute()
+    assert len(response.data) == 0, f"RLS Failure: unauthenticated client read {len(response.data)} row(s) from tasks"
 
 
 def test_student_cannot_read_another_students_tasks(authenticated_clients, service_client: Client):

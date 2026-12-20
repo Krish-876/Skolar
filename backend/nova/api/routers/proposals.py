@@ -33,20 +33,13 @@ def _mark_dirty(session, resolution: ProposalResolution) -> None:
 
 
 @router.get("/proposals/{user_id}/pending", response_model=PendingProposalsResponse)
-def list_pending_proposals(
-    user_id: str,
-    clients: tuple = Depends(get_supabase_and_groq),
-):
+def list_pending_proposals(user_id: str, clients: tuple = Depends(get_supabase_and_groq)):
     supabase, _groq, _groq_backup = clients
     return PendingProposalsResponse(proposals=get_pending_proposals(supabase, user_id))
 
 
 @router.post("/proposals/{user_id}/{proposal_id}/confirm", response_model=ProposalResolution)
-def confirm_one(
-    user_id: str,
-    proposal_id: str,
-    clients: tuple = Depends(get_supabase_and_groq),
-):
+def confirm_one(user_id: str, proposal_id: str, clients: tuple = Depends(get_supabase_and_groq)):
     supabase, _groq, _groq_backup = clients
     session = get_session(user_id, clients)
     try:
@@ -58,11 +51,7 @@ def confirm_one(
 
 
 @router.post("/proposals/{user_id}/{proposal_id}/reject", response_model=ProposalResolution)
-def reject_one(
-    user_id: str,
-    proposal_id: str,
-    clients: tuple = Depends(get_supabase_and_groq),
-):
+def reject_one(user_id: str, proposal_id: str, clients: tuple = Depends(get_supabase_and_groq)):
     supabase, _groq, _groq_backup = clients
     try:
         return reject_proposal(supabase, user_id, proposal_id)
@@ -71,30 +60,16 @@ def reject_one(
 
 
 @router.post("/proposals/{user_id}/turn/{turn_id}/confirm", response_model=TurnResolutionResponse)
-def confirm_whole_turn(
-    user_id: str,
-    turn_id: str,
-    clients: tuple = Depends(get_supabase_and_groq),
-):
+def confirm_whole_turn(user_id: str, turn_id: str, clients: tuple = Depends(get_supabase_and_groq)):
     supabase, _groq, _groq_backup = clients
     session = get_session(user_id, clients)
-    try:
-        resolutions = confirm_turn(supabase, user_id, turn_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    resolutions = confirm_turn(supabase, user_id, turn_id)
     for resolution in resolutions:
         _mark_dirty(session, resolution)
     return TurnResolutionResponse(resolutions=resolutions)
 
 
 @router.post("/proposals/{user_id}/turn/{turn_id}/reject", response_model=TurnResolutionResponse)
-def reject_whole_turn(
-    user_id: str,
-    turn_id: str,
-    clients: tuple = Depends(get_supabase_and_groq),
-):
+def reject_whole_turn(user_id: str, turn_id: str, clients: tuple = Depends(get_supabase_and_groq)):
     supabase, _groq, _groq_backup = clients
-    try:
-        return TurnResolutionResponse(resolutions=reject_turn(supabase, user_id, turn_id))
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+    return TurnResolutionResponse(resolutions=reject_turn(supabase, user_id, turn_id))

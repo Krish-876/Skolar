@@ -14,15 +14,13 @@ class HttpClient {
   }
 
   /// Add authorization header
-  void setAuthToken(String token, {RequestOptions? requestOptions}) {
-    final headers = requestOptions?.headers ?? _dio.options.headers;
-    headers['Authorization'] = 'Bearer $token';
+  void setAuthToken(String token) {
+    _dio.options.headers['Authorization'] = 'Bearer $token';
   }
 
   /// Remove authorization header
-  void removeAuthToken({RequestOptions? requestOptions}) {
-    final headers = requestOptions?.headers ?? _dio.options.headers;
-    headers.remove('Authorization');
+  void removeAuthToken() {
+    _dio.options.headers.remove('Authorization');
   }
 
   /// Set custom headers

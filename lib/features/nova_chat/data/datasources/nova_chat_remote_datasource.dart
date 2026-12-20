@@ -1,11 +1,9 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:Skolar/core/config/environment.dart';
-import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
 import 'package:Skolar/features/nova_chat/data/models/chat_message_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/proposal_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/study_plan_dto.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 abstract class INovaChatRemoteDatasource {
   Future<NovaChatResponseDto> sendMessage({
@@ -53,37 +51,25 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
   final Dio _dio;
   final String _baseUrl;
 
-  NovaChatRemoteDatasource({Dio? dio})
-    : _baseUrl = Environment.currentEnvironment().apiBaseUrl,
+  NovaChatRemoteDatasource({Dio? dio, String? baseUrl})
+    : _baseUrl = baseUrl ?? Environment.development.apiBaseUrl,
       _dio =
           dio ??
           Dio(
             BaseOptions(
-              baseUrl: Environment.currentEnvironment().apiBaseUrl,
+              baseUrl: baseUrl ?? Environment.development.apiBaseUrl,
               connectTimeout: const Duration(seconds: 25),
               receiveTimeout: const Duration(seconds: 45),
               headers: {'Content-Type': 'application/json'},
             ),
-          ) {
-    _dio.interceptors.add(SupabaseAuthInterceptor(dio: _dio));
-  }
-
-  String _authenticatedUserId() {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
-    final accessToken =
-        Supabase.instance.client.auth.currentSession?.accessToken;
-    if (userId == null || accessToken == null) {
-      throw const PleaseSignInAgainException();
-    }
-    return userId;
-  }
+          );
 
   @override
   Future<NovaChatResponseDto> sendMessage({
     required String userId,
     required String question,
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     final fullUrl = '$_baseUrl/chat/$effectiveUserId';
     debugPrint('🔵 [NovaChatDatasource] Sending message to: $fullUrl');
     debugPrint('🔵 [NovaChatDatasource] Payload: {question: "$question"}');
@@ -109,7 +95,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
 
       throw Exception('Unexpected server response: ${response.statusCode}');
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint('🔴 [NovaChatDatasource] DioException type: ${e.type}');
       debugPrint('🔴 [NovaChatDatasource] DioException message: ${e.message}');
       debugPrint('🔴 [NovaChatDatasource] DioException error: ${e.error}');
@@ -140,7 +125,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     required String userId,
     String triggerType = 'full_pass',
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     debugPrint(
       '🔵 [NovaChatDatasource] runReasoning for $effectiveUserId with trigger: $triggerType',
     );
@@ -159,7 +144,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       }
       throw Exception('Failed to generate reasoning study plan.');
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint(
         '🔴 [NovaChatDatasource] Reasoning DioException: ${e.message}',
       );
@@ -179,15 +163,14 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
 
   @override
   Future<Map<String, dynamic>> getFacts({required String userId}) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.get('/facts/$effectiveUserId');
       if (response.statusCode == 200 && response.data is Map) {
         return response.data as Map<String, dynamic>;
       }
       return {};
-    } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
+    } catch (e) {
       debugPrint('🔴 [NovaChatDatasource] getFacts Error: $e');
       return {};
     }
@@ -195,7 +178,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
 
   @override
   Future<List<String>> getInitialSuggestions({required String userId}) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.get('/chat/$effectiveUserId/suggestions');
       if (response.statusCode == 200 && response.data is Map) {
@@ -203,8 +186,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
         final list = rawList.map((s) => s.toString()).toList();
         if (list.isNotEmpty) return list;
       }
-    } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
+    } catch (e) {
       debugPrint('🔴 [NovaChatDatasource] getInitialSuggestions Error: $e');
     }
 
@@ -218,7 +200,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
 
   @override
   Future<bool> checkHealth() async {
-    _authenticatedUserId();
     try {
       debugPrint('🔵 [NovaChatDatasource] Checking health at $_baseUrl/health');
       final response = await _dio.get('/health');
@@ -226,8 +207,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
         '🟢 [NovaChatDatasource] Health status: ${response.statusCode}, data: ${response.data}',
       );
       return response.statusCode == 200;
-    } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
+    } catch (e) {
       debugPrint('🔴 [NovaChatDatasource] Health check failed: $e');
       return false;
     }
@@ -247,7 +227,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
   Future<List<PendingProposalDto>> getPendingProposals({
     required String userId,
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.get('/proposals/$effectiveUserId/pending');
       if (response.statusCode == 200 && response.data is Map) {
@@ -262,7 +242,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       }
       return [];
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint('🔴 [NovaChatDatasource] getPendingProposals Error: $e');
       throw Exception(
         'Could not load pending proposals (${_proposalErrorMessage(e)})',
@@ -275,7 +254,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     required String userId,
     required String proposalId,
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.post(
         '/proposals/$effectiveUserId/$proposalId/confirm',
@@ -284,7 +263,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
         response.data as Map<String, dynamic>,
       );
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint('🔴 [NovaChatDatasource] confirmProposal Error: $e');
       throw Exception('Could not confirm (${_proposalErrorMessage(e)})');
     }
@@ -295,7 +273,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     required String userId,
     required String proposalId,
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.post(
         '/proposals/$effectiveUserId/$proposalId/reject',
@@ -304,7 +282,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
         response.data as Map<String, dynamic>,
       );
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint('🔴 [NovaChatDatasource] rejectProposal Error: $e');
       throw Exception('Could not reject (${_proposalErrorMessage(e)})');
     }
@@ -315,7 +292,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     required String userId,
     required String turnId,
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.post(
         '/proposals/$effectiveUserId/turn/$turnId/confirm',
@@ -329,7 +306,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
           )
           .toList();
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint('🔴 [NovaChatDatasource] confirmProposalTurn Error: $e');
       throw Exception('Could not confirm (${_proposalErrorMessage(e)})');
     }
@@ -340,7 +316,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     required String userId,
     required String turnId,
   }) async {
-    final effectiveUserId = _authenticatedUserId();
+    final effectiveUserId = userId.isNotEmpty ? userId : 'dev-user-001';
     try {
       final response = await _dio.post(
         '/proposals/$effectiveUserId/turn/$turnId/reject',
@@ -354,7 +330,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
           )
           .toList();
     } on DioException catch (e) {
-      rethrowIfSessionExpired(e);
       debugPrint('🔴 [NovaChatDatasource] rejectProposalTurn Error: $e');
       throw Exception('Could not reject (${_proposalErrorMessage(e)})');
     }

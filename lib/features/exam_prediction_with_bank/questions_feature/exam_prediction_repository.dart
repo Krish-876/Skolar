@@ -19,6 +19,7 @@ abstract class ExamPredictionRepository {
     required String college,
     String? subjectId,
     String? campusId,
+    String? uploadedBy,
     String? docType,
   });
 

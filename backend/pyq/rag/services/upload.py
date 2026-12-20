@@ -107,7 +107,6 @@ def run_upload_pyq(
     subject_id: str | None = None,
     campus_id: str | None = None,
     uploaded_by: str | None = None,
-    uploaded_as: str = "student",
     doc_type: str = "pyq",
     storage_path: str = "direct_upload",
     filename: str | None = None,
@@ -140,7 +139,6 @@ def run_upload_pyq(
                 campus_id=campus_id,
                 exam_type=exam_type,
                 paper_year=paper_year,
-                uploaded_as=uploaded_as,
             )
         except Exception as e:
             logger.warning(f"[upload_solution] failed to create uploaded_pdfs row: {e}")
@@ -174,7 +172,6 @@ def run_upload_pyq(
             campus_id=campus_id,
             exam_type=exam_type,
             paper_year=paper_year,
-            uploaded_as=uploaded_as,
         )
         logger.info(f"[upload_pyq] created uploaded_pdfs row: {pdf_id}")
     except Exception as e:

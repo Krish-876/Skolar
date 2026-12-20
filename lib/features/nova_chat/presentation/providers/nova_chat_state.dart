@@ -7,7 +7,6 @@ class NovaChatState {
   final List<ChatMessageEntity> messages;
   final bool isThinking;
   final bool isBackendOnline;
-  final bool isSignedOut;
   final MascotState mascotState;
   final String? errorMessage;
   final List<String> suggestions;
@@ -20,7 +19,6 @@ class NovaChatState {
     this.messages = const [],
     this.isThinking = false,
     this.isBackendOnline = true,
-    this.isSignedOut = false,
     this.mascotState = MascotState.idle,
     this.errorMessage,
     this.suggestions = const [],
@@ -35,7 +33,6 @@ class NovaChatState {
     List<ChatMessageEntity>? messages,
     bool? isThinking,
     bool? isBackendOnline,
-    bool? isSignedOut,
     MascotState? mascotState,
     String? errorMessage,
     List<String>? suggestions,
@@ -46,7 +43,6 @@ class NovaChatState {
       messages: messages ?? this.messages,
       isThinking: isThinking ?? this.isThinking,
       isBackendOnline: isBackendOnline ?? this.isBackendOnline,
-      isSignedOut: isSignedOut ?? this.isSignedOut,
       mascotState: mascotState ?? this.mascotState,
       errorMessage: errorMessage,
       suggestions: suggestions ?? this.suggestions,
