@@ -171,17 +171,29 @@ def to_jsonable(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Score Nova's chat replies against fixed scenarios.")
     parser.add_argument("--only", metavar="ID", help="run just this scenario id")
+    parser.add_argument(
+        "--suite",
+        choices=("default", "advisor"),
+        default="default",
+        help="scenario suite to run; 'advisor' runs only the advisor-persona scenarios "
+        "(set NOVA_ADVISOR_PROMPT=true so the addendum is actually applied)",
+    )
     parser.add_argument("--no-judge", action="store_true", help="skip the LLM judge criteria")
     parser.add_argument("--out", metavar="FILE", help="write full results (replies and rule outcomes) as JSON")
     parser.add_argument("--delay", type=float, default=0.0, help="seconds to sleep between scenarios (rate limits)")
     args = parser.parse_args(argv)
 
-    scenarios = SCENARIOS
+    pool = SCENARIOS
+    if args.suite == "advisor":
+        from nova.evals.scenarios_advisor import ADVISOR_SCENARIOS
+
+        pool = ADVISOR_SCENARIOS
+    scenarios = pool
     if args.only:
-        scenarios = [s for s in SCENARIOS if s["id"] == args.only]
+        scenarios = [s for s in pool if s["id"] == args.only]
         if not scenarios:
             print(f"No scenario with id {args.only!r}. Known ids:", file=sys.stderr)
-            print("\n".join(f"  {s['id']}" for s in SCENARIOS), file=sys.stderr)
+            print("\n".join(f"  {s['id']}" for s in pool), file=sys.stderr)
             return 2
 
     # Same client setup the app uses; no key handling duplicated here.

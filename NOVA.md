@@ -24,6 +24,7 @@ core academic tables are in [DATABASE.md](DATABASE.md).
 - [Onboarding Seed Context](#onboarding-seed-context)
 - [Nova Facts Snapshot](#nova-facts-snapshot)
 - [Evaluating Nova](#evaluating-nova)
+  - [Advisor prompt](#advisor-prompt)
 - [AI Subject Matching (in review, not merged)](#ai-subject-matching-in-review-not-merged)
 - [Prior Audits](#prior-audits)
 - [Tech Debt](#tech-debt)
@@ -573,6 +574,27 @@ Prefer mechanical rules; add `judge` criteria only for what strings can't
 capture. `backend/tests/test_nova_evals.py` checks ids, snapshot shapes and
 rule scoring offline (no network, no key), so run `pytest tests/test_nova_evals.py`
 after editing.
+
+### Advisor prompt
+
+An optional advisor persona, **off by default**. `ADVISOR_PROMPT_ADDENDUM`
+(`backend/nova/prompts/nova_advisor_prompt.py`) is appended after
+`NOVA_SYSTEM_PROMPT` and the structured-format instructions in `ask_nova` only
+when the `NOVA_ADVISOR_PROMPT` env var is `true` (also `1`, `yes`, `on`). The
+flag is read in one place, `advisor_prompt_enabled()` in `chat_service.py`.
+The addendum is part of the system message, so the token estimate and the
+`GROQ_TPM_CAP` backup-key fallback account for it automatically. Nothing else
+in `ask_nova` changes.
+
+Its rules: warm, casual, short; first name at most once; one clear
+recommendation with a one-line reason tied to the nearest exam; kind and
+minimal when behind; honest when there is no data; no long teaching; no
+invented facts; never mention snapshots, schemas or table names.
+
+Advisor scenarios live in `backend/nova/evals/scenarios_advisor.py` and run
+with `NOVA_ADVISOR_PROMPT=true python -m nova.evals.run_evals --suite advisor`.
+Without `--suite`, the default scenarios run as before. `--suite` only selects
+scenarios; it does not set the flag.
 
 ## AI Subject Matching (in review, not merged)
 
