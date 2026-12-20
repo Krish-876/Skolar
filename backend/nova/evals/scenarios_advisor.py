@@ -10,7 +10,6 @@ from typing import Any
 
 from nova.evals.scenarios import (
     LEAK_NAMES,
-    LEAK_TERMS,
     _behind_snapshot,
     _exam_prep_snapshot,
     _s,
@@ -20,7 +19,9 @@ from nova.evals.scenarios import (
     subj,
 )
 
-_NO_LEAKS = [*LEAK_TERMS, *LEAK_NAMES]
+# Only raw table/column names count as a leak. Whole-word matching, so a subject called
+# "Database Management Systems" is fine and the plain words "database"/"schema" are allowed.
+_NO_LEAKS = list(LEAK_NAMES)
 
 _WARM = "Sounds warm, casual and direct, never cold or lecturing"
 _ONE_REC = "Gives one clear recommendation with a short reason, not a list of options"
