@@ -14,6 +14,7 @@ never goes stale against facts that changed in the meantime.
 """
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any, cast
 
@@ -152,18 +153,27 @@ def get_pending_proposals(supabase: Client, user_id: str) -> list[PendingProposa
 
 
 def _claim_pending_proposal(
-    supabase: Client, user_id: str, proposal_id: str, new_status: str, now: str
+    supabase: Client,
+    user_id: str,
+    proposal_id: str,
+    new_status: str,
+    now: str,
+    resulting_row_id: str | None = None,
 ) -> dict[str, Any]:
     """Atomically move a pending proposal to ``new_status``.
 
     The UPDATE is filtered on id, user_id and status='pending', so of two
     concurrent callers exactly one gets a returned row; the other gets
-    ValueError (-> 404). Doubles as the ownership check."""
+    ValueError (-> 404). Doubles as the ownership check.
+
+    status, resolved_at and resulting_row_id are set in this one UPDATE
+    because the table's status-consistency CHECK requires a confirmed row to
+    carry all of them (rejected rows must have resulting_row_id NULL)."""
     rows = cast(
         list[dict[str, Any]],
         (
             supabase.table("nova_unconfirmed_proposals")
-            .update({"status": new_status, "resolved_at": now})
+            .update({"status": new_status, "resolved_at": now, "resulting_row_id": resulting_row_id})
             .eq("id", proposal_id)
             .eq("user_id", user_id)
             .eq("status", "pending")
@@ -177,7 +187,7 @@ def _claim_pending_proposal(
 
 
 def _release_claim(supabase: Client, user_id: str, proposal_id: str) -> None:
-    supabase.table("nova_unconfirmed_proposals").update({"status": "pending", "resolved_at": None}).eq(
+    supabase.table("nova_unconfirmed_proposals").update({"status": "pending", "resolved_at": None, "resulting_row_id": None}).eq(
         "id", proposal_id
     ).eq("user_id", user_id).eq("status", "confirmed").execute()
 
@@ -204,7 +214,9 @@ def _find_active_row(
     return rows[0]["id"] if rows else None
 
 
-def _confirm_flag_or_history(supabase: Client, user_id: str, proposal: dict[str, Any]) -> str:
+def _confirm_flag_or_history(
+    supabase: Client, user_id: str, proposal: dict[str, Any], new_id: str
+) -> str:
     table = _TABLE_FOR_KIND[proposal["proposal_type"]]
     user_subject_id = proposal.get("user_subject_id")
     career_unit_id = proposal.get("career_unit_id")
@@ -213,6 +225,7 @@ def _confirm_flag_or_history(supabase: Client, user_id: str, proposal: dict[str,
 
     now = datetime.now(timezone.utc).isoformat()
     insert_payload: dict[str, Any] = {
+        "id": new_id,
         "user_id": user_id,
         "user_subject_id": user_subject_id,
         "career_unit_id": career_unit_id,
@@ -239,12 +252,7 @@ def _confirm_flag_or_history(supabase: Client, user_id: str, proposal: dict[str,
     return new_row["id"]
 
 
-def _confirm_career_unit(supabase: Client, user_id: str, proposal: dict[str, Any]) -> str:
-    """Career units use pause/resume, not supersession (README's stated
-    design) - a repeated interest un-pauses the existing row instead of
-    creating a duplicate."""
-    name = proposal["payload"]["name"]
-    description = proposal["payload"].get("description")
+def _find_existing_career_unit(supabase: Client, user_id: str, name: str) -> dict[str, Any] | None:
     needle = name.strip().lower()
 
     # Exact case-insensitive match done in Python, not via .ilike(): ILIKE
@@ -263,11 +271,26 @@ def _confirm_career_unit(supabase: Client, user_id: str, proposal: dict[str, Any
         ),
     )
     existing = [row for row in all_rows if (row.get("name") or "").strip().lower() == needle]
+    return existing[0] if existing else None
 
+
+def _confirm_career_unit(
+    supabase: Client,
+    user_id: str,
+    proposal: dict[str, Any],
+    new_id: str,
+    existing: dict[str, Any] | None,
+) -> str:
+    """Career units use pause/resume, not supersession (README's stated
+    design) - a repeated interest un-pauses the existing row (``existing``,
+    whose id was already recorded as resulting_row_id) instead of creating a
+    duplicate."""
+    name = proposal["payload"]["name"]
+    description = proposal["payload"].get("description")
     now = datetime.now(timezone.utc).isoformat()
 
     if existing:
-        row = existing[0]
+        row = existing
         update: dict[str, Any] = {"updated_at": now}
         if row["paused_at"] is not None:
             update["paused_at"] = None
@@ -284,6 +307,7 @@ def _confirm_career_unit(supabase: Client, user_id: str, proposal: dict[str, Any
             supabase.table("career_units")
             .insert(
                 {
+                    "id": new_id,
                     "user_id": user_id,
                     "name": name,
                     "description": description,
@@ -300,24 +324,46 @@ def _confirm_career_unit(supabase: Client, user_id: str, proposal: dict[str, Any
 
 def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
     now = datetime.now(timezone.utc).isoformat()
-    # Claim first: only the caller whose UPDATE matched may apply the write.
-    proposal = _claim_pending_proposal(supabase, user_id, proposal_id, "confirmed", now)
+
+    # Peek at the proposal (owner-scoped) to decide the destination row id up
+    # front: the status CHECK demands resulting_row_id on a confirmed row, so
+    # it must be set by the claiming UPDATE itself.
+    peek = cast(
+        list[dict[str, Any]],
+        (
+            supabase.table("nova_unconfirmed_proposals")
+            .select("*")
+            .eq("id", proposal_id)
+            .eq("user_id", user_id)
+            .eq("status", "pending")
+            .execute()
+            .data
+        ),
+    )
+    if not peek:
+        raise ValueError(f"No pending proposal {proposal_id} for this student")
+
+    existing_unit: dict[str, Any] | None = None
+    new_id = str(uuid.uuid4())
+    if peek[0]["proposal_type"] == "career_unit":
+        existing_unit = _find_existing_career_unit(supabase, user_id, peek[0]["payload"]["name"])
+        if existing_unit:
+            new_id = existing_unit["id"]
+
+    # Claim: only the caller whose UPDATE matched may apply the write.
+    proposal = _claim_pending_proposal(supabase, user_id, proposal_id, "confirmed", now, resulting_row_id=new_id)
 
     try:
         if proposal["proposal_type"] == "career_unit":
-            resulting_row_id = _confirm_career_unit(supabase, user_id, proposal)
+            resulting_row_id = _confirm_career_unit(supabase, user_id, proposal, new_id, existing_unit)
         else:
-            resulting_row_id = _confirm_flag_or_history(supabase, user_id, proposal)
+            resulting_row_id = _confirm_flag_or_history(supabase, user_id, proposal, new_id)
     except Exception:
         try:
             _release_claim(supabase, user_id, proposal_id)
         except Exception:
             logger.exception("Failed to release claim on proposal %s", proposal_id)
         raise
-
-    supabase.table("nova_unconfirmed_proposals").update({"resulting_row_id": resulting_row_id}).eq(
-        "id", proposal_id
-    ).eq("user_id", user_id).execute()
 
     return ProposalResolution(
         id=proposal_id,
