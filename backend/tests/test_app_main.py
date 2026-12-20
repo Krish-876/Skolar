@@ -16,7 +16,7 @@ with patch.dict(
     {
         "SUPABASE_URL": os.environ.get("SUPABASE_URL") or "https://example.supabase.co",
         "SUPABASE_KEY": os.environ.get("SUPABASE_KEY")
-        or "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.c2lnbmF0dXJl",
+        or "test-placeholder-key",
     },
 ):
     from app import main as main_module  # noqa: E402
