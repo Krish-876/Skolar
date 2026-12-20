@@ -18,7 +18,6 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Skolar Backend API")
 app.add_exception_handler(Exception, global_exception_handler)
-app.add_middleware(CORSMiddleware, **cors_kwargs())
 
 _BYPASS_PATHS = {"/health", "/docs", "/openapi.json", "/redoc"}
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -59,6 +58,11 @@ async def security_gatekeeper_middleware(request: Request, call_next):
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 
     return await call_next(request)
+
+
+# Keep CORS outermost so responses rejected by the gatekeeper still carry CORS
+# headers for browser clients.
+app.add_middleware(CORSMiddleware, **cors_kwargs())
 
 
 @app.get("/health")

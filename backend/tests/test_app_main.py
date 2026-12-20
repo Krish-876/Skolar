@@ -126,6 +126,18 @@ def test_per_ip_limit_and_preflight_bypass(monkeypatch):
         assert resp.status_code != 429
 
 
+def test_per_ip_limit_429_includes_cors_for_allowed_origin(monkeypatch):
+    monkeypatch.setattr(auth, "rate_limiter", SlidingWindowRateLimiter({"general": (1, 60.0), "nova": (2, 60.0)}))
+    client = TestClient(main_module.app)
+    headers = {"Origin": "http://localhost:3000"}
+
+    assert client.get("/me", headers=headers).status_code == 401
+    response = client.get("/me", headers=headers)
+
+    assert response.status_code == 429
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:3000"
+
+
 def test_cors_default_origins_not_wildcard(monkeypatch):
     from shared.http import cors_kwargs
 

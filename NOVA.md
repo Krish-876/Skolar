@@ -112,21 +112,23 @@ constructed, returning `401` for missing/invalid authentication and `403` for
 cross-user access. The service currently exposes student-owned operations
 only; no administrator-only Nova operation is defined in this repository.
 
-The separate `backend/app` trigger route accepts only trusted application
-roles (`student` or `admin`) from verified JWT `app_metadata`. Supabase's
-generic JWT role claim is not treated as an application role, and missing or
-unrecognized application role metadata is denied.
+The separate `backend/app` trigger route authenticates through
+`shared.auth.get_current_user_id`, which verifies the bearer token with
+Supabase Auth's `get_user(token)`. `require_roles` loads the caller's role
+from `public.users.role`; the trigger route allows `student`, `admin`, and
+`super_admin`.
 
 ### Data policy shield
 
-Before Nova, subject matching, PYQ extraction, or question-generation
-payloads reach an external model, `backend/nova/services/privacy.py` makes a
-structured safe copy. Direct identifiers (`email`, phone fields, full names,
-roll numbers, and `user_id`) are redacted by field policy; common email,
-phone, and labelled roll-number values in free text are also redacted.
-Academic attributes such as branch, semester, subject, and topic remain
-available. Unsupported payload values fail closed, and API error responses
-use generic messages rather than returning exception text or tracebacks.
+The sanitizer at `backend/shared/privacy.py` protects only payload paths that
+call it, including Nova chat/reasoning and subject matching. On those paths,
+direct identifiers (`email`, phone fields, full names, roll numbers, and
+`user_id`) are redacted by field policy; common email, phone, and labelled
+roll-number values in free text are also redacted. Academic attributes such as
+branch, semester, subject, and topic remain available. The PYQ
+`generate_question` path does not call this sanitizer, so its inputs are not
+covered by this privacy guarantee. API error responses use generic messages
+rather than returning exception text or tracebacks.
 
 ## Proposals Flow (Confirmation Gate)
 
@@ -286,12 +288,10 @@ uvicorn app.main:app --reload --port 8001
   staleness, situation-flag confirmed, standing-flag confirmed, industry
   relevance refreshed, capacity changed, and new career unit — one query per
   student, not a per-unit loop.
-- **Auth is real here** — `security_gatekeeper_middleware`
-  (`backend/app/main.py`) verifies local HS256 Supabase JWTs with required
-  `aud`, `exp`, and `sub` claims and returns 401 on failure.
-  `require_student_or_admin` (`backend/app/dependencies.py`) then requires
-  trusted `app_metadata.roles` containing `student` or `admin`, returning 403
-  otherwise.
+- **Auth is real here** — `shared.auth.get_current_user_id` verifies the
+  bearer token through Supabase Auth's `get_user(token)` and returns 401 on
+  failure. `require_roles` reads the role from `public.users.role`; this route
+  permits `student`, `admin`, and `super_admin`, returning 403 for other roles.
 - **Not called from anywhere yet.** No scheduler/cron exists in `backend/`
   to call this on a timer, and nothing in Flutter calls it either — it's
   live and correct, but currently invoked by nothing. The Nova chat UI
