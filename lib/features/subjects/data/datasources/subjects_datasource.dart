@@ -193,22 +193,15 @@ class SubjectsRemoteDataSource implements SubjectsDataSource {
           .catchError((_) {});
     }
 
-    final catalogRow = await _client
-        .from('custom_subjects')
-        .upsert(
-          {
-            'institution_id': resolvedInstitutionId,
-            'course_code': courseCode,
-            'name': name,
-            'credits': credits,
-          },
-          onConflict: 'institution_id, course_code',
-          ignoreDuplicates: false,
-        )
-        .select('id')
-        .single();
-
-    final customSubjectId = catalogRow['id'] as String;
+    final customSubjectId = await _client.rpc(
+      'get_or_create_custom_subject',
+      params: {
+        'p_institution_id': resolvedInstitutionId,
+        'p_course_code': courseCode,
+        'p_name': name,
+        'p_credits': credits,
+      },
+    ) as String;
 
     final response = await _client
         .from('user_subjects')
