@@ -137,10 +137,21 @@ def test_suite_flag_runs_only_advisor_scenarios(monkeypatch):
     )
     monkeypatch.setattr(run_evals, "print_table", lambda results: None)
 
-    assert run_evals.main(["--suite", "advisor"]) == 0
+    assert run_evals.main(["--suite", "advisor", "--pause", "0"]) == 0
     assert seen == [s["id"] for s in ADVISOR_SCENARIOS]
 
     seen.clear()
-    assert run_evals.main([]) == 0
+    assert run_evals.main(["--pause", "0"]) == 0
     assert len(seen) == len(run_evals.SCENARIOS)
     assert not any(i.startswith("advisor-") for i in seen)
+
+
+def test_advisor_leak_rule_flags_table_names_not_database_subjects():
+    from nova.evals.scoring import score_mechanical
+
+    leaks = ADVISOR_SCENARIOS[0]["expect"]["must_not_mention"]
+    expect = {"must_not_mention": leaks}
+    ok = {"message": "Start with Database Management Systems. The schema of a relation is fair game.", "data": None}
+    assert score_mechanical(expect, ok)[0].passed
+    for bad in ("I read user_subjects for that", "per staleness_tracker you are behind"):
+        assert not score_mechanical(expect, {"message": bad, "data": None})[0].passed

@@ -4,6 +4,7 @@ Usage (from backend/):
     python -m nova.evals.run_evals
     python -m nova.evals.run_evals --only exam5d-weak-what-now
     python -m nova.evals.run_evals --no-judge --out results.json
+    python -m nova.evals.run_evals --repeat 3 --pause 15
 
 Exit code is non-zero if any mechanical rule fails or any scenario errors.
 Judge criteria are advisory: they are reported but never affect the exit code.
@@ -14,6 +15,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
+import re
 import sys
 import time
 from typing import Any
@@ -29,6 +32,35 @@ JUDGE_SYSTEM_PROMPT = (
     'Output only JSON: {"results": [{"criterion": "<verbatim>", "pass": true|false, "reason": "<one sentence>"}]} '
     "with exactly one entry per criterion, in the same order."
 )
+
+
+MAX_RATE_LIMIT_RETRIES = 4
+_RETRY_IN = re.compile(r"try again in\s+(?:(\d+)m)?\s*([\d.]+)s", re.IGNORECASE)
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    return type(exc).__name__ == "RateLimitError" or getattr(exc, "status_code", None) == 429
+
+
+def _retry_wait_seconds(exc: BaseException) -> int:
+    """Seconds to sleep before retrying: the N in "try again in Ns" plus 1 (60s if unparseable)."""
+    m = _RETRY_IN.search(str(exc))
+    if not m:
+        return 61
+    return math.ceil(int(m.group(1) or 0) * 60 + float(m.group(2))) + 1
+
+
+def with_rate_limit_retry(fn: Any) -> Any:
+    """Call fn(); on a 429 sleep as the error asks and retry, up to MAX_RATE_LIMIT_RETRIES times."""
+    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+        try:
+            return fn()
+        except Exception as e:
+            if not _is_rate_limit(e) or attempt == MAX_RATE_LIMIT_RETRIES:
+                raise
+            wait = _retry_wait_seconds(e)
+            print(f"  rate limited, sleeping {wait}s (retry {attempt + 1}/{MAX_RATE_LIMIT_RETRIES})", flush=True)
+            time.sleep(wait)
 
 
 def reply_to_dict(parsed: Any) -> dict[str, Any]:
@@ -55,14 +87,16 @@ def judge_reply(
         "criteria": criteria,
     }
     try:
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-                {"role": "user", "content": json.dumps(user_payload, default=str)},
-            ],
-            temperature=0,
-            response_format={"type": "json_object"},
+        resp = with_rate_limit_retry(
+            lambda: client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
+                    {"role": "user", "content": json.dumps(user_payload, default=str)},
+                ],
+                temperature=0,
+                response_format={"type": "json_object"},
+            )
         )
         graded = json.loads(resp.choices[0].message.content or "{}").get("results", [])
         results = []
@@ -85,13 +119,15 @@ def run_scenario(scenario: dict[str, Any], groq: Any, groq_backup: Any, model: s
 
     out: dict[str, Any] = {"id": scenario["id"], "error": None, "reply": None, "rules": []}
     try:
-        parsed = ask_nova(
-            groq,
-            scenario["snapshot"],
-            scenario["message"],
-            [ChatTurn(**t) for t in scenario["history"]],
-            groq_backup=groq_backup,
-            model=model,
+        parsed = with_rate_limit_retry(
+            lambda: ask_nova(
+                groq,
+                scenario["snapshot"],
+                scenario["message"],
+                [ChatTurn(**t) for t in scenario["history"]],
+                groq_backup=groq_backup,
+                model=model,
+            )
         )
         reply = reply_to_dict(parsed)
     except Exception as e:
@@ -156,10 +192,48 @@ def has_mechanical_failure(results: list[dict[str, Any]]) -> bool:
     return any(r["error"] or any(x.kind == "mechanical" and not x.passed for x in r["rules"]) for r in results)
 
 
+def progress_line(index: int, total: int, result: dict[str, Any], run: int, repeat: int) -> str:
+    tag = f"[{index}/{total}] {result['id']}" + (f" (run {run}/{repeat})" if repeat > 1 else "")
+    if result["error"]:
+        return f"{tag}: ERROR {result['error']}"
+    mp, mt, jp, jt = _summarise(result)
+    return f"{tag}: mech {mp}/{mt}" + (f", judge {jp}/{jt}" if jt else "")
+
+
+def print_repeat_summary(runs: dict[str, list[dict[str, Any]]]) -> None:
+    """Pass rate per scenario and per rule across repeated runs."""
+    width = max((len(i) for i in runs), default=10)
+    print(f"{'scenario'.ljust(width)}  clean runs  rule pass rates")
+    print("-" * (width + 50))
+    total_rules = passed_rules = 0
+    for sid, results in runs.items():
+        n = len(results)
+        clean = sum(
+            1 for r in results if not r["error"] and all(x.passed for x in r["rules"] if x.kind == "mechanical")
+        )
+        rates: dict[str, list[bool]] = {}
+        for r in results:
+            for x in r["rules"]:
+                rates.setdefault(x.rule, []).append(x.passed)
+                total_rules += 1
+                passed_rules += x.passed
+        errors = sum(1 for r in results if r["error"])
+        cells = " ".join(f"{k.split(':')[0]}={sum(v)}/{n}" for k, v in rates.items())
+        print(
+            f"{sid.ljust(width)}  {clean}/{n}".ljust(width + 14)
+            + f"  {cells}"
+            + (f"  ({errors} error(s))" if errors else "")
+        )
+    print("-" * (width + 50))
+    pct = f"{100 * passed_rules / total_rules:.0f}%" if total_rules else "n/a"
+    print(f"Overall rule pass rate: {passed_rules}/{total_rules} ({pct})")
+
+
 def to_jsonable(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
             "id": r["id"],
+            "run": r.get("run", 1),
             "error": r["error"],
             "reply": r["reply"],
             "rules": [{"rule": x.rule, "kind": x.kind, "passed": x.passed, "detail": x.detail} for x in r["rules"]],
@@ -180,8 +254,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--no-judge", action="store_true", help="skip the LLM judge criteria")
     parser.add_argument("--out", metavar="FILE", help="write full results (replies and rule outcomes) as JSON")
-    parser.add_argument("--delay", type=float, default=0.0, help="seconds to sleep between scenarios (rate limits)")
+    parser.add_argument(
+        "--pause",
+        "--delay",
+        dest="pause",
+        type=float,
+        default=10.0,
+        help="seconds to sleep between scenario runs, to stay under rate limits (default 10)",
+    )
+    parser.add_argument(
+        "--repeat", type=int, default=1, metavar="N", help="run each scenario N times, report pass rate"
+    )
     args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
 
     pool = SCENARIOS
     if args.suite == "advisor":
@@ -202,13 +288,30 @@ def main(argv: list[str] | None = None) -> int:
 
     _, groq, groq_backup = get_clients()
 
-    results = []
-    for i, scenario in enumerate(scenarios):
-        if i and args.delay:
-            time.sleep(args.delay)
-        results.append(run_scenario(scenario, groq, groq_backup, GROQ_MODEL, judge=not args.no_judge))
+    from nova.services.chat_service import advisor_prompt_enabled
 
-    print_table(results)
+    print(f"NOVA_ADVISOR_PROMPT: {'on' if advisor_prompt_enabled() else 'off'}  (suite: {args.suite})\n", flush=True)
+
+    results: list[dict[str, Any]] = []
+    by_scenario: dict[str, list[dict[str, Any]]] = {}
+    total = len(scenarios)
+    first = True
+    for i, scenario in enumerate(scenarios, 1):
+        for run in range(1, args.repeat + 1):
+            if not first and args.pause:
+                time.sleep(args.pause)
+            first = False
+            result = run_scenario(scenario, groq, groq_backup, GROQ_MODEL, judge=not args.no_judge)
+            result["run"] = run
+            results.append(result)
+            by_scenario.setdefault(scenario["id"], []).append(result)
+            print(progress_line(i, total, result, run, args.repeat), flush=True)
+
+    print()
+    if args.repeat > 1:
+        print_repeat_summary(by_scenario)
+    else:
+        print_table(results)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(to_jsonable(results), fh, indent=2, default=str)

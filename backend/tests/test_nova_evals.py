@@ -189,3 +189,103 @@ def test_judge_reply_handles_model_output_and_errors():
     client.chat.completions.create.side_effect = RuntimeError("down")
     out = run_evals.judge_reply(client, "m", scenario, reply, ["c"])
     assert not out[0].passed and "judge error" in out[0].detail
+
+
+# --- rate-limit retry, repeat, progress -----------------------------------------------
+
+
+class RateLimitError(Exception):
+    """Same class name as groq.RateLimitError, which is what the retry keys on."""
+
+
+def test_retry_wait_parses_seconds_and_minutes():
+    wait = run_evals._retry_wait_seconds
+    assert wait(RateLimitError("Rate limit reached. Please try again in 7.2s. Need more")) == 9
+    assert wait(RateLimitError("Please try again in 1m2.5s")) == 64
+    assert wait(RateLimitError("no hint here")) == 61
+
+
+def test_rate_limit_retry_sleeps_then_succeeds(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(run_evals.time, "sleep", sleeps.append)
+    calls = iter([RateLimitError("try again in 3s"), RateLimitError("try again in 4s"), "ok"])
+
+    def fn():
+        v = next(calls)
+        if isinstance(v, Exception):
+            raise v
+        return v
+
+    assert run_evals.with_rate_limit_retry(fn) == "ok"
+    assert sleeps == [4, 5]
+
+
+def test_rate_limit_retry_gives_up_after_four_retries(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(run_evals.time, "sleep", sleeps.append)
+    n = {"calls": 0}
+
+    def fn():
+        n["calls"] += 1
+        raise RateLimitError("try again in 1s")
+
+    with pytest.raises(RateLimitError):
+        run_evals.with_rate_limit_retry(fn)
+    assert n["calls"] == 5 and sleeps == [2, 2, 2, 2]
+
+
+def test_non_rate_limit_errors_are_not_retried(monkeypatch):
+    monkeypatch.setattr(run_evals.time, "sleep", lambda s: pytest.fail("should not sleep"))
+    with pytest.raises(ValueError):
+        run_evals.with_rate_limit_retry(lambda: (_ for _ in ()).throw(ValueError("x")))
+
+
+def _fake_main_env(monkeypatch, outcomes):
+    """Stub clients and run_scenario; outcomes is an iterator of per-run mechanical pass booleans."""
+    sleeps = []
+    monkeypatch.setattr("nova.services.clients.get_clients", lambda: (None, MagicMock(), None))
+    monkeypatch.setattr(run_evals.time, "sleep", sleeps.append)
+
+    def fake(scenario, *a, **k):
+        return {
+            "id": scenario["id"],
+            "error": None,
+            "reply": None,
+            "rules": [RuleResult("max_words", next(outcomes))],
+        }
+
+    monkeypatch.setattr(run_evals, "run_scenario", fake)
+    return sleeps
+
+
+def test_repeat_runs_each_scenario_n_times_and_reports_rate(monkeypatch, capsys):
+    outcomes = iter([True, False, True, True, True, True] * 40)
+    sleeps = _fake_main_env(monkeypatch, outcomes)
+    monkeypatch.setattr(run_evals, "SCENARIOS", SCENARIOS[:2])
+    code = run_evals.main(["--repeat", "3", "--pause", "7"])
+    out = capsys.readouterr().out
+    assert code == 1  # one mechanical failure in one run
+    assert "NOVA_ADVISOR_PROMPT:" in out.splitlines()[0]
+    assert "max_words=2/3" in out and "max_words=3/3" in out
+    assert "Overall rule pass rate: 5/6" in out
+    assert out.count("run 1/3") == 2  # one progress line per run, per scenario
+    assert sleeps == [7] * 5  # between every run, not before the first
+
+
+def test_flag_state_printed_and_default_pause_is_ten(monkeypatch, capsys):
+    sleeps = _fake_main_env(monkeypatch, iter([True] * 100))
+    monkeypatch.setattr(run_evals, "SCENARIOS", SCENARIOS[:2])
+    monkeypatch.setenv("NOVA_ADVISOR_PROMPT", "true")
+    assert run_evals.main([]) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0].startswith("NOVA_ADVISOR_PROMPT: on")
+    assert f"[1/2] {SCENARIOS[0]['id']}: mech 1/1" in out
+    assert sleeps == [10.0]
+    monkeypatch.delenv("NOVA_ADVISOR_PROMPT")
+    run_evals.main(["--pause", "0"])
+    assert capsys.readouterr().out.startswith("NOVA_ADVISOR_PROMPT: off")
+
+
+def test_repeat_must_be_positive():
+    with pytest.raises(SystemExit):
+        run_evals.main(["--repeat", "0"])
