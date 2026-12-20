@@ -31,6 +31,7 @@ from nova.schemas.subject_match import (
     MatchResult,
     SubjectCandidate,
 )
+from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
 
@@ -120,14 +121,20 @@ def _get_candidate_pool(
 
 def _build_messages(raw_text: str, candidate_pool: dict[str, SubjectCandidate]) -> list[dict]:
     candidate_payload = [
-        {"id": c.id, "name": c.name, "short_name": c.short_name} for c in candidate_pool.values()
+        {
+            "id": c.id,
+            "name": sanitize_for_external(c.name),
+            "short_name": sanitize_for_external(c.short_name),
+        }
+        for c in candidate_pool.values()
     ]
     return [
         {"role": "system", "content": _MATCH_INSTRUCTIONS},
         {
             "role": "user",
             "content": (
-                f"Student typed: {raw_text!r}\n\nCandidates:\n{json.dumps(candidate_payload)}"
+                f"Student typed: {sanitize_for_external(raw_text)!r}\n\n"
+                f"Candidates:\n{json.dumps(candidate_payload)}"
             ),
         },
     ]

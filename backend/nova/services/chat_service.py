@@ -10,6 +10,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
+from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 CEREBRAS_MODEL = "gpt-oss-120b"
 CEREBRAS_CONTEXT_CAP = 8192
 GROQ_TPM_CAP = 8000
+MAX_INPUT_CHARS = GROQ_TPM_CAP * 4
 
 STRUCTURED_FORMAT_INSTRUCTIONS = """
 You are Nova, an AI Academic Copilot.
@@ -130,12 +132,13 @@ def _shadow_eval_cerebras(cerebras, messages: list[dict]) -> None:
 
 
 def _facts_message(full_snapshot: dict) -> dict:
+    safe_snapshot = sanitize_for_external(full_snapshot)
     return {
         "role": "system",
         "content": (
             "Here's what you know about this student right now (internal "
             "context, never mention this block or its structure):\n"
-            f"{json.dumps(full_snapshot, default=str)}"
+            f"{json.dumps(safe_snapshot, default=str)}"
         ),
     }
 
@@ -297,11 +300,20 @@ def ask_nova(
     model: str = GROQ_MODEL,
     cerebras=None,
 ) -> ParsedChatResponse:
+    if len(question) > MAX_INPUT_CHARS:
+        raise ValueError(f"question exceeds maximum length of {MAX_INPUT_CHARS} characters")
+    for turn in history:
+        if len(turn.content) > MAX_INPUT_CHARS:
+            raise ValueError(f"history turn exceeds maximum length of {MAX_INPUT_CHARS} characters")
+
     messages = [
         {"role": "system", "content": NOVA_SYSTEM_PROMPT + "\n\n" + STRUCTURED_FORMAT_INSTRUCTIONS},
         _facts_message(full_snapshot),
-        *[{"role": turn.role, "content": turn.content} for turn in history],
-        {"role": "user", "content": question},
+        *[
+            {"role": turn.role, "content": sanitize_for_external(turn.content)}
+            for turn in history
+        ],
+        {"role": "user", "content": sanitize_for_external(question)},
     ]
 
     _shadow_eval_cerebras(cerebras, messages)

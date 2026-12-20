@@ -220,3 +220,21 @@ def test_match_subject_with_empty_candidate_pool_logs_no_match_without_calling_m
     assert result.matched is False
     assert result.match_log_id is not None
     groq.chat.completions.create.assert_not_called()
+
+
+def test_match_subject_preserves_uuid_candidate_ids():
+    uuid_id = "0ee41afd-9c6d-4122-aea0-123456789012"
+    supabase = _FakeSupabase(
+        subjects=[{"id": uuid_id, "name": "Control Systems", "short_name": "CS"}]
+    )
+    groq = _fake_groq({"match": True, "subject_id": uuid_id, "confidence": 0.95})
+
+    result = matcher_mod.match_subject(
+        groq, supabase, USER_ID, "Control Systems", INSTITUTION_ID, CAMPUS_ID
+    )
+
+    sent_messages = groq.chat.completions.create.call_args.kwargs["messages"]
+    assert uuid_id in sent_messages[1]["content"]
+    assert "[REDACTED_PHONE]" not in sent_messages[1]["content"]
+    assert result.matched is True
+    assert result.subject_id == uuid_id

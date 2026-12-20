@@ -73,27 +73,53 @@ class _FakeQuery:
 
     def execute(self) -> _FakeResult:
         if self.update_payload is not None:
+            if self.table.name == "nova_unconfirmed_proposals":
+                # Enforce the CHECK on the post-update state, like Postgres
+                # (a violating UPDATE changes nothing).
+                for r in self.rows:
+                    _assert_status_consistency({**r, **self.update_payload})
             for r in self.rows:
                 r.update(self.update_payload)
             return _FakeResult(self.rows)
         return _FakeResult(self.rows)
 
 
+def _assert_status_consistency(row: dict[str, Any]) -> None:
+    """Mirrors nova_unconfirmed_proposals_status_consistency_chk."""
+    status = row.get("status")
+    resolved = row.get("resolved_at") is not None
+    result = row.get("resulting_row_id") is not None
+    ok = (
+        (status == "pending" and not resolved and not result)
+        or (status == "rejected" and resolved and not result)
+        or (status == "confirmed" and resolved and result)
+    )
+    if not ok:
+        raise AssertionError(f"CHECK nova_unconfirmed_proposals_status_consistency_chk violated: {row}")
+
+
 class _FakeTable:
-    def __init__(self) -> None:
+    def __init__(self, name: str = "") -> None:
+        self.name = name
+        self.fail_inserts = False
         self.rows: list[dict[str, Any]] = []
 
     def select(self, *_args: Any, **_kwargs: Any) -> _FakeQuery:
         return _FakeQuery(self, self.rows.copy())
 
     def insert(self, payload: dict[str, Any]) -> _FakeQuery:
+        if self.fail_inserts:
+            raise RuntimeError("simulated destination write failure")
         row = dict(payload)
         if "id" not in row:
             row["id"] = str(uuid.uuid4())
         if "created_at" not in row:
             row["created_at"] = datetime.now(timezone.utc).isoformat()
-        if "status" not in row:
-            row["status"] = "pending"
+        if self.name == "nova_unconfirmed_proposals":
+            row.setdefault("status", "pending")
+            row.setdefault("resolved_at", None)
+            row.setdefault("resulting_row_id", None)
+            _assert_status_consistency(row)
         self.rows.append(row)
         return _FakeQuery(self, [row])
 
@@ -104,16 +130,19 @@ class _FakeTable:
 class _FakeSupabase:
     def __init__(self) -> None:
         self._tables: dict[str, _FakeTable] = {
-            "nova_unconfirmed_proposals": _FakeTable(),
-            "standing_flags": _FakeTable(),
-            "situation_flags": _FakeTable(),
-            "nova_history": _FakeTable(),
-            "career_units": _FakeTable(),
+            n: _FakeTable(n)
+            for n in (
+                "nova_unconfirmed_proposals",
+                "standing_flags",
+                "situation_flags",
+                "nova_history",
+                "career_units",
+            )
         }
 
     def table(self, name: str) -> _FakeTable:
         if name not in self._tables:
-            self._tables[name] = _FakeTable()
+            self._tables[name] = _FakeTable(name)
         return self._tables[name]
 
 
@@ -420,3 +449,142 @@ def test_supersession_scoped_to_table_and_units(
     assert row_subj_b["superseded_at"] is None
     assert row_global["superseded_at"] is None
     assert row_sit["superseded_at"] is None
+
+
+def _stage_flag(fake_supabase: _FakeSupabase, snapshot: dict[str, Any], user_id: str = "u1"):
+    fact = RawProposedFact(kind="standing_flag", text="Prefer short answers")
+    return create_proposals(fake_supabase, user_id, "turn-x", [fact], snapshot)[0]
+
+
+def test_double_confirm_second_is_404_and_one_destination_row(fake_supabase, dummy_snapshot) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot)
+
+    confirm_proposal(fake_supabase, "u1", prop.id)
+    with pytest.raises(ValueError):
+        confirm_proposal(fake_supabase, "u1", prop.id)
+
+    assert len(fake_supabase.table("standing_flags").rows) == 1
+
+
+def test_confirm_other_users_proposal_is_404(fake_supabase, dummy_snapshot) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot, user_id="u1")
+    with pytest.raises(ValueError):
+        confirm_proposal(fake_supabase, "intruder", prop.id)
+    with pytest.raises(ValueError):
+        reject_proposal(fake_supabase, "intruder", prop.id)
+    assert fake_supabase.table("nova_unconfirmed_proposals").rows[0]["status"] == "pending"
+    assert fake_supabase.table("standing_flags").rows == []
+
+
+def test_failed_destination_write_releases_claim(fake_supabase, dummy_snapshot, monkeypatch) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot)
+
+    def boom(*a: Any, **k: Any) -> str:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("nova.services.proposals_service._confirm_flag_or_history", boom)
+    with pytest.raises(RuntimeError):
+        confirm_proposal(fake_supabase, "u1", prop.id)
+    assert fake_supabase.table("nova_unconfirmed_proposals").rows[0]["status"] == "pending"
+
+    monkeypatch.undo()
+    confirm_proposal(fake_supabase, "u1", prop.id)  # retry now succeeds
+    assert len(fake_supabase.table("standing_flags").rows) == 1
+
+
+def test_reject_after_confirm_is_404(fake_supabase, dummy_snapshot) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot)
+    confirm_proposal(fake_supabase, "u1", prop.id)
+    with pytest.raises(ValueError):
+        reject_proposal(fake_supabase, "u1", prop.id)
+
+
+def test_unknown_turn_is_404(fake_supabase) -> None:
+    with pytest.raises(ValueError):
+        confirm_turn(fake_supabase, "u1", "no-such-turn")
+    with pytest.raises(ValueError):
+        reject_turn(fake_supabase, "u1", "no-such-turn")
+
+
+# ── Schema-aware confirm behaviour (status/resolved_at/resulting_row_id CHECK) ──
+
+
+def test_confirm_sets_resulting_row_id_in_claiming_update(
+    fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any]
+) -> None:
+    p = create_proposals(
+        fake_supabase, "u1", "t", [RawProposedFact(kind="standing_flag", text="x")], dummy_snapshot  # type: ignore[arg-type]
+    )[0]
+    res = confirm_proposal(fake_supabase, "u1", p.id)  # type: ignore[arg-type]
+    prop = fake_supabase.table("nova_unconfirmed_proposals").rows[0]
+    assert prop["status"] == "confirmed"
+    assert prop["resolved_at"] is not None
+    assert prop["resulting_row_id"] == res.resulting_row_id
+    assert fake_supabase.table("standing_flags").rows[0]["id"] == res.resulting_row_id
+
+
+def test_double_confirm_second_caller_gets_404(
+    fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any]
+) -> None:
+    p = create_proposals(
+        fake_supabase, "u1", "t", [RawProposedFact(kind="situation_flag", text="x")], dummy_snapshot  # type: ignore[arg-type]
+    )[0]
+    confirm_proposal(fake_supabase, "u1", p.id)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        confirm_proposal(fake_supabase, "u1", p.id)  # type: ignore[arg-type]
+    assert len(fake_supabase.table("situation_flags").rows) == 1
+
+
+@pytest.mark.parametrize(
+    ("kind", "table"),
+    [("standing_flag", "standing_flags"), ("career_unit", "career_units")],
+)
+def test_destination_failure_releases_claim_to_pending(
+    fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any], kind: str, table: str
+) -> None:
+    p = create_proposals(
+        fake_supabase, "u1", "t", [RawProposedFact(kind=kind, text="Thing")], dummy_snapshot  # type: ignore[arg-type]
+    )[0]
+    fake_supabase.table(table).fail_inserts = True
+    with pytest.raises(RuntimeError):
+        confirm_proposal(fake_supabase, "u1", p.id)  # type: ignore[arg-type]
+
+    prop = fake_supabase.table("nova_unconfirmed_proposals").rows[0]
+    assert (prop["status"], prop["resolved_at"], prop["resulting_row_id"]) == ("pending", None, None)
+    assert fake_supabase.table(table).rows == []
+
+    # Retry succeeds once the destination recovers.
+    fake_supabase.table(table).fail_inserts = False
+    res = confirm_proposal(fake_supabase, "u1", p.id)  # type: ignore[arg-type]
+    assert res.status == "confirmed"
+
+
+def test_unpause_existing_unit_records_existing_id_under_check(
+    fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any]
+) -> None:
+    existing = fake_supabase.table("career_units").insert(
+        {"user_id": "u1", "name": "Robotics", "paused_at": "2026-01-01T00:00:00Z", "confirmed_at": "2026-01-01T00:00:00Z"}
+    ).execute().data[0]
+    p = create_proposals(
+        fake_supabase, "u1", "t", [RawProposedFact(kind="career_unit", text="robotics")], dummy_snapshot  # type: ignore[arg-type]
+    )[0]
+    res = confirm_proposal(fake_supabase, "u1", p.id)  # type: ignore[arg-type]
+    assert res.resulting_row_id == existing["id"]
+    assert fake_supabase.table("nova_unconfirmed_proposals").rows[0]["resulting_row_id"] == existing["id"]
+
+
+def test_confirm_turn_satisfies_check_for_every_proposal(
+    fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any]
+) -> None:
+    facts = [
+        RawProposedFact(kind="standing_flag", text="a"),
+        RawProposedFact(kind="nova_history", text="b"),
+        RawProposedFact(kind="career_unit", text="New Unit"),
+    ]
+    create_proposals(fake_supabase, "u1", "turn-x", facts, dummy_snapshot)  # type: ignore[arg-type]
+    results = confirm_turn(fake_supabase, "u1", "turn-x")  # type: ignore[arg-type]
+    rows = fake_supabase.table("nova_unconfirmed_proposals").rows
+    assert {r["resulting_row_id"] for r in rows} == {r.resulting_row_id for r in results}
+    assert all(r["status"] == "confirmed" and r["resulting_row_id"] for r in rows)
+    with pytest.raises(ValueError):
+        confirm_turn(fake_supabase, "u1", "turn-x")  # type: ignore[arg-type]

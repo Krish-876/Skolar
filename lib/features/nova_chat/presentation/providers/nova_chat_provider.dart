@@ -23,8 +23,13 @@ final novaChatProvider =
 class NovaChatNotifier extends StateNotifier<NovaChatState> {
   final INovaChatRepository _repository;
   final Uuid _uuid = const Uuid();
+  final String? Function() _currentUserId;
 
-  NovaChatNotifier(this._repository) : super(const NovaChatState()) {
+  NovaChatNotifier(this._repository, {String? Function()? currentUserId})
+    : _currentUserId =
+          currentUserId ??
+          (() => Supabase.instance.client.auth.currentUser?.id),
+      super(const NovaChatState()) {
     _initWelcomeMessage();
     checkHealth();
   }
@@ -45,23 +50,52 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   }
 
   Future<void> _fetchInitialSuggestions() async {
+    final userId = _getUserId();
+    if (userId == null) {
+      _setSignedOut();
+      return;
+    }
     try {
       final suggestions = await _repository.getInitialSuggestions(
-        userId: _getUserId(),
+        userId: userId,
       );
+      _clearSignedOut();
       if (suggestions.isNotEmpty && state.messages.length <= 1) {
         state = state.copyWith(suggestions: suggestions);
       }
     } catch (e) {
       debugPrint('🔴 [NovaChatNotifier] _fetchInitialSuggestions error: $e');
+      if (_isSignInAgain(e)) _setSignedOut();
     }
   }
 
-  String _getUserId() {
-    final user = Supabase.instance.client.auth.currentUser;
-    final uid = user?.id ?? 'dev-student-01';
-    debugPrint('🔵 [NovaChatNotifier] Using User ID: $uid');
+  String? _getUserId() {
+    final uid = _currentUserId();
+    if (uid != null) debugPrint('🔵 [NovaChatNotifier] Using User ID: $uid');
     return uid;
+  }
+
+  void _setSignedOut() {
+    state = state.copyWith(
+      isSignedOut: true,
+      isThinking: false,
+      errorMessage: 'Please sign in again.',
+      suggestions: const [],
+    );
+  }
+
+  void _clearSignedOut() {
+    if (!state.isSignedOut) return;
+    state = state.copyWith(isSignedOut: false, errorMessage: null);
+  }
+
+  bool _isSignInAgain(Object error) =>
+      error.toString().toLowerCase().contains('please sign in again');
+
+  String? _signedInUserIdOrSetState() {
+    final userId = _getUserId();
+    if (userId == null) _setSignedOut();
+    return userId;
   }
 
   void setMascotState(MascotState mascotState) {
@@ -69,15 +103,26 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   }
 
   Future<void> checkHealth() async {
+    if (_signedInUserIdOrSetState() == null) return;
     debugPrint('🔵 [NovaChatNotifier] Checking Nova backend health...');
-    final online = await _repository.checkBackendHealth();
-    debugPrint('🟢 [NovaChatNotifier] Health check result: $online');
-    state = state.copyWith(isBackendOnline: online);
+    try {
+      final online = await _repository.checkBackendHealth();
+      debugPrint('🟢 [NovaChatNotifier] Health check result: $online');
+      state = state.copyWith(isBackendOnline: online);
+    } catch (e) {
+      if (_isSignInAgain(e)) {
+        _setSignedOut();
+      } else {
+        state = state.copyWith(isBackendOnline: false);
+      }
+    }
   }
 
   Future<void> sendMessage(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    final userId = _signedInUserIdOrSetState();
+    if (userId == null) return;
 
     debugPrint('🔵 [NovaChatNotifier] sendMessage called with: "$trimmed"');
 
@@ -124,9 +169,10 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
 
       debugPrint('🔵 [NovaChatNotifier] Calling repository.sendMessage...');
       final assistantMessage = await _repository.sendMessage(
-        userId: _getUserId(),
+        userId: userId,
         question: trimmed,
       );
+      _clearSignedOut();
 
       debugPrint(
         '🟢 [NovaChatNotifier] Received assistant response: ${assistantMessage.content}',
@@ -146,6 +192,10 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       );
     } catch (e, st) {
       debugPrint('🔴 [NovaChatNotifier] sendMessage Error: $e\n$st');
+      if (_isSignInAgain(e)) {
+        _setSignedOut();
+        return;
+      }
       final errorAssistantMsg = ChatMessageEntity(
         id: _uuid.v4(),
         role: MessageRole.assistant,
@@ -166,14 +216,17 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   }
 
   Future<void> generateStudyPlan({String? directPrompt}) async {
+    final userId = _signedInUserIdOrSetState();
+    if (userId == null) return;
     state = state.copyWith(isThinking: true, errorMessage: null);
     debugPrint('🔵 [NovaChatNotifier] generateStudyPlan started');
 
     try {
       final plan = await _repository.generateStudyPlan(
-        userId: _getUserId(),
+        userId: userId,
         triggerType: 'full_pass',
       );
+      _clearSignedOut();
 
       debugPrint(
         '🟢 [NovaChatNotifier] Study plan received: ${plan.items.length} items',
@@ -207,6 +260,10 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       );
     } catch (e, st) {
       debugPrint('🔴 [NovaChatNotifier] generateStudyPlan Error: $e\n$st');
+      if (_isSignInAgain(e)) {
+        _setSignedOut();
+        return;
+      }
       final errorMsg = ChatMessageEntity(
         id: _uuid.v4(),
         role: MessageRole.assistant,
@@ -230,26 +287,27 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     String turnId, {
     required bool confirm,
   }) async {
+    final userId = _signedInUserIdOrSetState();
+    if (userId == null) return;
     _setTurnStatus(turnId, ProposalTurnStatus.submitting);
 
     try {
       if (confirm) {
-        await _repository.confirmProposalTurn(
-          userId: _getUserId(),
-          turnId: turnId,
-        );
+        await _repository.confirmProposalTurn(userId: userId, turnId: turnId);
       } else {
-        await _repository.rejectProposalTurn(
-          userId: _getUserId(),
-          turnId: turnId,
-        );
+        await _repository.rejectProposalTurn(userId: userId, turnId: turnId);
       }
+      _clearSignedOut();
       _setTurnStatus(
         turnId,
         confirm ? ProposalTurnStatus.confirmed : ProposalTurnStatus.rejected,
       );
     } catch (e) {
       debugPrint('🔴 [NovaChatNotifier] resolveProposalTurn Error: $e');
+      if (_isSignInAgain(e)) {
+        _setSignedOut();
+        return;
+      }
       // Back to pending so the buttons re-enable and the student can retry.
       _setTurnStatus(turnId, ProposalTurnStatus.pending);
       state = state.copyWith(errorMessage: e.toString());
