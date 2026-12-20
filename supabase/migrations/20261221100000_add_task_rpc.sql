@@ -8,10 +8,14 @@
 -- Error codes:
 --   28000  not authenticated
 --   22004  a required argument is null / empty (title, topic, planned_for, ...)
---   22003  timer_seconds / priority out of range
+--   22003  timer_seconds / priority out of range; timer_seconds below the
+--          focus floor GREATEST(60, nova_config.focus_min_duration_seconds)
 --   22023  planned_for outside the allowed window
 --   42501  user_subject_id is not the caller's, or p_client_id belongs to
 --          another user's task
+--   54000  the caller already has 200 or more non-dropped tasks in the
+--          target week (the idempotent retry path is checked first and is
+--          never blocked by this)
 --
 -- Idempotency: p_client_id becomes tasks.id (the same trick complete_task
 -- uses with activity_log.id), so no new column or index is needed. A repeat
@@ -43,6 +47,7 @@ DECLARE
     v_topic text;
     v_reason text;
     v_start_day integer;
+    v_min_seconds integer;
     v_week_start date;
     v_task public.tasks;
 BEGIN
@@ -97,6 +102,29 @@ BEGIN
         RAISE EXCEPTION 'Invalid timer_seconds: %', p_timer_seconds USING ERRCODE = '22003';
     END IF;
 
+    -- Focus floor. Lookup is identical to get_activity_daily: pick the row
+    -- first (the caller's own row beats the global row), then keep the value
+    -- only if it is a plain non-negative integer (1-9 digits); anything else
+    -- yields NULL and the default 0. A malformed per-user row therefore does
+    -- NOT fall through to the global row. The effective floor is never below
+    -- the table CHECK of 60.
+    SELECT CASE WHEN (value #>> '{}') ~ '^[0-9]{1,9}$'
+                THEN (value #>> '{}')::integer END
+    INTO v_min_seconds
+    FROM public.nova_config
+    WHERE key = 'focus_min_duration_seconds'
+      AND (user_id = v_user_id OR user_id IS NULL)
+    ORDER BY user_id DESC NULLS LAST   -- per-user override beats global
+    LIMIT 1;
+
+    v_min_seconds := COALESCE(v_min_seconds, 0);
+
+    IF p_timer_seconds < GREATEST(60, v_min_seconds) THEN
+        RAISE EXCEPTION 'timer_seconds % is below the minimum %',
+            p_timer_seconds, GREATEST(60, v_min_seconds)
+            USING ERRCODE = '22003';
+    END IF;
+
     -- tasks.priority has no default, only CHECK (priority >= 1); 1 is the
     -- lowest legal value.
     IF p_priority IS NULL OR p_priority < 1 THEN
@@ -117,19 +145,34 @@ BEGIN
         END IF;
     END IF;
 
-    -- 4. week_start from the user's week start day: the user's own
-    -- nova_config row, else the global row, else 7 (Sunday). Only values that
-    -- are integers 1..7 count, so a malformed user override falls through to
-    -- the global row instead of poisoning the result. Same arithmetic as
-    -- backend/nova/services/week_utils.py week_start_for:
-    --   offset = (isoweekday - start_day) mod 7; week_start = date - offset
-    SELECT (value #>> '{}')::integer
+    -- 4. week_start from the user's week start day. The rule is the one the
+    -- Dart client uses (dashboard_supabase_datasource.dart _weekStartDay),
+    -- with the arithmetic of week_utils.dart / week_utils.py week_start_for:
+    --   * Row choice: the caller's own 'week_start_day' row if one exists,
+    --     else the global row (user_id IS NULL). The row is chosen BEFORE
+    --     its value is checked.
+    --   * Valid value: an integer 1..7 (1 = Monday ... 7 = Sunday, ISO / Dart
+    --     weekday). Accepted as a jsonb number (3, not 3.0) or a jsonb string
+    --     that parses as an integer (Dart int.tryParse: optional '+', leading
+    --     zeros). Anything else (0, 8, 3.0, null, arrays, objects, text) is
+    --     invalid.
+    --   * Fallback: an invalid chosen row does NOT fall through to the global
+    --     row; the result is 7 (Sunday), as is a missing row.
+    --   * offset = (isoweekday - start_day) mod 7; week_start = date - offset.
+    -- (backend week_start_for takes an already-resolved start_day and raises
+    -- ValueError outside 1..7; it never selects a row, so the Dart rule is
+    -- the selection rule.)
+    SELECT CASE
+             WHEN jsonb_typeof(value) = 'number' AND (value #>> '{}') ~ '^[1-7]$'
+               THEN (value #>> '{}')::integer
+             WHEN jsonb_typeof(value) = 'string' AND (value #>> '{}') ~ '^\+?0*[1-7]$'
+               THEN (value #>> '{}')::integer
+           END
     INTO v_start_day
     FROM public.nova_config
     WHERE key = 'week_start_day'
       AND (user_id = v_user_id OR user_id IS NULL)
-      AND (value #>> '{}') ~ '^[1-7]$'
-    ORDER BY user_id NULLS LAST   -- user override beats global
+    ORDER BY user_id DESC NULLS LAST   -- user override beats global
     LIMIT 1;
 
     v_start_day := COALESCE(v_start_day, 7);
@@ -137,7 +180,22 @@ BEGIN
     v_week_start := p_planned_for
         - (((EXTRACT(ISODOW FROM p_planned_for)::integer - v_start_day) % 7 + 7) % 7);
 
-    -- 5. Insert. ON CONFLICT covers two concurrent first-time calls with the
+    -- 5. Per-week cap: at most 200 non-dropped tasks per user per week_start.
+    -- The idempotent retry returned above, so a retry is never refused here.
+    -- A transaction-scoped advisory lock on (user, week) serialises concurrent
+    -- creates so two calls cannot both see 199 and both insert.
+    PERFORM pg_advisory_xact_lock(hashtextextended(v_user_id::text || ':' || v_week_start::text, 0));
+
+    IF (SELECT count(*)
+        FROM public.tasks
+        WHERE user_id = v_user_id
+          AND week_start = v_week_start
+          AND status <> 'dropped') >= 200 THEN
+        RAISE EXCEPTION 'Task limit reached for the week starting %', v_week_start
+            USING ERRCODE = '54000';
+    END IF;
+
+    -- 6. Insert. ON CONFLICT covers two concurrent first-time calls with the
     -- same client id: the loser inserts nothing and falls into the re-read.
     INSERT INTO public.tasks (
         id, user_id, week_start, planned_for, user_subject_id,
