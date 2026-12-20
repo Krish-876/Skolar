@@ -36,7 +36,8 @@ BEGIN
 
   SELECT vote INTO existing_vote
   FROM post_votes
-  WHERE user_id = v_uid AND post_id = p_post_id;
+  WHERE user_id = v_uid AND post_id = p_post_id
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     INSERT INTO post_votes (user_id, post_id, vote)
