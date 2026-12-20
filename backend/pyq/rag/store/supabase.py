@@ -142,9 +142,11 @@ def _create_pdf_record(
     campus_id: str | None,
     exam_type: str | None,
     paper_year: int | None,
+    uploaded_as: str = "student",
 ) -> str:
+    resolved_uploaded_as = "admin" if uploaded_as == "admin" else "student"
     row: dict = {
-        "uploaded_as":  "student",
+        "uploaded_as":  resolved_uploaded_as,
         "storage_path": storage_path,
         "doc_type":     doc_type,
         "status":       "running",

@@ -19,17 +19,89 @@ Any caller that relied on the implicit write must now pass persist=true.
 """
 
 import logging
-import traceback
+import os
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from shared.auth import get_current_profile, get_current_user_id, rate_limit
+
+from .llm.extraction import ExamTypeUndeterminedError
 from .services.generate import run_generate, run_generate_mcq_batch, run_generate_open_batch
 from .services.upload import run_upload_pyq
 from .store.supabase import load_bank_and_embeddings, save_generated_test
-from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
+
+# ── Config helpers ────────────────────────────────────────────────────────────
+
+_DEFAULT_ALLOWED_ORIGINS = [
+    "http://localhost",
+    "http://127.0.0.1",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:8090",
+    "http://127.0.0.1:8090",
+]
+
+_DEFAULT_MAX_UPLOAD_MB = 25
+_UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MiB
+
+
+def _get_allowed_origins() -> list[str]:
+    raw = os.getenv("ALLOWED_ORIGINS", "")
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or list(_DEFAULT_ALLOWED_ORIGINS)
+
+
+def _max_upload_bytes() -> int:
+    raw = os.getenv("MAX_UPLOAD_MB")
+    if raw is None or raw.strip() == "":
+        return _DEFAULT_MAX_UPLOAD_MB * 1024 * 1024
+    try:
+        mb = float(raw)
+    except ValueError:
+        logger.warning("[config] invalid MAX_UPLOAD_MB=%r; falling back to %d MB", raw, _DEFAULT_MAX_UPLOAD_MB)
+        return _DEFAULT_MAX_UPLOAD_MB * 1024 * 1024
+    if mb <= 0:
+        logger.warning("[config] non-positive MAX_UPLOAD_MB=%r; falling back to %d MB", raw, _DEFAULT_MAX_UPLOAD_MB)
+        return _DEFAULT_MAX_UPLOAD_MB * 1024 * 1024
+    return int(mb * 1024 * 1024)
+
+
+def _uploaded_as_from_role(role: str | None) -> str:
+    return "admin" if role in {"admin", "super_admin"} else "student"
+
+
+def _size_limit_detail(max_bytes: int) -> str:
+    if max_bytes >= 1024 * 1024:
+        return f"File exceeds maximum allowed size of {max_bytes / (1024 * 1024):g} MB."
+    return "File exceeds maximum allowed size."
+
+
+async def _read_upload_limited(file: UploadFile, max_bytes: int) -> bytes:
+    if file.size is not None and file.size > max_bytes:
+        raise HTTPException(status_code=413, detail=_size_limit_detail(max_bytes))
+
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = min(_UPLOAD_CHUNK_BYTES, max_bytes + 1)
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=_size_limit_detail(max_bytes))
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 # ── App setup ─────────────────────────────────────────────────────────────────
@@ -42,10 +114,24 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_get_allowed_origins(),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("[unhandled] %s %s failed", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
+
+
+# Every route except GET /health is registered on protected_router so new
+# routes inherit authentication automatically.
+protected_router = APIRouter(dependencies=[Depends(get_current_user_id)])
+_upload_rate_limit = rate_limit("pyq_upload")
+_generate_rate_limit = rate_limit("pyq_generate")
 
 # ── Valid exam types (mirrors schema CHECK constraint) ────────────────────────
 
@@ -152,12 +238,13 @@ def health():
     return {"status": "ok", "service": "Skolar AI API", "version": "2.2.0"}
 
 
-@app.get("/stats", response_model=StatsResponse)
+@protected_router.get("/stats", response_model=StatsResponse)
 def stats(college: str = Query(...)):
     try:
         questions, _ = load_bank_and_embeddings(college)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[stats] failed to load question bank for college=%s", college)
+        raise HTTPException(status_code=500, detail="Failed to load question bank stats.") from None
 
     subjects: dict[str, int] = {}
     paper_years: set[int] = set()
@@ -175,7 +262,7 @@ def stats(college: str = Query(...)):
     )
 
 
-@app.get("/questions", response_model=QuestionsResponse)
+@protected_router.get("/questions", response_model=QuestionsResponse)
 def get_questions(
     college: str = Query(...),
     subject: str | None = Query(None),
@@ -185,8 +272,9 @@ def get_questions(
 ):
     try:
         questions, _ = load_bank_and_embeddings(college)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[questions] failed to load questions for college=%s", college)
+        raise HTTPException(status_code=500, detail="Failed to load questions.") from None
 
     if subject:
         questions = [q for q in questions if q.get("subject", "").lower() == subject.lower()]
@@ -213,7 +301,11 @@ def get_questions(
     )
 
 
-@app.post("/generate", response_model=GenerateResponse)
+@protected_router.post(
+    "/generate",
+    response_model=GenerateResponse,
+    dependencies=[Depends(_generate_rate_limit)],
+)
 def generate(req: GenerateRequest):
     year_range = None
     if req.year_from and req.year_to:
@@ -230,16 +322,25 @@ def generate(req: GenerateRequest):
             year_range=year_range,
             k=k,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Pipeline error: {e!s}")
+    except ValueError:
+        logger.warning("[generate] no matching questions for subject=%s college=%s", req.subject, req.college)
+        raise HTTPException(status_code=404, detail="No matching questions found.") from None
+    except Exception:
+        logger.exception("[generate] pipeline error for subject=%s college=%s", req.subject, req.college)
+        raise HTTPException(status_code=500, detail="Question generation failed. Please try again later.") from None
 
     return GenerateResponse(question=question, subject=req.subject, examples_used=k)
 
 
-@app.post("/generate-batch", response_model=GenerateBatchResponse)
-def generate_batch(req: GenerateBatchRequest):
+@protected_router.post(
+    "/generate-batch",
+    response_model=GenerateBatchResponse,
+    dependencies=[Depends(_generate_rate_limit)],
+)
+def generate_batch(
+    req: GenerateBatchRequest,
+    profile: dict = Depends(get_current_profile),
+):
     """
     Generate N MCQ questions for Compre Part A practice.
 
@@ -276,13 +377,12 @@ def generate_batch(req: GenerateBatchRequest):
             year_range=year_range,
             k=k,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        # Total-failure case: run_generate_mcq_batch raises with the underlying
-        # worker error once every attempt fails, so this carries the real
-        # cause (e.g. a deprecated model name) instead of a generic message.
-        raise HTTPException(status_code=500, detail=f"Pipeline error: {e!s}")
+    except ValueError:
+        logger.warning("[generate_batch] no matching questions for subject=%s college=%s", req.subject, req.college)
+        raise HTTPException(status_code=404, detail="No matching questions found.") from None
+    except Exception:
+        logger.exception("[generate_batch] pipeline error for subject=%s college=%s", req.subject, req.college)
+        raise HTTPException(status_code=500, detail="Question generation failed. Please try again later.") from None
 
     if req.persist:
         try:
@@ -291,10 +391,12 @@ def generate_batch(req: GenerateBatchRequest):
                 college=req.college,
                 subject=req.subject,
                 exam_type=req.exam_type or "generated",
-                published_by=req.published_by,
+                # Always derive publisher identity from the verified profile;
+                # client-supplied req.published_by is accepted for compatibility and ignored.
+                published_by=profile["id"],
             )
-        except Exception as e:
-            logger.warning(f"[generate_batch] failed to save to feed: {e}")
+        except Exception:
+            logger.exception("[generate_batch] failed to save to feed")
 
     return GenerateBatchResponse(
         questions=[
@@ -313,8 +415,15 @@ def generate_batch(req: GenerateBatchRequest):
     )
 
 
-@app.post("/generate-open-batch", response_model=GenerateOpenBatchResponse)
-def generate_open_batch(req: GenerateOpenBatchRequest):
+@protected_router.post(
+    "/generate-open-batch",
+    response_model=GenerateOpenBatchResponse,
+    dependencies=[Depends(_generate_rate_limit)],
+)
+def generate_open_batch(
+    req: GenerateOpenBatchRequest,
+    profile: dict = Depends(get_current_profile),
+):
     """
     Generate N open-ended questions with pre-generated model answers.
     Used for Quiz, Midsem, and Compre Part B practice modes.
@@ -357,14 +466,16 @@ def generate_open_batch(req: GenerateOpenBatchRequest):
             k=k,
             with_answers=req.with_answers if req.with_answers is not None else True,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        # Total-failure case: run_generate_open_batch raises with the underlying
-        # worker error once every attempt fails, so this carries the real
-        # cause (e.g. a deprecated model name) instead of a generic message.
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Pipeline error: {e!s}")
+    except ValueError:
+        logger.warning(
+            "[generate_open_batch] no matching questions for subject=%s college=%s",
+            req.subject,
+            req.college,
+        )
+        raise HTTPException(status_code=404, detail="No matching questions found.") from None
+    except Exception:
+        logger.exception("[generate_open_batch] pipeline error for subject=%s college=%s", req.subject, req.college)
+        raise HTTPException(status_code=500, detail="Question generation failed. Please try again later.") from None
 
     if req.persist:
         try:
@@ -373,10 +484,12 @@ def generate_open_batch(req: GenerateOpenBatchRequest):
                 college=req.college,
                 subject=req.subject,
                 exam_type=req.exam_type or "generated",
-                published_by=req.published_by,
+                # Always derive publisher identity from the verified profile;
+                # client-supplied req.published_by is accepted for compatibility and ignored.
+                published_by=profile["id"],
             )
-        except Exception as e:
-            logger.warning(f"[generate_open_batch] failed to save to feed: {e}")
+        except Exception:
+            logger.exception("[generate_open_batch] failed to save to feed")
 
     return GenerateOpenBatchResponse(
         questions=[
@@ -394,7 +507,11 @@ def generate_open_batch(req: GenerateOpenBatchRequest):
     )
 
 
-@app.post("/upload-pyq", response_model=UploadResponse)
+@protected_router.post(
+    "/upload-pyq",
+    response_model=UploadResponse,
+    dependencies=[Depends(_upload_rate_limit)],
+)
 async def upload_pyq(
     file: UploadFile = File(...),
     subject: str = Form(...),
@@ -405,10 +522,11 @@ async def upload_pyq(
     # All optional so existing clients that don't send them continue to work.
     subject_id:  str | None = Form(None),   # uuid from subjects table
     campus_id:   str | None = Form(None),   # uuid from campuses table
-    uploaded_by: str | None = Form(None),   # uuid of uploading user
+    uploaded_by: str | None = Form(None),   # accepted for backwards compatibility; ignored
     doc_type:    str | None = Form("pyq"),  # pyq | tutorial | solution | lab | misc
+    profile: dict = Depends(get_current_profile),
 ):
-    if not file.filename.endswith(".pdf"):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are accepted.")
 
     resolved_doc_type = doc_type or "pyq"
@@ -417,17 +535,21 @@ async def upload_pyq(
             status_code=400,
             detail=f"Invalid doc_type '{resolved_doc_type}'. Must be one of: {sorted(_VALID_DOC_TYPES)}",
         )
-    
+
     if resolved_doc_type == "pyq":
         if not exam_type or exam_type not in _VALID_EXAM_TYPES:
             raise HTTPException(
-            status_code=400,
-            detail=f"exam_type required for pyq. Must be one of: {sorted(_VALID_EXAM_TYPES)}",
-        )
+                status_code=400,
+                detail=f"exam_type required for pyq. Must be one of: {sorted(_VALID_EXAM_TYPES)}",
+            )
 
-    pdf_bytes = await file.read()
+    max_bytes = _max_upload_bytes()
+    pdf_bytes = await _read_upload_limited(file, max_bytes)
     if len(pdf_bytes) == 0:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    resolved_uploaded_by = profile["id"]
+    resolved_uploaded_as = _uploaded_as_from_role(profile.get("role"))
 
     try:
         result = run_upload_pyq(
@@ -438,14 +560,23 @@ async def upload_pyq(
             college=college,
             subject_id=subject_id,
             campus_id=campus_id,
-            uploaded_by=uploaded_by,
+            uploaded_by=resolved_uploaded_by,
+            uploaded_as=resolved_uploaded_as,
             doc_type=resolved_doc_type,
             storage_path=file.filename,   # use filename as storage_path for now
         )
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Upload error: {e!s}")
+    except ExamTypeUndeterminedError:
+        logger.warning("[upload_pyq] could not determine exam_type for filename=%s", file.filename)
+        raise HTTPException(
+            status_code=422,
+            detail="Could not determine exam_type from the uploaded file.",
+        ) from None
+    except ValueError:
+        logger.warning("[upload_pyq] validation error for filename=%s", file.filename, exc_info=True)
+        raise HTTPException(status_code=422, detail="Could not process the uploaded file.") from None
+    except Exception:
+        logger.exception("[upload_pyq] upload error for filename=%s", file.filename)
+        raise HTTPException(status_code=500, detail="Upload failed. Please try again later.") from None
 
     try:
         all_questions, _ = load_bank_and_embeddings(college, subject)
@@ -460,6 +591,9 @@ async def upload_pyq(
         preview=result["new_questions"],
         pdf_id=result.get("pdf_id"),
     )
+
+
+app.include_router(protected_router)
 
 
 # ── Dev entrypoint ────────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ should be an explicit choice by the caller, not a side effect of generating.
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -15,8 +16,25 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import pyq.rag.main as main_mod  # noqa: E402
+from shared.auth import get_current_profile, get_current_user_id  # noqa: E402
 
 client = TestClient(main_mod.app)
+
+_TEST_PROFILE = {
+    "id": "test-user-1",
+    "role": "student",
+    "college": "BPHC",
+    "campus_id": "campus-1",
+}
+
+
+@pytest.fixture(autouse=True)
+def _authenticated_user():
+    main_mod.app.dependency_overrides[get_current_user_id] = lambda: _TEST_PROFILE["id"]
+    main_mod.app.dependency_overrides[get_current_profile] = lambda: _TEST_PROFILE
+    main_mod.app.dependency_overrides[main_mod._generate_rate_limit] = lambda: None
+    yield
+    main_mod.app.dependency_overrides.clear()
 
 _MCQ_ROW = {
     "question": "What causes starvation under FCFS scheduling?",
