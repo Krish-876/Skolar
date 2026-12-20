@@ -116,7 +116,7 @@ class QuestionGenerator {
           b = _random.nextInt(60) + 35; // 35 - 94
         } else {
           a = _random.nextInt(50) + 65; // 65 - 114
-          b = _random.nextInt(a - 20) + 25;
+          b = _random.nextInt(a - 28) + 25;
         }
         break;
     }
