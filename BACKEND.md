@@ -84,6 +84,32 @@ These defaults are not production quotas. The limiter is process-local, so
 multi-worker or multi-instance deployments require a shared store before the
 limit can be treated as global.
 
+### Environment variables
+
+Read from `backend/.env` (not committed); see `.env.example` at the repo root.
+
+| Variable | Default | Used by |
+|---|---|---|
+| `ENV` | unset | `production` turns HTTPS enforcement on (`backend/app/main.py`) |
+| `REQUIRE_HTTPS` | `true` if `ENV=production`, else `false` | Overrides the above (`1/true/yes/on`) |
+| `ALLOWED_ORIGINS` | localhost dev origins | Comma-separated CORS origins (`shared/http.py`, `pyq/rag/main.py`) |
+| `MAX_UPLOAD_MB` | `25` | PYQ upload size cap; invalid/non-positive falls back to 25 |
+| `SKOLAR_RATE_LIMIT_<CATEGORY>_REQUESTS` | `general` 100, `nova` 30, `pyq` 30 | Per-category request limit (`shared/auth.py`) |
+| `SKOLAR_RATE_LIMIT_<CATEGORY>_WINDOW_SECONDS` | `60` | Window for that category |
+| `SUPABASE_URL` | required | Supabase project URL; used to verify tokens via `auth.get_user` |
+| `SUPABASE_KEY` | required | Supabase key used by the services |
+| `GROQ_API_KEY` | required for Nova/PYQ LLM calls | Groq client |
+
+`<CATEGORY>` is `GENERAL`, `NOVA` or `PYQ`. Invalid values raise at startup.
+
+### Deploy notes
+
+- Run every service from `backend/` (imports are `app.…`, `nova.…`, `pyq.…`, `shared.…`).
+- Behind a reverse proxy, start uvicorn with `--proxy-headers` and set
+  `FORWARDED_ALLOW_IPS=<proxy ip>`. The HTTPS check trusts only
+  `request.url.scheme`; it never reads `X-Forwarded-Proto` itself.
+- The rate limiter is process-local; see the note above about multi-worker setups.
+
 ### Endpoints
 
 | Method | Endpoint | Description |

@@ -50,7 +50,7 @@ vars, and `--host 0.0.0.0` guidance for physical-device testing):
 ```bash
 cd backend
 pip install -r requirements.txt          # pyq/rag pipeline
-uvicorn pyq.rag.main:app --reload --port 8000
+uvicorn pyq.rag.main:app --reload --port 8000   # PYQ port TBD: code/docs say 8000, Flutter dev config says 8090
 
 pip install -r nova/requirements.txt     # Nova API (chat, facts, reasoning, proposals)
 uvicorn nova.api.main:app --reload --port 8080
@@ -59,7 +59,14 @@ uvicorn app.main:app --reload --port 8001   # Nova trigger-check
 ```
 
 `Environment.development.apiBaseUrl` in `lib/core/config/environment.dart`
-points at `http://localhost:8080` (the Nova API) by default.
+points at `http://localhost:8080` (the Nova API) by default; `pyqApiBaseUrl`
+is `http://localhost:8090`, which does not match the PYQ service's documented
+port 8000 — **PYQ port is TBD** until one side is changed.
+
+**Auth:** backend routes require a Supabase access token
+(`Authorization: Bearer <token>`), verified with `supabase.auth.get_user`.
+`/health` is the only public route (plus `/docs`, `/openapi.json`, `/redoc`
+bypass the transport gate). See [BACKEND.md](BACKEND.md#environment-variables).
 
 ---
 
@@ -71,7 +78,7 @@ prediction / question bank browser, focus session (Pomodoro), community
 feed, subjects + handout upload + study plan generation, math game, dashboard
 UI (dummy data — real Nova-backed data is stubbed, not wired), Nova chat UI
 with proposal confirmation cards, Nova API service (chat/facts/reasoning/proposals
-— unauthenticated, see [NOVA.md](NOVA.md#auth--the-real-gap)), Nova
+— authenticated, see [NOVA.md](NOVA.md#auth-and-scope)), Nova
 trigger-check service (authenticated), PYQ batch upload tooling, RLS
 isolation test suite.
 
@@ -81,8 +88,7 @@ isolation test suite.
 **Schema live, no UI/code yet:** `test_attempts` / `question_results` /
 `ai_evaluations` (test attempt flow), most of [Nova — Still To Build](NOVA.md#nova--still-to-build).
 
-**Known gaps worth knowing before you build on top of something:** Nova's
-API has no auth on any route yet ([NOVA.md](NOVA.md#tech-debt)); Compre Part
+**Known gaps worth knowing before you build on top of something:** Compre Part
 A results never reach the community feed
 ([FLUTTER.md](FLUTTER.md#tech-debt)); `/extract-plan` isn't a real FastAPI
 route, it's a Supabase Edge Function
@@ -101,7 +107,8 @@ Phase 4 — Auth and Backend (complete): auth, onboarding, subjects, Nova schema
     Nova CLI prototype, RLS test suite, PYQ batch upload
 Phase 5 — Personalisation (in progress):
     ✅ Nova chat UI + reasoning endpoint + proposals confirmation-gate flow
-    ⬜ Nova auth (blocks shipping the chat UI to real users — see NOVA.md)
+    ✅ Backend auth: every route except `/health` requires a Supabase access token
+       (`Authorization: Bearer`), verified with `supabase.auth.get_user`
     ⬜ Study plan display UI, test_attempts/question_results/ai_evaluations wired into the app
     ⬜ Trigger layer called from anywhere (currently live but unused)
 Phase 6 — ML Extension (planned): full top-15→MMR DICL, fine-tuning experiments

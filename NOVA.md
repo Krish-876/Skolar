@@ -109,7 +109,13 @@ All user-scoped routes require a verified bearer token through
 `backend/nova/api/deps.py`. The path `user_id` is checked against the
 verified authenticated user before Supabase/Groq clients or session state are
 constructed, returning `401` for missing/invalid authentication and `403` for
-cross-user access. The service currently exposes student-owned operations
+cross-user access. Every user-scoped route carries the `require_same_user`
+dependency (`shared/auth.py`), which returns `403` when the path `user_id`
+differs from the token's user. Proposal confirm/reject is claim-first:
+`_claim_pending_proposal` atomically flips the row from `pending` (filtered
+on id, `user_id` and status) before any destination write, so concurrent
+confirms yield exactly one winner (the other gets 404), and the claim is
+released if the destination write fails. The service currently exposes student-owned operations
 only; no administrator-only Nova operation is defined in this repository.
 
 The separate `backend/app` trigger route authenticates through
@@ -218,9 +224,8 @@ proposals set (`getPendingProposals`, `confirmProposal`, `rejectProposal`,
 `confirmProposalTurn`, `rejectProposalTurn`) — there's a renderer for every
 one of the backend's response types.
 
-`userId` is sourced from `Supabase.instance.client.auth.currentUser?.id`,
-falling back to a hardcoded dev ID (`dev-student-01` / `dev-user-001`
-depending on call site) when there is no session. The shared Dio client
+`userId` is sourced from `Supabase.instance.client.auth.currentUser?.id`;
+there is no dev-ID fallback. The shared Dio client
 attaches the current Supabase bearer token; the API independently verifies
 that token and rejects requests whose path `userId` does not match it.
 
@@ -570,14 +575,6 @@ against source before relying on it if enough time has passed:
 
 ## Tech Debt
 
-- **Nova API has no auth on any of its 5 routes.** `chat`, `facts`,
-  `reasoning`, and both proposals endpoints trust a bare `user_id` path
-  param with zero verification, and CORS is wide open. This is the actual
-  blocker on shipping the Nova chat UI to real users — see
-  [UI_INTEGRATION_PREREQS.md](backend/nova/UI_INTEGRATION_PREREQS.md) for
-  the exact fix (copy `backend/app/dependencies.py`'s `HTTPBearer` pattern
-  into `backend/nova/api/deps.py`, apply it to every route, then attach a
-  bearer token in `nova_chat_remote_datasource.dart`).
 - **`nova_why_log` insert is broken on every call.** Wrong column names in
   both insert sites in `reasoning.py`; silently swallowed by a bare
   `try/except`. Nova currently has zero working audit trail despite the

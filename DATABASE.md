@@ -423,6 +423,22 @@ RLS policies:
   stricter read-only policy on `nova_unconfirmed_proposals`) is documented in
   [NOVA.md](NOVA.md#nova-schema-tables).
 
+## Auth Hardening Migration (`20261220153017`)
+
+`20261220153017_auth_rpc_and_topics_hardening.sql`:
+
+- `handle_vote` takes identity from `auth.uid()` (the `p_user_id` argument
+  must be null or match, else `42501`) and locks the existing vote row with
+  `FOR UPDATE`.
+- EXECUTE grants: `handle_vote` and `save_onboarding_seed_context` →
+  `authenticated` only (revoked from `PUBLIC`/`anon`); `get_nova_triggers` →
+  `service_role` only. All three also get a fixed `search_path`.
+- `topics` has RLS enabled with a SELECT-only policy; INSERT/UPDATE/DELETE
+  are revoked from `anon`/`authenticated`.
+
+The baseline migrations set no grants, so a local database built from
+migrations alone differs from production until this migration is applied.
+
 ## Migrations
 
 Migrations live under `supabase/migrations/`, timestamp-prefixed, applied in
