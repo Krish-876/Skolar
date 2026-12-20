@@ -1,211 +1,80 @@
-import os
 import logging
-from typing import List, Dict, Any
+import os
+from typing import Any, Dict, List
 
-import jwt
-from jwt import PyJWTError
-from fastapi import FastAPI, Request, Depends, HTTPException, status
+from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from dotenv import load_dotenv
 
-from app.dependencies import require_student_or_admin, supabase
-from app.rate_limiting import SlidingWindowRateLimiter
+from app.dependencies import supabase
+from shared.auth import check_rate_limit, rate_limit, require_roles
+from shared.http import cors_kwargs, global_exception_handler
 
 load_dotenv()
 
-SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "").strip()
-if len(SUPABASE_JWT_SECRET) < 32:
-    raise RuntimeError("SUPABASE_JWT_SECRET must be set and at least 32 characters.")
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Skolar Backend API")
+app.add_exception_handler(Exception, global_exception_handler)
+app.add_middleware(CORSMiddleware, **cors_kwargs())
+
+_BYPASS_PATHS = {"/health", "/docs", "/openapi.json", "/redoc"}
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
-def _positive_int_env(name: str, default: int) -> int:
-    value = os.getenv(name)
-    if value is None:
-        return default
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ValueError(f"{name} must be a positive integer.") from exc
-    if parsed <= 0:
-        raise ValueError(f"{name} must be a positive integer.")
-    return parsed
+def https_required() -> bool:
+    """REQUIRE_HTTPS=true/false; defaults to true when ENV=production."""
+    raw = os.getenv("REQUIRE_HTTPS")
+    if raw is not None and raw.strip():
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return os.getenv("ENV", "").strip().lower() == "production"
 
-
-def _positive_float_env(name: str, default: float) -> float:
-    value = os.getenv(name)
-    if value is None:
-        return default
-    try:
-        parsed = float(value)
-    except ValueError as exc:
-        raise ValueError(f"{name} must be a positive number.") from exc
-    if parsed <= 0:
-        raise ValueError(f"{name} must be a positive number.")
-    return parsed
-
-
-# Provisional defaults until deployment-specific quotas are approved.
-rate_limiter = SlidingWindowRateLimiter(
-    {
-        "general": (
-            _positive_int_env("SKOLAR_RATE_LIMIT_GENERAL_REQUESTS", 100),
-            _positive_float_env("SKOLAR_RATE_LIMIT_GENERAL_WINDOW_SECONDS", 60.0),
-        ),
-        "nova": (
-            _positive_int_env("SKOLAR_RATE_LIMIT_NOVA_REQUESTS", 30),
-            _positive_float_env("SKOLAR_RATE_LIMIT_NOVA_WINDOW_SECONDS", 60.0),
-        ),
-    }
-)
-
-# Add CORS Middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# ============================================================================
-# LAYERS 1 & 2: Edge Transport Security & Identity / Session Auth
-# ============================================================================
 
 @app.middleware("http")
 async def security_gatekeeper_middleware(request: Request, call_next):
+    """Transport gate + coarse per-IP rate limit. Authentication is NOT done
+    here; it is enforced by route dependencies (shared.auth).
+
+    The HTTPS check trusts only ``request.url.scheme``. Behind a reverse proxy
+    run uvicorn with ``--proxy-headers`` and ``FORWARDED_ALLOW_IPS=<proxy ip>``
+    so uvicorn honors X-Forwarded-Proto/-For from that proxy only; this code
+    never reads X-Forwarded-Proto itself, so it can't be spoofed by clients.
     """
-    Ingress Security Pipeline:
-    - Layer 1: Edge Transport Security (TLS/HTTPS Enforcement)
-    - Layer 2: Identity & Session Auth (Cryptographic Supabase JWT Verification)
-    """
-    try:
-        # Exclude CORS preflight and open utility endpoints
-        if request.method == "OPTIONS" or request.url.path in ["/health", "/docs", "/openapi.json", "/redoc"]:
-            return await call_next(request)
-
-        rate_limit_category = "nova" if request.url.path.startswith("/nova/") else "general"
-
-        def enforce_rate_limit(key: str):
-            decision = rate_limiter.check(key, rate_limit_category)
-            if not decision.allowed:
-                headers = {}
-                if decision.retry_after is not None:
-                    headers["Retry-After"] = str(decision.retry_after)
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Too many requests. Please try again later.",
-                    headers=headers,
-                )
-
-        client_key = request.client.host if request.client else "unknown-client"
-
-        # --------------------------------------------------------------------
-        # LAYER 1: Edge Transport Security (HTTPS Check)
-        # --------------------------------------------------------------------
-        if request.url.scheme.lower() != "https":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insecure transport protocol. HTTPS is strictly required."
-            )
-
-        # --------------------------------------------------------------------
-        # LAYER 2: Identity & Session Auth (JWT Signature & Claims Verification)
-        # --------------------------------------------------------------------
-        auth_header = request.headers.get("Authorization")
-        if not auth_header or not auth_header.startswith("Bearer "):
-            enforce_rate_limit(f"ip:{client_key}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Missing or malformed Authorization header."
-            )
-
-        token = auth_header.removeprefix("Bearer ").strip()
-        if not token:
-            enforce_rate_limit(f"ip:{client_key}")
-            raise HTTPException(status_code=401, detail="Missing or malformed Authorization header.")
-
-        try:
-            # Cryptographically verify signature, algorithm, audience, and expiration
-            payload = jwt.decode(
-                token,
-                SUPABASE_JWT_SECRET,
-                algorithms=["HS256"],
-                audience="authenticated",
-                options={
-                    "verify_signature": True,
-                    "verify_exp": True,
-                    "verify_aud": True,
-                    "require": ["exp", "sub", "aud"],
-                },
-            )
-
-            user_id = payload.get("sub")
-            user_role = payload.get("role", "authenticated")
-            app_metadata = payload.get("app_metadata")
-
-            # Safely extract custom roles without raising AttributeError on non-dict types
-            custom_roles_trusted = isinstance(app_metadata, dict) and isinstance(
-                app_metadata.get("roles"), list
-            )
-            if custom_roles_trusted:
-                custom_roles = app_metadata.get("roles", ["student"])
-            else:
-                custom_roles = ["student"]
-
-            if not user_id:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid token payload: User ID (sub) not found."
-                )
-
-            # Attach validated claims to request state
-            request.state.user_id = user_id
-            request.state.user_role = user_role
-            request.state.custom_roles = custom_roles
-            request.state.custom_roles_trusted = custom_roles_trusted
-
-        except PyJWTError:
-            enforce_rate_limit(f"ip:{client_key}")
-            # Return generic error detail without leaking internal parser exception details
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired authentication token."
-            )
-
-        enforce_rate_limit(f"user:{user_id}")
+    if request.method == "OPTIONS" or request.url.path in _BYPASS_PATHS:
         return await call_next(request)
 
+    try:
+        client_host = request.client.host if request.client else "unknown-client"
+
+        if https_required() and request.url.scheme.lower() != "https" and client_host not in _LOCAL_HOSTS:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Insecure transport protocol. HTTPS is strictly required.",
+            )
+
+        check_rate_limit(f"ip:{client_host}", "general")
     except HTTPException as exc:
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"detail": exc.detail},
-            headers=exc.headers,
-        )
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
 
+    return await call_next(request)
 
-# ============================================================================
-# ROUTE DATA MODELS & ENDPOINTS
-# ============================================================================
 
 @app.get("/health")
 def health_check():
-    """Liveness probe endpoint (bypasses Layer 1 & 2)."""
+    """Liveness probe endpoint."""
     return {"status": "ok"}
 
 
 @app.get("/me")
-def get_current_user_profile(request: Request):
-    """
-    Returns caller identity context injected into request.state by Layer 2.
-    """
+def get_current_user_profile(profile: dict = Depends(require_roles("student", "admin", "super_admin"))):
+    """Returns the caller's profile (role read from public.users)."""
     return {
-        "user_id": getattr(request.state, "user_id", None),
-        "user_role": getattr(request.state, "user_role", None),
-        "custom_roles": getattr(request.state, "custom_roles", []),
+        "user_id": profile["id"],
+        "role": profile["role"],
+        "college": profile["college"],
+        "campus_id": profile["campus_id"],
     }
 
 
@@ -215,29 +84,20 @@ class TriggerCheckResponse(BaseModel):
 
 
 @app.post("/nova/trigger/check", response_model=TriggerCheckResponse)
-def check_nova_trigger(user_id: str = Depends(require_student_or_admin)):
-    """
-    Synchronous FastAPI route to handle sync Supabase RPC execution safely.
-    """
+def check_nova_trigger(
+    profile: dict = Depends(require_roles("student", "admin", "super_admin")),
+    _limited: str = Depends(rate_limit("nova")),
+):
+    """Synchronous route; the Supabase RPC call is blocking."""
     try:
-        # Call Supabase stored procedure passing "p_user_id"
-        db_response = supabase.rpc(
-            "get_nova_triggers", 
-            {"p_user_id": user_id}
-        ).execute()
-        
+        db_response = supabase.rpc("get_nova_triggers", {"p_user_id": profile["id"]}).execute()
         rows = db_response.data or []
-        
-        return TriggerCheckResponse(
-            trigger_needed=bool(rows),
-            triggers=rows
-        )
-
+        return TriggerCheckResponse(trigger_needed=bool(rows), triggers=rows)
     except HTTPException:
         raise
-    except Exception as e:
-        logging.error(f"Failed to check Nova triggers: {e}")
+    except Exception:
+        logger.exception("Failed to check Nova triggers.")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to check Nova triggers."
-        )
+            detail="Failed to check Nova triggers.",
+        ) from None

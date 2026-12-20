@@ -13,6 +13,7 @@ not at proposal-creation time, so a proposal sitting unconfirmed for a while
 never goes stale against facts that changed in the meantime.
 """
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, cast
 
@@ -24,6 +25,8 @@ from nova.schemas.proposals import (
     ProposalSummary,
     RawProposedFact,
 )
+
+logger = logging.getLogger(__name__)
 
 _TABLE_FOR_KIND: dict[str, str] = {
     "standing_flag": "standing_flags",
@@ -148,16 +151,22 @@ def get_pending_proposals(supabase: Client, user_id: str) -> list[PendingProposa
     ]
 
 
-def _fetch_pending_proposal(supabase: Client, user_id: str, proposal_id: str) -> dict[str, Any]:
+def _claim_pending_proposal(
+    supabase: Client, user_id: str, proposal_id: str, new_status: str, now: str
+) -> dict[str, Any]:
+    """Atomically move a pending proposal to ``new_status``.
+
+    The UPDATE is filtered on id, user_id and status='pending', so of two
+    concurrent callers exactly one gets a returned row; the other gets
+    ValueError (-> 404). Doubles as the ownership check."""
     rows = cast(
         list[dict[str, Any]],
         (
             supabase.table("nova_unconfirmed_proposals")
-            .select("*")
+            .update({"status": new_status, "resolved_at": now})
             .eq("id", proposal_id)
             .eq("user_id", user_id)
             .eq("status", "pending")
-            .limit(1)
             .execute()
             .data
         ),
@@ -165,6 +174,12 @@ def _fetch_pending_proposal(supabase: Client, user_id: str, proposal_id: str) ->
     if not rows:
         raise ValueError(f"No pending proposal {proposal_id} for this student")
     return rows[0]
+
+
+def _release_claim(supabase: Client, user_id: str, proposal_id: str) -> None:
+    supabase.table("nova_unconfirmed_proposals").update({"status": "pending", "resolved_at": None}).eq(
+        "id", proposal_id
+    ).eq("user_id", user_id).eq("status", "confirmed").execute()
 
 
 def _find_active_row(
@@ -284,17 +299,25 @@ def _confirm_career_unit(supabase: Client, user_id: str, proposal: dict[str, Any
 
 
 def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
-    proposal = _fetch_pending_proposal(supabase, user_id, proposal_id)
-
-    if proposal["proposal_type"] == "career_unit":
-        resulting_row_id = _confirm_career_unit(supabase, user_id, proposal)
-    else:
-        resulting_row_id = _confirm_flag_or_history(supabase, user_id, proposal)
-
     now = datetime.now(timezone.utc).isoformat()
-    supabase.table("nova_unconfirmed_proposals").update(
-        {"status": "confirmed", "resolved_at": now, "resulting_row_id": resulting_row_id}
-    ).eq("id", proposal_id).execute()
+    # Claim first: only the caller whose UPDATE matched may apply the write.
+    proposal = _claim_pending_proposal(supabase, user_id, proposal_id, "confirmed", now)
+
+    try:
+        if proposal["proposal_type"] == "career_unit":
+            resulting_row_id = _confirm_career_unit(supabase, user_id, proposal)
+        else:
+            resulting_row_id = _confirm_flag_or_history(supabase, user_id, proposal)
+    except Exception:
+        try:
+            _release_claim(supabase, user_id, proposal_id)
+        except Exception:
+            logger.exception("Failed to release claim on proposal %s", proposal_id)
+        raise
+
+    supabase.table("nova_unconfirmed_proposals").update({"resulting_row_id": resulting_row_id}).eq(
+        "id", proposal_id
+    ).eq("user_id", user_id).execute()
 
     return ProposalResolution(
         id=proposal_id,
@@ -305,11 +328,8 @@ def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> Propos
 
 
 def reject_proposal(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
-    proposal = _fetch_pending_proposal(supabase, user_id, proposal_id)  # 404s if not pending/not owned
     now = datetime.now(timezone.utc).isoformat()
-    supabase.table("nova_unconfirmed_proposals").update(
-        {"status": "rejected", "resolved_at": now}
-    ).eq("id", proposal_id).execute()
+    proposal = _claim_pending_proposal(supabase, user_id, proposal_id, "rejected", now)  # ValueError -> 404
     return ProposalResolution(id=proposal_id, kind=proposal["proposal_type"], status="rejected")
 
 
@@ -329,12 +349,19 @@ def _pending_ids_for_turn(supabase: Client, user_id: str, turn_id: str) -> list[
     return [r["id"] for r in rows]
 
 
+def _pending_ids_or_404(supabase: Client, user_id: str, turn_id: str) -> list[str]:
+    ids = _pending_ids_for_turn(supabase, user_id, turn_id)
+    if not ids:
+        raise ValueError(f"No pending proposals for turn {turn_id}")
+    return ids
+
+
 def confirm_turn(supabase: Client, user_id: str, turn_id: str) -> list[ProposalResolution]:
-    return [confirm_proposal(supabase, user_id, pid) for pid in _pending_ids_for_turn(supabase, user_id, turn_id)]
+    return [confirm_proposal(supabase, user_id, pid) for pid in _pending_ids_or_404(supabase, user_id, turn_id)]
 
 
 def reject_turn(supabase: Client, user_id: str, turn_id: str) -> list[ProposalResolution]:
-    return [reject_proposal(supabase, user_id, pid) for pid in _pending_ids_for_turn(supabase, user_id, turn_id)]
+    return [reject_proposal(supabase, user_id, pid) for pid in _pending_ids_or_404(supabase, user_id, turn_id)]
 
 
 PROPOSAL_KIND_TO_DIRTY_TABLE: dict[str, str] = {

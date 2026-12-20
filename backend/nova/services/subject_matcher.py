@@ -31,7 +31,7 @@ from nova.schemas.subject_match import (
     MatchResult,
     SubjectCandidate,
 )
-from nova.services.privacy import sanitize_for_external
+from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
 

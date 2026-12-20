@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from nova.services.chat_service import ask_nova
-from nova.services.privacy import PrivacyPolicyError, sanitize_for_external
+from shared.privacy import PrivacyPolicyError, sanitize_for_external
 
 
 class FakeGroq:

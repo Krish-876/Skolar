@@ -420,3 +420,58 @@ def test_supersession_scoped_to_table_and_units(
     assert row_subj_b["superseded_at"] is None
     assert row_global["superseded_at"] is None
     assert row_sit["superseded_at"] is None
+
+
+def _stage_flag(fake_supabase: _FakeSupabase, snapshot: dict[str, Any], user_id: str = "u1"):
+    fact = RawProposedFact(kind="standing_flag", text="Prefer short answers")
+    return create_proposals(fake_supabase, user_id, "turn-x", [fact], snapshot)[0]
+
+
+def test_double_confirm_second_is_404_and_one_destination_row(fake_supabase, dummy_snapshot) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot)
+
+    confirm_proposal(fake_supabase, "u1", prop.id)
+    with pytest.raises(ValueError):
+        confirm_proposal(fake_supabase, "u1", prop.id)
+
+    assert len(fake_supabase.table("standing_flags").rows) == 1
+
+
+def test_confirm_other_users_proposal_is_404(fake_supabase, dummy_snapshot) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot, user_id="u1")
+    with pytest.raises(ValueError):
+        confirm_proposal(fake_supabase, "intruder", prop.id)
+    with pytest.raises(ValueError):
+        reject_proposal(fake_supabase, "intruder", prop.id)
+    assert fake_supabase.table("nova_unconfirmed_proposals").rows[0]["status"] == "pending"
+    assert fake_supabase.table("standing_flags").rows == []
+
+
+def test_failed_destination_write_releases_claim(fake_supabase, dummy_snapshot, monkeypatch) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot)
+
+    def boom(*a: Any, **k: Any) -> str:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("nova.services.proposals_service._confirm_flag_or_history", boom)
+    with pytest.raises(RuntimeError):
+        confirm_proposal(fake_supabase, "u1", prop.id)
+    assert fake_supabase.table("nova_unconfirmed_proposals").rows[0]["status"] == "pending"
+
+    monkeypatch.undo()
+    confirm_proposal(fake_supabase, "u1", prop.id)  # retry now succeeds
+    assert len(fake_supabase.table("standing_flags").rows) == 1
+
+
+def test_reject_after_confirm_is_404(fake_supabase, dummy_snapshot) -> None:
+    prop = _stage_flag(fake_supabase, dummy_snapshot)
+    confirm_proposal(fake_supabase, "u1", prop.id)
+    with pytest.raises(ValueError):
+        reject_proposal(fake_supabase, "u1", prop.id)
+
+
+def test_unknown_turn_is_404(fake_supabase) -> None:
+    with pytest.raises(ValueError):
+        confirm_turn(fake_supabase, "u1", "no-such-turn")
+    with pytest.raises(ValueError):
+        reject_turn(fake_supabase, "u1", "no-such-turn")

@@ -1,35 +1,25 @@
 import logging
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from shared.http import cors_kwargs, global_exception_handler
+from nova.api.deps import require_same_user
 from nova.api.routers import chat, facts, health, proposals, reasoning, subjects
 
 logging.basicConfig(level=logging.WARNING)
 
 app = FastAPI(title="Nova API")
 
-@app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "An internal server error occurred."},
-    )
+app.add_exception_handler(Exception, global_exception_handler)
+app.add_middleware(CORSMiddleware, **cors_kwargs())
 
-# TODO: narrow allow_origins once the Flutter app's release/dev URLs are fixed.
-# Wide open for now since auth isn't enforced yet either - tighten both together.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
+# Health stays public. Every router below carries {user_id} paths, so the
+# ownership dependency is applied once here (a route-walk test enforces it).
+_owned = [Depends(require_same_user)]
 app.include_router(health.router)
-app.include_router(chat.router)
-app.include_router(facts.router)
-app.include_router(reasoning.router)
-app.include_router(subjects.router)
-app.include_router(proposals.router)
+app.include_router(chat.router, dependencies=_owned)
+app.include_router(facts.router, dependencies=_owned)
+app.include_router(reasoning.router, dependencies=_owned)
+app.include_router(subjects.router, dependencies=_owned)
+app.include_router(proposals.router, dependencies=_owned)

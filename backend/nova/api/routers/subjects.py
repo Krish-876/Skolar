@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from supabase import Client
 
-from nova.api.deps import get_supabase_and_groq, require_same_user
+from nova.api.deps import get_supabase_and_groq
 from nova.schemas.subject_match import (
     AddSubjectRequest,
     AddSubjectResponse,
@@ -38,7 +38,6 @@ def _require_institution(supabase: Client, user_id: str) -> tuple[str, str | Non
 def add_subject(
     user_id: str,
     req: AddSubjectRequest,
-    _authorized_user_id: str = Depends(require_same_user),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     supabase, groq, groq_backup = clients
@@ -76,7 +75,6 @@ def add_subject(
 def confirm_subject(
     user_id: str,
     req: ConfirmSubjectRequest,
-    _authorized_user_id: str = Depends(require_same_user),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     supabase, _groq, _groq_backup = clients

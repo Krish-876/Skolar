@@ -1,14 +1,15 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from nova.api.deps import get_session, get_supabase_and_groq, require_same_user
+from nova.api.deps import get_session, get_supabase_and_groq, rate_limit
 from nova.schemas.api import ChatRequest, ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.services.chat_service import GROQ_MODEL, ask_nova, generate_initial_suggestions
 from nova.services.proposals_service import create_proposals
+from shared.http import server_error
 
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -21,7 +22,6 @@ class SuggestionsResponse(BaseModel):
 @router.get("/chat/{user_id}/suggestions", response_model=SuggestionsResponse)
 def get_suggestions(
     user_id: str,
-    _authorized_user_id: str = Depends(require_same_user),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     _supabase, groq, groq_backup = clients
@@ -52,7 +52,7 @@ def get_suggestions(
 def chat(
     user_id: str,
     req: ChatRequest,
-    _authorized_user_id: str = Depends(require_same_user),
+    _limited: str = Depends(rate_limit("nova")),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     supabase, groq, groq_backup = clients
@@ -80,8 +80,7 @@ def chat(
             response.pending_proposals = proposals
     except Exception:
         session.facts_state.rollback()
-        logger.exception("Chat generation failed.")
-        raise HTTPException(status_code=500, detail="Unable to process the request.")
+        raise server_error(logger, "Chat generation failed.") from None
 
     session.facts_state.commit()
     session.history.append(ChatTurn(role="user", content=req.question))

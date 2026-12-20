@@ -20,7 +20,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import StudyPlan, TriggerType
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.schemas.reasoning_why_log import DeferredPassEntry
-from nova.services.privacy import sanitize_for_external
+from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
 

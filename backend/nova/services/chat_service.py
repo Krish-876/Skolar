@@ -10,7 +10,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
-from nova.services.privacy import sanitize_for_external
+from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
 
