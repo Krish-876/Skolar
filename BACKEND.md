@@ -470,3 +470,6 @@ Everything below is **planned, not built**:
   are not installed, and no Supabase Edge Functions are deployed). The first
   slice evaluates triggers when the dashboard opens; a daily scheduled call
   to the backend with a service-level secret is the preferred later option.
+- **Road-ahead data:** served from the new planned tables
+  (`college_milestones`, `student_academics`) plus the existing `subjects`
+  table; no new backend service is needed.

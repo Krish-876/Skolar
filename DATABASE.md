@@ -483,6 +483,19 @@ Everything below is **planned, not built**. All schema changes are
 | `student_placement_profile` | Student placement state: goal dates, weekly hours, derived level, opt-in state |
 | `topic_progress` | Per-student completion proof, `"already known"` with proof, and section counters (e.g. `"18 of 32"`) |
 | `weekly_milestones` | Weekly placement pacing milestones (stored as data, not code) |
+| `college_milestones` | Human-owned, versioned: one row per milestone for a college, with `stage` (e.g. `1-1`, `2-1`, `3-1`), `kind` (`subjects_preview`, `eligibility_gate`, `process_start`), `title`, short description, `rule` (e.g. metric `cgpa`, minimum value, measured at a stage), last-confirmed date, and who confirmed it. Cutoffs are data with a confirmed-on date, never hard-coded, because they change between years |
+| `student_academics` | Private: self-reported CGPA per semester; own-row access only (RLS), optional, editable and deletable by the student; never shown to other students |
+
+> **Current schema note:** the live schema has **no CGPA field** anywhere
+> today, and the existing `subjects` table already has `academic_year`,
+> `semester`, `credits`, and `campus_id` (verified in
+> `00000000000000_baseline.sql`).
+>
+> **Example `college_milestones` entries** (product-owner-stated examples,
+> **to confirm**, not facts about any year):
+> - Online PS-I allotment: CGPA through `2-1`, minimum about `7.6` to `8`.
+> - DSA preparation: main preparation window after `2-1`.
+> - SI eligibility: CGPA above `7`.
 
 ### Planned Columns on `tasks`
 

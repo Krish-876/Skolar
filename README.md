@@ -46,6 +46,37 @@ Everything in this section is **planned, not built**:
 - **Timeline context (BPHC first, college-neutral core):** placement pacing
   is stored as data, not code. No year's schedule is hard-coded.
 
+### Road ahead (Planned)
+
+From the first semester, a student sees upcoming college milestones: the next semesters' subjects, CGPA-dependent gates, and when each process
+starts. Nova turns each gate into a goal and nudges only when the student
+is at risk of missing it. Previewing next semester's subjects is
+information only (it does not add subjects to the student's plan), so it
+does not conflict with the syllabus-gated rule above.
+
+Example milestones (product-owner-stated examples, **to confirm**, not
+facts about any year):
+
+- **Online PS-I allotment:** CGPA through 2-1, minimum about 7.6 to 8.
+- **DSA preparation:** main preparation window after 2-1.
+- **SI eligibility:** CGPA above 7.
+
+### Road ahead (Planned)
+
+From the first semester, a student sees upcoming college milestones: the
+next semesters' subjects, CGPA-dependent gates, and when each process
+starts. Nova turns each gate into a goal and nudges only when the student
+is at risk of missing it. Previewing next semester's subjects is
+information only (it does not add subjects to the student's plan), so it
+does not conflict with the syllabus-gated rule above.
+
+Example milestones (product-owner-stated examples, **to confirm**, not
+facts about any year):
+
+- **Online PS-I allotment:** CGPA through 2-1, minimum about 7.6 to 8.
+- **DSA preparation:** main preparation window after 2-1.
+- **SI eligibility:** CGPA above 7.
+
 ---
 
 ## Documentation Map

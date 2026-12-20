@@ -564,3 +564,8 @@ Everything below is **planned, not built**:
   currently implemented only by `DashboardDummyDataSource`) is the seam for
   wiring the dashboard to the live Nova/placement backend. In the first
   slice, opening the dashboard will also evaluate placement/Nova triggers.
+- **Road ahead screen:** timeline from the student's current semester to
+  graduation showing next semesters' subjects, upcoming gates with the
+  student's standing, and process start points. Previewing next semester's
+  subjects is information only; it does not add subjects to the student's
+  plan.

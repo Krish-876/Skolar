@@ -661,6 +661,24 @@ schema) is removed or modified.
   `get_placement_triggers` function will return the same row shape, and
   `POST /nova/trigger/check` will merge both. Planned new triggers:
   `week_rollover`, `behind_schedule`, `section_completed`,
-  `goal_date_changed`, `semester_changed`, `source_flagged`. Existing
-  `staleness_career`, `capacity_changed`, and `career_unit_new` will be
-  reused as-is.
+  `goal_date_changed`, `semester_changed`, `source_flagged`, and
+  `gate_at_risk` (fires when the student's latest self-reported CGPA is
+  below the threshold of an upcoming gate). Existing `staleness_career`,
+  `capacity_changed`, and `career_unit_new` will be reused as-is.
+- **Road-ahead gate behaviour:** Nova mentions a gate only when it is within
+  one stage of the student or the student is below its threshold, in a
+  calm, factual tone; it says nothing for a student who is comfortably
+  clear, and if the student has not entered a CGPA, gates are shown without
+  a status. Previewing next semester's subjects is information only and
+  does not conflict with the syllabus-gated rule.
+- **CGPA privacy:** CGPA is sensitive and must pass through the existing
+  privacy shield (`sanitize_for_external` in `backend/shared/privacy.py`)
+  before any text reaches an outside model. Today `sanitize_for_external`
+  redacts only direct identifier keys (`email`, `email_address`, `phone`,
+  `phone_number`, `full_name`, `roll_number`, `roll_no`,
+  `student_roll_number`, `user_id`) and email/phone/roll-number patterns in
+  free text — it **does not** cover `cgpa` yet and **needs extending**
+  before CGPA data is sent to an external LLM.
+- **Senior subject-difficulty feedback:** a later addition built on
+  verified-experience records; not built and not relied on. Until it
+  exists, the subject preview shows no difficulty ratings.
