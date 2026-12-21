@@ -22,7 +22,7 @@ unset. Not currently run in CI (see test_rls.py) - run manually:
 
 import os
 import uuid
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from dotenv import load_dotenv
@@ -77,6 +77,12 @@ def authenticated_clients():
         return client_a, client_b, session_a.user.id, session_b.user.id
     except Exception as e:
         pytest.skip(f"Test user authentication unavailable: {e}")
+
+
+def _started_at(seconds_ago: int = 1600) -> str:
+    """complete_task needs the time the timer started (20261221110000): a
+    plausible past instant that leaves room for the task's whole timer."""
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)).isoformat()
 
 
 def _task_payload(user_id: str, *, status: str = "pending", timer_seconds: int = 1500) -> dict:
@@ -190,6 +196,7 @@ def test_complete_task_success(authenticated_clients, service_client: Client):
                 "p_client_id": client_id,
                 "p_duration_seconds": 1500,
                 "p_completed_on": date.today().isoformat(),
+                "p_started_at": _started_at(),
             },
         ).execute()
         assert result.data["success"] is True
@@ -221,6 +228,7 @@ def test_complete_task_cross_student_rejected(authenticated_clients, service_cli
                     "p_client_id": str(uuid.uuid4()),
                     "p_duration_seconds": 1500,
                     "p_completed_on": date.today().isoformat(),
+                    "p_started_at": _started_at(),
                 },
             ).execute()
         assert exc_info.value.code == "42501"
@@ -239,6 +247,7 @@ def test_complete_task_idempotent_retry(authenticated_clients, service_client: C
         "p_client_id": client_id,
         "p_duration_seconds": 1500,
         "p_completed_on": date.today().isoformat(),
+        "p_started_at": _started_at(),
     }
     try:
         first = client_a.rpc("complete_task", params).execute()
@@ -268,6 +277,7 @@ def test_complete_task_rejects_non_pending_status(authenticated_clients, service
                     "p_client_id": str(uuid.uuid4()),
                     "p_duration_seconds": 1500,
                     "p_completed_on": date.today().isoformat(),
+                    "p_started_at": _started_at(),
                 },
             ).execute()
         assert exc_info.value.code == _NON_PENDING_CODES[seed_status]
@@ -287,9 +297,10 @@ def test_complete_task_rejects_duration_shorter_than_timer(authenticated_clients
                     "p_client_id": str(uuid.uuid4()),
                     "p_duration_seconds": 100,
                     "p_completed_on": date.today().isoformat(),
+                    "p_started_at": _started_at(),
                 },
             ).execute()
-        assert exc_info.value.code == "TK004"
+        assert exc_info.value.code == "TK005"
     finally:
         service_client.table("tasks").delete().eq("id", task_id).execute()
 
@@ -306,6 +317,7 @@ def test_complete_task_rejects_null_completed_on(authenticated_clients, service_
                     "p_client_id": str(uuid.uuid4()),
                     "p_duration_seconds": 1500,
                     "p_completed_on": None,
+                    "p_started_at": _started_at(),
                 },
             ).execute()
         assert exc_info.value.code == "22004"
@@ -328,6 +340,7 @@ def test_activity_log_task_id_unique_per_task(authenticated_clients, service_cli
                 "p_client_id": first_client_id,
                 "p_duration_seconds": 1500,
                 "p_completed_on": date.today().isoformat(),
+                "p_started_at": _started_at(),
             },
         ).execute()
         assert first.data["status"] == "done"
@@ -345,6 +358,7 @@ def test_activity_log_task_id_unique_per_task(authenticated_clients, service_cli
                     "p_client_id": str(uuid.uuid4()),
                     "p_duration_seconds": 1500,
                     "p_completed_on": date.today().isoformat(),
+                    "p_started_at": _started_at(),
                 },
             ).execute()
         assert exc_info.value.code == "TK001"
