@@ -19,6 +19,8 @@ import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/routing/app_shell.dart';
 
 import '../controllers/focus_timer_controller.dart';
+import '../controllers/exit_grace_period.dart';
+import '../controllers/local_task_timer.dart';
 import '../services/focus_preferences_service.dart';
 import '../widgets/focus_background.dart';
 import '../widgets/phase_takeover.dart';
@@ -62,7 +64,12 @@ class FocusTimerPage extends ConsumerStatefulWidget {
   /// tapped from the dashboard's task list.
   final Duration? initialDuration;
 
-  const FocusTimerPage({super.key, this.initialDuration});
+  /// Set when the timer was opened for a dashboard task. The caller has
+  /// already run `start_task_session`; the page then auto-starts a fixed,
+  /// uninterrupted countdown and completes the task when it ends.
+  final String? taskId;
+
+  const FocusTimerPage({super.key, this.initialDuration, this.taskId});
 
   @override
   ConsumerState<FocusTimerPage> createState() => FocusTimerPageState();
@@ -91,7 +98,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   int _rollTargetSeconds = 0;
 
   int _appExitWarningCount = 0;
-  Timer? _gracePeriodTimer;
+  final ExitGracePeriod _grace = ExitGracePeriod();
   bool _wasCancelledDueToAppExit = false;
   bool _isAppInForeground = true;
 
@@ -107,6 +114,12 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   /// UUID generated once per session start. Regenerated every time the
   /// user taps Start so retrying the same finished session is idempotent.
   String? _sessionClientId;
+
+  /// Local timer of the task this page was opened for, or null for a free
+  /// session (and after the task timer was reset). Runs on a monotonic
+  /// stopwatch with no network call; interruptions go through the same exit
+  /// grace period as a free session.
+  LocalTaskTimer? _task;
   bool _tutorialDontShowAgain = true;
   static const double _trackHorizontalPadding = 6.0;
   static const double _knobSize = 48.0;
@@ -154,10 +167,24 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     _exitWipeController.addListener(() => setState(() {}));
     _exitWipeController.addStatusListener(_onExitWipeStatusChanged);
 
+    final taskId = widget.taskId;
+    if (taskId != null) {
+      // A task timer is one fixed, uninterrupted countdown: no Pomodoro
+      // breaks, no pause-and-resume.
+      _controller.setPomodoroEnabled(false);
+    }
+
     final isTest = FocusTimerController.kTestMode;
     final presetDuration = widget.initialDuration;
     if (presetDuration != null && presetDuration.inSeconds > 0) {
       _controller.setDuration(presetDuration.inSeconds);
+    }
+    if (taskId != null) {
+      _task = LocalTaskTimer(
+        taskId: taskId,
+        plannedSeconds: _controller.totalSeconds,
+        store: ref.read(taskTimerStoreProvider),
+      );
     }
     _targetSliderMinutes = isTest
         ? _controller.totalSeconds.toDouble().clamp(10.0, 180.0)
@@ -168,10 +195,16 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     _controller.onPhaseChanged = _onPhaseChanged;
 
     WidgetsBinding.instance.addObserver(this);
+    if (_task != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _autoStartTaskTimer();
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final shouldShow = await FocusPreferencesService.shouldShowTutorial();
       if (shouldShow &&
           mounted &&
+          _task == null &&
           _controller.status == FocusTimerStatus.idle) {
         setState(() {
           _showTutorial = true;
@@ -200,12 +233,42 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     FocusWakelockService.setEnabled(shouldKeepAwake);
   }
 
+  /// Starts the countdown for a task straight away: tapping the task is the
+  /// start, there is no network call. The stopwatch starts first so it can
+  /// never read less than the countdown.
+  void _autoStartTaskTimer() {
+    if (_controller.status != FocusTimerStatus.idle) return;
+    _appExitWarningCount = 0;
+    _wasCancelledDueToAppExit = false;
+    _grace.cancel();
+    FocusNotificationService.cancelAll();
+
+    _rollStartSeconds = _controller.totalSeconds;
+    _rollTargetSeconds = _controller.totalSeconds;
+    _sessionClientId = const Uuid().v4();
+
+    _task?.start();
+    _controller.start();
+    ref.read(dockVisibilityProvider.notifier).state = false;
+    _controller.waveAnimationController.value = 1.0;
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    FocusSoundService.playStartFocus();
+  }
+
+  /// Giving up, or the grace period running out, ends a task timer for good:
+  /// it goes back to 0 and the page drops back to a free timer. Local only.
+  void _resetTaskTimer() {
+    _task?.reset();
+    _task = null;
+  }
+
   @override
   void dispose() {
+    _task?.reset();
     WidgetsBinding.instance.removeObserver(this);
     FocusWakelockService.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    _gracePeriodTimer?.cancel();
+    _grace.cancel();
     FocusPipService.setPipEnabled(false);
     FocusPipService.onPipModeChanged = null;
     FocusNotificationService.cancelAll();
@@ -225,9 +288,12 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       _isAppInForeground = true;
       _updateAmoledWakelock();
       _appExitWarningCount = 0;
-      _gracePeriodTimer?.cancel();
-      _gracePeriodTimer = null;
+      _grace.cancel();
       FocusNotificationService.cancelAll();
+      // Task timer: back within the grace period, so the stopwatch carries on
+      // and the countdown is pushed back by the time spent away.
+      final away = _task?.returned();
+      if (away != null) _controller.resume(away);
       _controller.syncWithSystemTime();
 
       if (_wasCancelledDueToAppExit) {
@@ -265,8 +331,11 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
             if (_appExitWarningCount == 0) {
               _appExitWarningCount = 1;
               FocusNotificationService.showExitWarningNotification();
-              _gracePeriodTimer?.cancel();
-              _gracePeriodTimer = Timer(const Duration(seconds: 10), () {
+              // Task timer: hold the stopwatch and countdown while away, so
+              // the time away is not counted.
+              _task?.leave();
+              _controller.suspend();
+              _grace.start(() {
                 if (!_isAppInForeground &&
                     _controller.status == FocusTimerStatus.running &&
                     !_controller.isBreakPhase) {
@@ -291,8 +360,8 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     FocusWakelockService.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _zenAnimController.animateTo(0.0);
-    _gracePeriodTimer?.cancel();
-    _gracePeriodTimer = null;
+    _grace.cancel();
+    _resetTaskTimer();
     _wasCancelledDueToAppExit = true;
     _appExitWarningCount = 0;
     FocusPipService.setPipEnabled(false);
@@ -317,8 +386,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
           _controller.status == FocusTimerStatus.running) {
         _appExitWarningCount = 1;
         FocusNotificationService.showExitWarningNotification();
-        _gracePeriodTimer?.cancel();
-        _gracePeriodTimer = Timer(const Duration(seconds: 10), () {
+        _grace.start(() {
           if (!_isAppInForeground &&
               _controller.status == FocusTimerStatus.running &&
               !_controller.isBreakPhase) {
@@ -339,7 +407,59 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     _resetPhaseTakeoverState();
     _springWaveBack();
     FocusSoundService.playSessionComplete();
-    _logCompletedSession();
+    if (_task != null) {
+      _completeTaskSession();
+    } else {
+      _logCompletedSession();
+    }
+  }
+
+  /// A task timer ran to the end. The completion (start time, the stopwatch's
+  /// running time, this session's UUID) is saved on the phone first, then sent;
+  /// if that fails it stays queued and is retried with the same UUID, shown as
+  /// "Saved, will sync" until it goes through.
+  Future<void> _completeTaskSession() async {
+    final timer = _task;
+    if (timer == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final plan = ref.read(dashboardPlanProvider.notifier);
+    final completion = await timer.finish();
+    _task = null;
+
+    if (completion == null) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'The timer was interrupted, so the task was not completed.',
+          ),
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+
+    final report = await plan.syncPending(surfaceRejections: false);
+    final rejected = report.rejected
+        .where((r) => r.completion.clientId == completion.clientId)
+        .toList();
+    if (rejected.isNotEmpty) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(rejected.first.message),
+          backgroundColor: AppTheme.wishlist,
+          duration: const Duration(seconds: 8),
+        ),
+      );
+      return;
+    }
+    final synced = report.synced.any((c) => c.clientId == completion.clientId);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(synced ? 'Task completed.' : 'Saved, will sync'),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+    if (mounted && context.canPop()) context.pop();
   }
 
   /// Inserts one activity_log row for this completed session, then
@@ -526,7 +646,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   }
 
   void _showEditTimeDialog() {
-    if (_controller.status != FocusTimerStatus.idle) return;
+    if (_controller.status != FocusTimerStatus.idle || _task != null) return;
 
     showDialog(
       context: context,
@@ -1383,11 +1503,11 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
         GestureDetector(
           onTap: () {
             _appExitWarningCount = 0;
-            _gracePeriodTimer?.cancel();
-            _gracePeriodTimer = null;
+            _grace.cancel();
             FocusNotificationService.cancelAll();
             FocusSoundService.stop();
             _resetPhaseTakeoverState();
+            _resetTaskTimer();
             _controller.reset();
             _springWaveBack();
           },
@@ -1796,8 +1916,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
             }
             _appExitWarningCount = 0;
             _wasCancelledDueToAppExit = false;
-            _gracePeriodTimer?.cancel();
-            _gracePeriodTimer = null;
+            _grace.cancel();
             FocusNotificationService.cancelAll();
 
             final startSec = _controller.totalSeconds;
@@ -1982,12 +2101,12 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
               SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
               _zenAnimController.animateTo(0.0);
               _appExitWarningCount = 0;
-              _gracePeriodTimer?.cancel();
-              _gracePeriodTimer = null;
+              _grace.cancel();
               FocusNotificationService.cancelAll();
               FocusSoundService.stop();
               _resetPhaseTakeoverState();
               _logEarlyStoppedSession();
+              _resetTaskTimer();
               _controller.reset();
               ref.read(dockVisibilityProvider.notifier).state = true;
               _springWaveBack();

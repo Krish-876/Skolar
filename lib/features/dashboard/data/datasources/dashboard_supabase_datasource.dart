@@ -1,5 +1,4 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../../core/utils/semester_utils.dart';
 import '../../../../core/utils/week_utils.dart';
@@ -28,12 +27,6 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
   /// Sunday = 7 (Dart's DateTime.weekday convention).
   /// Cached in memory; call [invalidateConfigCache] to refresh.
   int? _cachedWeekStartDay;
-
-  /// Idempotency keys for in-flight completions, keyed by task id. A retry of
-  /// the same task reuses its key, so a request that actually succeeded but
-  /// whose response was lost is recognised server-side as `already_completed`.
-  final Map<String, String> _completionKeys = {};
-  final Uuid _uuid = const Uuid();
 
   DashboardSupabaseDataSource(this._client);
 
@@ -232,51 +225,47 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     }
   }
 
-  /// Completes [taskId] via the `complete_task` RPC, then returns the
-  /// refreshed plan. The RPC cannot un-complete, so toggling a task that is
-  /// already done is a no-op.
+  /// Completes [taskId] via the `complete_task` RPC with what the device's
+  /// local timer measured, then returns the refreshed plan. The server only
+  /// sanity-checks the claim (start within the last 7 days and not more than
+  /// 5 minutes in the future, duration covers the task's timer, no overlap
+  /// with another session that recorded its start) and caps the logged duration at twice the timer.
+  ///
+  /// [clientId] is the idempotency key (the activity row id): the caller keeps
+  /// it for the whole session and passes the same value on every retry, so a
+  /// request that succeeded but whose response was lost comes back as
+  /// `already_completed`.
   ///
   /// Throws [TaskCompletionException] for the RPC's business errors, except
   /// TK001 (already done) which is success: the goal state is reached.
+  /// Anything else (no response, unknown server error) is rethrown so the
+  /// caller can keep the completion queued and retry.
   @override
-  Future<DashboardPlanDto> toggleTask(String taskId) async {
-    final row = await _client
-        .from('tasks')
-        .select('status, timer_seconds')
-        .eq('id', taskId)
-        .maybeSingle();
-    if (row == null) {
-      throw const TaskCompletionException(
-        TaskCompletionError.notFound,
-        'This task no longer exists.',
-      );
-    }
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    if (row['status'] == 'done') return _fetchPlan(today);
-
-    final key = _completionKeys.putIfAbsent(taskId, _uuid.v4);
+  Future<DashboardPlanDto> completeTask({
+    required String taskId,
+    required String clientId,
+    required int durationSeconds,
+    required DateTime startedAt,
+    required DateTime completedOn,
+  }) async {
     try {
       await _client.rpc(
         'complete_task',
         params: {
           'p_task_id': taskId,
-          'p_client_id': key,
-          // The RPC requires logged time >= the task's own timer. A manual
-          // check-off has no timer session, so it claims exactly the timer.
-          'p_duration_seconds': (row['timer_seconds'] as num).toInt(),
-          'p_completed_on': _dateStr(today),
+          'p_client_id': clientId,
+          'p_duration_seconds': durationSeconds,
+          'p_completed_on': _dateStr(completedOn),
+          'p_started_at': startedAt.toUtc().toIso8601String(),
         },
       );
-      _completionKeys.remove(taskId);
     } on PostgrestException catch (e) {
       final error = TaskCompletionException.fromCode(e.code, e.message);
-      if (error == null) rethrow; // unknown/network: keep key for the retry
-      // Every known code is terminal for this attempt, so drop the key.
-      _completionKeys.remove(taskId);
+      if (error == null) rethrow; // unknown/network: caller retries same id
       if (error.error != TaskCompletionError.alreadyCompleted) throw error;
     }
-    return _fetchPlan(today);
+    final now = DateTime.now();
+    return _fetchPlan(DateTime(now.year, now.month, now.day));
   }
 
   /// Creates a task via the `add_task` RPC with named arguments, then returns
@@ -365,6 +354,11 @@ enum TaskCompletionError {
 
   /// 42501 - no such task for this user.
   notFound,
+
+  /// TK005 - the server rejected the reported session: start time outside the
+  /// last 7 days or more than 5 minutes in the future, duration below the
+  /// task's timer, or overlap with another session.
+  sessionRejected,
 }
 
 class TaskCompletionException implements Exception {
@@ -399,6 +393,14 @@ class TaskCompletionException implements Exception {
         return const TaskCompletionException(
           TaskCompletionError.notFound,
           'This task could not be found.',
+        );
+      case 'TK005':
+        return const TaskCompletionException(
+          TaskCompletionError.sessionRejected,
+          'This session could not be verified, so the task was not marked '
+          'done. Check that your device clock is correct, that the session is '
+          'less than 7 days old and that it does not overlap another session, '
+          'then tap the task to start it again.',
         );
     }
     return null;

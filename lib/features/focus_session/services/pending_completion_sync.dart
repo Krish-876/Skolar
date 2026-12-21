@@ -1,0 +1,92 @@
+import 'dart:async';
+
+import '../data/models/pending_completion.dart';
+import 'task_timer_store.dart';
+
+enum SendOutcome {
+  /// The server has the completion (including "already completed").
+  synced,
+
+  /// The server refused it for good; retrying cannot help.
+  rejected,
+
+  /// No response or a server error; keep it and try again later.
+  retry,
+}
+
+class SendResult {
+  final SendOutcome outcome;
+  final String? message;
+  const SendResult.synced() : outcome = SendOutcome.synced, message = null;
+  const SendResult.retry() : outcome = SendOutcome.retry, message = null;
+  const SendResult.rejected(String this.message)
+    : outcome = SendOutcome.rejected;
+}
+
+class SyncReport {
+  final List<PendingCompletion> synced;
+  final List<({PendingCompletion completion, String message})> rejected;
+  final List<PendingCompletion> remaining;
+  const SyncReport({
+    this.synced = const [],
+    this.rejected = const [],
+    this.remaining = const [],
+  });
+}
+
+/// Sends locally saved finished timers to the server, oldest first, always
+/// with the client id they were created with. A record leaves the queue only
+/// when the server has it or has refused it for good.
+class PendingCompletionSync {
+  PendingCompletionSync(this._store, this._send);
+
+  final TaskTimerStore _store;
+  final Future<SendResult> Function(PendingCompletion completion) _send;
+  Future<SyncReport>? _running;
+
+  Future<List<PendingCompletion>> pending() => _store.loadPending();
+
+  /// One pass over the queue. A second call while one is running waits for it
+  /// and then makes its own pass, so a completion saved in the meantime is
+  /// never skipped and never sent twice at once.
+  Future<SyncReport> flush() async {
+    while (_running != null) {
+      try {
+        await _running;
+      } catch (_) {}
+    }
+    final run = _flushOnce();
+    _running = run;
+    try {
+      return await run;
+    } finally {
+      _running = null;
+    }
+  }
+
+  Future<SyncReport> _flushOnce() async {
+    final synced = <PendingCompletion>[];
+    final rejected = <({PendingCompletion completion, String message})>[];
+    final remaining = <PendingCompletion>[];
+    for (final c in await _store.loadPending()) {
+      final SendResult result;
+      try {
+        result = await _send(c);
+      } catch (_) {
+        remaining.add(c);
+        continue;
+      }
+      switch (result.outcome) {
+        case SendOutcome.synced:
+          await _store.removePending(c.clientId);
+          synced.add(c);
+        case SendOutcome.rejected:
+          await _store.removePending(c.clientId);
+          rejected.add((completion: c, message: result.message ?? ''));
+        case SendOutcome.retry:
+          remaining.add(c);
+      }
+    }
+    return SyncReport(synced: synced, rejected: rejected, remaining: remaining);
+  }
+}

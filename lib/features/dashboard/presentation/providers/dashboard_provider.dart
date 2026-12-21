@@ -1,5 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../../focus_session/controllers/local_task_timer.dart';
+import '../../../focus_session/data/models/pending_completion.dart';
+import '../../../focus_session/services/pending_completion_sync.dart';
+import '../../../focus_session/services/task_timer_store.dart';
+import '../../domain/failures/task_rejected_failure.dart';
 
 import '../../../../core/services/activity_log_service.dart';
 import '../../../../core/services/activity_log_service_impl.dart';
@@ -58,8 +66,8 @@ final _getProgressStatsProvider = Provider(
 final _getDashboardPlanProvider = Provider(
   (ref) => GetDashboardPlan(ref.read(dashboardRepositoryProvider)),
 );
-final _toggleTaskCompletionProvider = Provider(
-  (ref) => ToggleTaskCompletion(ref.read(dashboardRepositoryProvider)),
+final _completeTaskProvider = Provider(
+  (ref) => CompleteTask(ref.read(dashboardRepositoryProvider)),
 );
 final _addTaskProvider = Provider(
   (ref) => AddTask(ref.read(dashboardRepositoryProvider)),
@@ -122,6 +130,21 @@ final debugTaskSectionStateProvider = StateProvider<DebugTaskSectionState>(
 /// had swiped to.
 final dashboardRefreshSignalProvider = StateProvider<int>((ref) => 0);
 
+/// Local persistence for task timers. Overridable in tests.
+final taskTimerStoreProvider = Provider<TaskTimerStore>(
+  (ref) => const TaskTimerStore(),
+);
+
+/// Ids of tasks whose timer finished on this device but whose completion has
+/// not reached the server yet. The task list labels them "Saved, will sync".
+final pendingCompletionTaskIdsProvider = StateProvider<Set<String>>(
+  (ref) => const {},
+);
+
+/// The task whose timer screen is open (or being opened), so a double tap
+/// cannot stack two timers.
+final activeTaskTimerProvider = StateProvider<String?>((ref) => null);
+
 /// Last task-action error (e.g. a missed task could not be completed), for
 /// the UI to show once. The plan itself stays on screen when an action fails.
 final taskActionErrorProvider = StateProvider<String?>((ref) => null);
@@ -132,13 +155,50 @@ final dashboardPlanProvider =
     );
 
 class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
+  static const _retryEvery = Duration(seconds: 30);
+
+  Timer? _retryTimer;
+  bool _disposed = false;
+  DashboardPlan? _latestSyncedPlan;
+  PendingCompletionSync? _sync;
+
+  PendingCompletionSync get _syncer => _sync ??= PendingCompletionSync(
+    ref.read(taskTimerStoreProvider),
+    _sendCompletion,
+  );
+
   @override
   Future<DashboardPlan> build() async {
+    ref.onDispose(() {
+      _disposed = true;
+      _retryTimer?.cancel();
+    });
     final result = await ref.read(_getDashboardPlanProvider)(const NoParams());
-    return result.fold(
+    final plan = result.fold(
       (failure) => throw Exception(failure.message),
       (data) => data,
     );
+    // After build has settled: reset a timer a previous run left behind, and
+    // push out anything finished while offline.
+    Future(_startup);
+    return plan;
+  }
+
+  Future<void> _startup() async {
+    if (_disposed) return;
+    try {
+      final interrupted = await LocalTaskTimer.recoverInterrupted(
+        ref.read(taskTimerStoreProvider),
+      );
+      if (_disposed) return;
+      if (interrupted) {
+        ref.read(taskActionErrorProvider.notifier).state =
+            'Your task timer was reset because the app was closed.';
+      }
+      await syncPending();
+    } catch (_) {
+      // Local storage unavailable: nothing to recover or sync.
+    }
   }
 
   Future<void> refresh() async {
@@ -158,15 +218,60 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     });
   }
 
-  Future<void> toggleTask(String taskId) async {
-    final result = await ref.read(_toggleTaskCompletionProvider)(
-      ToggleTaskParams(taskId),
+  Future<SendResult> _sendCompletion(PendingCompletion c) async {
+    final result = await ref.read(_completeTaskProvider)(
+      CompleteTaskParams(
+        taskId: c.taskId,
+        clientId: c.clientId,
+        durationSeconds: c.durationSeconds,
+        startedAt: c.startedAt,
+        completedOn: DateTime.parse(c.completedOn),
+      ),
     );
-    result.fold((failure) {
-      // Keep the visible plan; surface the reason and re-sync, since the
-      // task may have changed server-side (missed/dropped).
-      ref.read(taskActionErrorProvider.notifier).state = failure.message;
-      ref.invalidateSelf();
-    }, (plan) => state = AsyncData(plan));
+    return result.fold(
+      (failure) => failure is TaskRejectedFailure
+          ? SendResult.rejected(failure.message)
+          : const SendResult.retry(),
+      (plan) {
+        _latestSyncedPlan = plan;
+        return const SendResult.synced();
+      },
+    );
+  }
+
+  Future<void> _publishPending() async {
+    final ids = (await _syncer.pending()).map((c) => c.taskId).toSet();
+    if (_disposed) return;
+    ref.read(pendingCompletionTaskIdsProvider.notifier).state = ids;
+  }
+
+  /// Sends every finished-but-unsynced timer to the server (same UUID each
+  /// time), then refreshes the plan and the weekly counts if any went
+  /// through. What is still queued keeps its "Saved, will sync" label and is
+  /// retried every 30 seconds, on the next plan load and on pull-to-refresh.
+  /// Final refusals are shown once via [taskActionErrorProvider] unless
+  /// [surfaceRejections] is false (the caller reports them itself).
+  Future<SyncReport> syncPending({bool surfaceRejections = true}) async {
+    await _publishPending();
+    final report = await _syncer.flush();
+    if (_disposed) return report;
+
+    await _publishPending();
+    if (report.synced.isNotEmpty && _latestSyncedPlan != null) {
+      state = AsyncData(_latestSyncedPlan!);
+      ref.invalidate(progressStatsProvider);
+    }
+    if (surfaceRejections && report.rejected.isNotEmpty) {
+      ref.read(taskActionErrorProvider.notifier).state =
+          report.rejected.first.message;
+    }
+
+    if (report.remaining.isEmpty) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+    } else {
+      _retryTimer ??= Timer.periodic(_retryEvery, (_) => syncPending());
+    }
+    return report;
   }
 }
