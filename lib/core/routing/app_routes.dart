@@ -11,6 +11,7 @@ import 'package:Skolar/features/onboarding/presentation/pages/onboarding_welcome
 import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart';
 import 'package:Skolar/features/mock_tests/presentation/pages/mock_tests_pages.dart';
 import 'package:Skolar/features/feed/presentation/pages/feed_page.dart';
+import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
 import 'package:Skolar/features/focus_session/presentation/focus_timer_page.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_pages.dart';
 import 'package:Skolar/features/pyq_upload/presentation/pages/pyq_upload_pages.dart';
@@ -197,7 +198,12 @@ final goRouterProvider = GoRouter(
       builder: (_, state) {
         final extra = state.extra;
         return FocusTimerPage(
-          initialDuration: extra is Duration ? extra : null,
+          initialDuration: extra is FocusTaskArgs
+              ? extra.duration
+              : extra is Duration
+              ? extra
+              : null,
+          taskId: extra is FocusTaskArgs ? extra.taskId : null,
         );
       },
     ),

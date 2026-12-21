@@ -11,6 +11,7 @@ import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/donut_progress_chart.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_bar_chart.dart';
@@ -1261,6 +1262,22 @@ class _ExpandedContentState extends State<_ExpandedContent> {
 class _TodaysTasks extends ConsumerWidget {
   const _TodaysTasks();
 
+  /// Tapping a task starts its timer right away: the timer screen opens and
+  /// starts a local stopwatch, with no network call. A second tap while a task
+  /// timer is open is ignored.
+  void _startTask(BuildContext context, WidgetRef ref, DashboardTask task) {
+    if (ref.read(activeTaskTimerProvider) != null) return;
+    ref.read(activeTaskTimerProvider.notifier).state = task.id;
+    context
+        .push(
+          AppRoutes.focusSession,
+          extra: FocusTaskArgs(taskId: task.id, duration: task.timerDuration),
+        )
+        .whenComplete(
+          () => ref.read(activeTaskTimerProvider.notifier).state = null,
+        );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.listen<String?>(taskActionErrorProvider, (_, message) {
@@ -1271,6 +1288,7 @@ class _TodaysTasks extends ConsumerWidget {
       ref.read(taskActionErrorProvider.notifier).state = null;
     });
     final planAsync = ref.watch(dashboardPlanProvider);
+    final syncing = ref.watch(pendingCompletionTaskIdsProvider);
     return planAsync.when(
       loading: () => const Center(
         child: Padding(
@@ -1350,8 +1368,8 @@ class _TodaysTasks extends ConsumerWidget {
               .map(
                 (t) => TaskListTile(
                   task: t,
-                  onToggle: (id) =>
-                      ref.read(dashboardPlanProvider.notifier).toggleTask(id),
+                  onStart: (task) => _startTask(context, ref, task),
+                  syncing: syncing.contains(t.id),
                 ),
               )
               .toList(),

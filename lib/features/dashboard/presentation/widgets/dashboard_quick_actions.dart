@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/add_task_sheet.dart';
 
 class DashboardQuickActions extends StatelessWidget {
   const DashboardQuickActions({super.key});
@@ -37,8 +38,15 @@ class DashboardQuickActions extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             physics: const BouncingScrollPhysics(),
-            children: const [
+            children: [
               _ActionCard(
+                title: 'Add Task',
+                subtitle: 'Plan your day',
+                icon: Icons.add_task_outlined,
+                onTap: () => showAddTaskSheet(context),
+              ),
+              const SizedBox(width: 10),
+              const _ActionCard(
                 title: 'Mock Tests',
                 subtitle: 'Exam simulations',
                 icon: Icons.quiz_outlined,
@@ -77,13 +85,15 @@ class _ActionCard extends StatelessWidget {
   final String title;
   final String subtitle;
   final IconData icon;
-  final String route;
+  final String? route;
+  final VoidCallback? onTap;
 
   const _ActionCard({
     required this.title,
     required this.subtitle,
     required this.icon,
-    required this.route,
+    this.route,
+    this.onTap,
   });
 
   @override
@@ -91,7 +101,11 @@ class _ActionCard extends StatelessWidget {
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
-        context.push(route);
+        if (onTap != null) {
+          onTap!();
+        } else if (route != null) {
+          context.push(route!);
+        }
       },
       child: Container(
         width: 154,

@@ -5,6 +5,25 @@ import '../entities/dashboard_entity.dart';
 abstract class DashboardRepository {
   Future<Either<Failure, ProgressStats>> getProgressStats();
   Future<Either<Failure, DashboardPlan>> getPlan();
-  Future<Either<Failure, DashboardPlan>> toggleTaskCompletion(String taskId);
+
+  /// Completes a task from its locally measured timer. Failures are typed so a
+  /// queued completion knows whether to retry: [NetworkFailure] (no response)
+  /// and [ServerFailure] are retryable, [TaskRejectedFailure] is final.
+  Future<Either<Failure, DashboardPlan>> completeTask({
+    required String taskId,
+    required String clientId,
+    required int durationSeconds,
+    required DateTime startedAt,
+    required DateTime completedOn,
+  });
+  Future<Either<Failure, DashboardPlan>> addTask({
+    required String title,
+    required String topic,
+    required DateTime plannedFor,
+    required int timerSeconds,
+    required String clientId,
+    String? userSubjectId,
+  });
+  Future<Either<Failure, List<SubjectOption>>> getUserSubjects();
   Future<Either<Failure, List<DevelopmentAxis>>> getDevelopmentAxes();
 }

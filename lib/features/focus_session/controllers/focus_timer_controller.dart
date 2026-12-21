@@ -31,6 +31,12 @@ class FocusTimerController extends ChangeNotifier {
   static const int pomodoroFocusDuration = kTestMode ? 5 : (25 * 60);
   static const int pomodoroBreakDuration = kTestMode ? 5 : (5 * 60);
 
+  /// How long the user has after minimizing the app (or otherwise being
+  /// interrupted) to come back before the focus session is cancelled and the
+  /// timer goes back to 0. The "Return to Skolar to keep your session alive"
+  /// notification is shown for this window. Used by free and task sessions.
+  static const Duration exitGracePeriod = Duration(seconds: 10);
+
   static int get initialDefaultDuration => kTestMode ? 5 : (25 * 60);
 
   FocusTimerStatus _status = FocusTimerStatus.idle;
@@ -86,6 +92,11 @@ class FocusTimerController extends ChangeNotifier {
   }
 
   bool _completionNotified = false;
+
+  /// True between [suspend] and [resume]: the countdown is held (task timers
+  /// only, while the user is away inside the grace period).
+  bool _suspended = false;
+  bool get isSuspended => _suspended;
 
   Timer? _ticker;
   late final AnimationController _waveAnimation;
@@ -157,8 +168,34 @@ class FocusTimerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Holds the countdown while the user is away within the exit grace period,
+  /// so time spent away is not counted as focus time. Pair with [resume].
+  void suspend() {
+    if (_status != FocusTimerStatus.running || _suspended) return;
+    _suspended = true;
+    _ticker?.cancel();
+    _ticker = null;
+  }
+
+  /// Continues a [suspend]ed countdown, pushing every end time back by [away]
+  /// so exactly the same focus time remains as when the user left.
+  void resume(Duration away) {
+    if (!_suspended) return;
+    _suspended = false;
+    if (_status != FocusTimerStatus.running) return;
+    if (_sessionEndTime != null) {
+      _sessionEndTime = _sessionEndTime!.add(away);
+    }
+    if (_phaseEndTime != null) {
+      _phaseEndTime = _phaseEndTime!.add(away);
+    }
+    _ticker = Timer.periodic(const Duration(milliseconds: 200), _onTick);
+    syncWithSystemTime();
+  }
+
   /// Resets the timer back to idle.
   void reset() {
+    _suspended = false;
     _ticker?.cancel();
     _ticker = null;
     _sessionEndTime = null;
@@ -180,6 +217,7 @@ class FocusTimerController extends ChangeNotifier {
   /// Synchronize timer state with real-world timestamps when app resumes from lock screen / background.
   void syncWithSystemTime() {
     if (_status != FocusTimerStatus.running || _sessionEndTime == null) return;
+    if (_suspended) return;
 
     final now = DateTime.now();
     final sessionMs = _sessionEndTime!.difference(now).inMilliseconds;

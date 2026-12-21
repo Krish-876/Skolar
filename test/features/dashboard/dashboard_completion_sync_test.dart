@@ -1,0 +1,225 @@
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
+import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
+import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
+import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+const _store = TaskTimerStore();
+
+PendingCompletion _pending({String clientId = 'uuid-1'}) => PendingCompletion(
+  taskId: 'task-1',
+  clientId: clientId,
+  startedAt: DateTime.utc(2026, 12, 21, 9),
+  durationSeconds: 1500,
+  completedOn: '2026-12-21',
+);
+
+/// A fake PostgREST that can be offline, failing, or healthy.
+class _Server {
+  bool offline = false;
+  String? rpcErrorCode;
+  final rpcBodies = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> planRows = [];
+
+  Future<http.Response> handle(http.Request r) async {
+    final isRpc = r.url.path.contains('/rpc/');
+    if (isRpc && offline) throw http.ClientException('offline');
+    http.Response resp;
+    if (isRpc) {
+      rpcBodies.add(jsonDecode(r.body) as Map<String, dynamic>);
+      resp = rpcErrorCode != null
+          ? http.Response(
+              jsonEncode({
+                'code': rpcErrorCode,
+                'message': 'x',
+                'details': null,
+              }),
+              400,
+              headers: {'content-type': 'application/json'},
+            )
+          : http.Response(
+              jsonEncode({'success': true}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+    } else {
+      resp = http.Response(
+        jsonEncode(planRows),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    return http.Response(
+      resp.body,
+      resp.statusCode,
+      request: r,
+      headers: resp.headers,
+    );
+  }
+}
+
+const _stats = ProgressStats(
+  tasksCompletedThisWeek: 0,
+  tasksPlannedThisWeek: 1,
+  focusSecondsThisSemester: 0,
+  focusSecondsThisWeek: 0,
+  dailyCompletions: [],
+);
+
+({ProviderContainer container, int Function() statsBuilds}) _setup(_Server s) {
+  var builds = 0;
+  final client = SupabaseClient(
+    'http://localhost',
+    'anon-key',
+    httpClient: MockClient(s.handle),
+  );
+  final container = ProviderContainer(
+    overrides: [
+      dashboardDataSourceProvider.overrideWithValue(
+        DashboardSupabaseDataSource(client),
+      ),
+      progressStatsProvider.overrideWith((ref) async {
+        builds++;
+        return _stats;
+      }),
+    ],
+  );
+  addTearDown(container.dispose);
+  return (container: container, statsBuilds: () => builds);
+}
+
+Map<String, dynamic> _row(String status) => {
+  'id': 'task-1',
+  'title': 'Revise DSA',
+  'topic': 'Algorithms',
+  'timer_seconds': 1500,
+  'status': status,
+  'user_subject_id': null,
+};
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    LocalTaskTimer.debugResetRecovery();
+  });
+
+  group('finished timers sync with the same UUID', () {
+    test('offline: stays queued and labelled, then syncs unchanged', () async {
+      final s = _Server()..offline = true;
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      await t.container.read(progressStatsProvider.future);
+      final n = t.container.read(dashboardPlanProvider.notifier);
+
+      final first = await n.syncPending();
+      expect(first.synced, isEmpty);
+      expect(first.remaining.single.clientId, 'uuid-1');
+      expect(t.container.read(pendingCompletionTaskIdsProvider), {'task-1'});
+      expect(await _store.loadPending(), hasLength(1));
+
+      s
+        ..offline = false
+        ..planRows = [_row('done')];
+      final second = await n.syncPending();
+      expect(second.synced.single.clientId, 'uuid-1');
+      expect(t.container.read(pendingCompletionTaskIdsProvider), isEmpty);
+      expect(await _store.loadPending(), isEmpty);
+      expect(
+        t.container.read(dashboardPlanProvider).value!.tasks.single.completed,
+        isTrue,
+      );
+      await t.container.read(progressStatsProvider.future);
+      expect(t.statsBuilds(), 2, reason: 'weekly counts must be re-fetched');
+
+      // The one request that reached the server carried the original UUID,
+      // start time and duration.
+      expect(s.rpcBodies.single['p_client_id'], 'uuid-1');
+      expect(s.rpcBodies.single['p_duration_seconds'], 1500);
+      expect(
+        DateTime.parse(s.rpcBodies.single['p_started_at'] as String),
+        DateTime.utc(2026, 12, 21, 9),
+      );
+    });
+
+    test('a server error keeps it queued for retry', () async {
+      final s = _Server()..rpcErrorCode = 'XX000';
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending();
+      expect(report.remaining, hasLength(1));
+      expect(report.rejected, isEmpty);
+      expect(await _store.loadPending(), hasLength(1));
+    });
+
+    test('a final refusal (TK005) leaves the queue and is surfaced', () async {
+      final s = _Server()..rpcErrorCode = 'TK005';
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending();
+      expect(report.rejected.single.message, contains('could not be verified'));
+      expect(await _store.loadPending(), isEmpty);
+      expect(t.container.read(pendingCompletionTaskIdsProvider), isEmpty);
+      expect(
+        t.container.read(taskActionErrorProvider),
+        contains('could not be verified'),
+      );
+    });
+
+    test('surfaceRejections: false leaves reporting to the caller', () async {
+      final s = _Server()..rpcErrorCode = 'TK005';
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending(surfaceRejections: false);
+      expect(t.container.read(taskActionErrorProvider), isNull);
+    });
+  });
+
+  group('after an app restart', () {
+    test('queued completions are sent when the plan loads', () async {
+      final s = _Server()..planRows = [_row('done')];
+      await _store.addPending(_pending());
+      final t = _setup(s);
+      await t.container.read(dashboardPlanProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(s.rpcBodies.single['p_client_id'], 'uuid-1');
+      expect(await _store.loadPending(), isEmpty);
+    });
+
+    test('a timer left running is reset, never resumed', () async {
+      await _store.saveActive(
+        ActiveTaskTimer(
+          taskId: 'task-1',
+          clientId: 'uuid-9',
+          startedAt: DateTime.utc(2026, 12, 21, 9),
+          plannedSeconds: 1500,
+        ),
+      );
+      final s = _Server();
+      final t = _setup(s);
+      await t.container.read(dashboardPlanProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(await _store.loadActive(), isNull);
+      expect(s.rpcBodies, isEmpty, reason: 'an interrupted timer is not sent');
+      expect(
+        t.container.read(taskActionErrorProvider),
+        contains('timer was reset'),
+      );
+    });
+  });
+}

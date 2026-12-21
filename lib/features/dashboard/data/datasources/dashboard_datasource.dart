@@ -3,7 +3,32 @@ import '../dtos/dashboard_dto.dart';
 abstract class DashboardDataSource {
   Future<ProgressStatsDto> getProgressStats();
   Future<DashboardPlanDto> getPlan();
-  Future<DashboardPlanDto> toggleTask(String taskId);
+
+  /// Completes [taskId] after its local timer ran to the end, then returns the
+  /// refreshed plan. [startedAt] and [durationSeconds] are what the device
+  /// measured; [completedOn] is the device-local date it finished on.
+  /// [clientId] is the idempotency key: reuse it on retry.
+  Future<DashboardPlanDto> completeTask({
+    required String taskId,
+    required String clientId,
+    required int durationSeconds,
+    required DateTime startedAt,
+    required DateTime completedOn,
+  });
+
+  /// Creates a task through the `add_task` RPC and returns the refreshed plan.
+  /// [clientId] is the idempotency key: reuse it when retrying the same form.
+  Future<DashboardPlanDto> addTask({
+    required String title,
+    required String topic,
+    required DateTime plannedFor,
+    required int timerSeconds,
+    required String clientId,
+    String? userSubjectId,
+  });
+
+  /// The signed-in student's own subjects, for the add-task picker.
+  Future<List<SubjectOptionDto>> getUserSubjects();
   Future<List<DevelopmentAxisDto>> getDevelopmentAxes();
 }
 
@@ -56,7 +81,13 @@ class DashboardDummyDataSource implements DashboardDataSource {
   }
 
   @override
-  Future<DashboardPlanDto> toggleTask(String taskId) async {
+  Future<DashboardPlanDto> completeTask({
+    required String taskId,
+    required String clientId,
+    required int durationSeconds,
+    required DateTime startedAt,
+    required DateTime completedOn,
+  }) async {
     await Future.delayed(const Duration(milliseconds: 150));
     final index = _tasks.indexWhere((t) => t.id == taskId);
     if (index != -1) {
@@ -66,11 +97,35 @@ class DashboardDummyDataSource implements DashboardDataSource {
         title: t.title,
         subject: t.subject,
         timerMinutes: t.timerMinutes,
-        completed: !t.completed,
+        completed: true,
       );
     }
     return DashboardPlanDto(plan: List.of(_tasks), stale: false, note: null);
   }
+
+  @override
+  Future<DashboardPlanDto> addTask({
+    required String title,
+    required String topic,
+    required DateTime plannedFor,
+    required int timerSeconds,
+    required String clientId,
+    String? userSubjectId,
+  }) async {
+    await Future.delayed(const Duration(milliseconds: 150));
+    _tasks.add(
+      DashboardTaskDto(
+        id: clientId,
+        title: title,
+        subject: topic,
+        timerMinutes: (timerSeconds / 60).ceil(),
+      ),
+    );
+    return DashboardPlanDto(plan: List.of(_tasks), stale: false, note: null);
+  }
+
+  @override
+  Future<List<SubjectOptionDto>> getUserSubjects() async => const [];
 
   @override
   Future<List<DevelopmentAxisDto>> getDevelopmentAxes() async {

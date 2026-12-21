@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
-import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 
-/// Renders a single remaining task: circle checkbox, title, subject, and the
+/// Renders a single remaining task: status circle, title, subject, and the
 /// timer duration attached to it.
+///
+/// Tapping the tile starts the task's timer ([onStart]); there is no manual
+/// check-off, a task is completed only by its timer running to the end.
 class TaskListTile extends StatelessWidget {
   final DashboardTask task;
-  final ValueChanged<String>? onToggle;
+  final ValueChanged<DashboardTask>? onStart;
+
+  /// The timer finished on this device and the completion is waiting to sync.
+  final bool syncing;
   final bool showDivider; // kept for signature compatibility, unused here
 
   const TaskListTile({
     super.key,
     required this.task,
-    this.onToggle,
+    this.onStart,
+    this.syncing = false,
     this.showDivider = false,
   });
 
@@ -29,6 +34,17 @@ class TaskListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final onStart = this.onStart;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onStart == null || task.completed || syncing
+          ? null
+          : () => onStart(task),
+      child: _buildCard(context),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(16),
@@ -43,10 +59,7 @@ class TaskListTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _CircleCheckbox(
-            checked: task.completed,
-            onTap: onToggle == null ? null : () => onToggle!(task.id),
-          ),
+          _CircleCheckbox(checked: task.completed),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -64,6 +77,17 @@ class TaskListTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
+                if (syncing) ...[
+                  Text(
+                    'Saved, will sync',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 Text(
                   task.subject,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -75,28 +99,23 @@ class TaskListTile extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () =>
-                context.push(AppRoutes.focusSession, extra: task.timerDuration),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.timer_outlined,
-                  size: 14,
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.timer_outlined,
+                size: 14,
+                color: AppTheme.textSecondary,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _formattedDuration,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontFamily: 'GoogleSans',
                   color: AppTheme.textSecondary,
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  _formattedDuration,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
@@ -104,35 +123,31 @@ class TaskListTile extends StatelessWidget {
   }
 }
 
+/// Status indicator only: a task is never checked off by tapping this.
 class _CircleCheckbox extends StatelessWidget {
   final bool checked;
-  final VoidCallback? onTap;
 
-  const _CircleCheckbox({required this.checked, this.onTap});
+  const _CircleCheckbox({required this.checked});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: checked ? AppTheme.accent : AppTheme.transparent,
-            border: Border.all(
-              color: checked ? AppTheme.accent : AppTheme.textSecondary,
-              width: 1.5,
-            ),
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: checked ? AppTheme.accent : AppTheme.transparent,
+          border: Border.all(
+            color: checked ? AppTheme.accent : AppTheme.textSecondary,
+            width: 1.5,
           ),
-          child: checked
-              ? const Icon(Icons.check, size: 14, color: AppTheme.onPrimary)
-              : null,
         ),
+        child: checked
+            ? const Icon(Icons.check, size: 14, color: AppTheme.onPrimary)
+            : null,
       ),
     );
   }
