@@ -61,6 +61,12 @@ final _getDashboardPlanProvider = Provider(
 final _toggleTaskCompletionProvider = Provider(
   (ref) => ToggleTaskCompletion(ref.read(dashboardRepositoryProvider)),
 );
+final _addTaskProvider = Provider(
+  (ref) => AddTask(ref.read(dashboardRepositoryProvider)),
+);
+final _getUserSubjectsProvider = Provider(
+  (ref) => GetUserSubjects(ref.read(dashboardRepositoryProvider)),
+);
 final _getDevelopmentAxesProvider = Provider(
   (ref) => GetDevelopmentAxes(ref.read(dashboardRepositoryProvider)),
 );
@@ -82,6 +88,16 @@ final developmentAxesProvider = FutureProvider<List<DevelopmentAxis>>((
     (data) => data,
   );
 });
+
+/// The student's own subjects, for the add-task form's picker.
+final userSubjectOptionsProvider =
+    FutureProvider.autoDispose<List<SubjectOption>>((ref) async {
+      final result = await ref.read(_getUserSubjectsProvider)(const NoParams());
+      return result.fold(
+        (failure) => throw Exception(failure.message),
+        (data) => data,
+      );
+    });
 
 final streakViewModeProvider = StateProvider<StreakViewMode>(
   (ref) => StreakViewMode.week,
@@ -128,6 +144,18 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
   Future<void> refresh() async {
     ref.invalidateSelf();
     await future;
+  }
+
+  /// Creates a task, then refreshes the plan and the weekly counts. Returns
+  /// null on success, otherwise the message to show; the caller keeps its
+  /// `clientId` so a retry is idempotent.
+  Future<String?> addTask(AddTaskParams params) async {
+    final result = await ref.read(_addTaskProvider)(params);
+    return result.fold((failure) => failure.message, (plan) {
+      state = AsyncData(plan);
+      ref.invalidate(progressStatsProvider);
+      return null;
+    });
   }
 
   Future<void> toggleTask(String taskId) async {

@@ -123,3 +123,10 @@ class DevelopmentAxis {
     required this.now,
   });
 }
+
+/// A subject the student can attach a new task to (`user_subjects.id`).
+class SubjectOption {
+  final String id;
+  final String name;
+  const SubjectOption({required this.id, required this.name});
+}

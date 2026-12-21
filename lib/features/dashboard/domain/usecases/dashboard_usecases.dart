@@ -36,6 +36,50 @@ class ToggleTaskCompletion implements UseCase<DashboardPlan, ToggleTaskParams> {
       repository.toggleTaskCompletion(params.taskId);
 }
 
+class AddTaskParams {
+  final String title;
+  final String topic;
+  final DateTime plannedFor;
+  final int timerSeconds;
+
+  /// Idempotency key: generated once per form open, reused on retry.
+  final String clientId;
+  final String? userSubjectId;
+  const AddTaskParams({
+    required this.title,
+    required this.topic,
+    required this.plannedFor,
+    required this.timerSeconds,
+    required this.clientId,
+    this.userSubjectId,
+  });
+}
+
+class AddTask implements UseCase<DashboardPlan, AddTaskParams> {
+  final DashboardRepository repository;
+  const AddTask(this.repository);
+
+  @override
+  Future<Either<Failure, DashboardPlan>> call(AddTaskParams p) =>
+      repository.addTask(
+        title: p.title,
+        topic: p.topic,
+        plannedFor: p.plannedFor,
+        timerSeconds: p.timerSeconds,
+        clientId: p.clientId,
+        userSubjectId: p.userSubjectId,
+      );
+}
+
+class GetUserSubjects implements UseCase<List<SubjectOption>, NoParams> {
+  final DashboardRepository repository;
+  const GetUserSubjects(this.repository);
+
+  @override
+  Future<Either<Failure, List<SubjectOption>>> call(NoParams params) =>
+      repository.getUserSubjects();
+}
+
 class GetDevelopmentAxes implements UseCase<List<DevelopmentAxis>, NoParams> {
   final DashboardRepository repository;
   const GetDevelopmentAxes(this.repository);

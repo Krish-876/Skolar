@@ -4,6 +4,20 @@ abstract class DashboardDataSource {
   Future<ProgressStatsDto> getProgressStats();
   Future<DashboardPlanDto> getPlan();
   Future<DashboardPlanDto> toggleTask(String taskId);
+
+  /// Creates a task through the `add_task` RPC and returns the refreshed plan.
+  /// [clientId] is the idempotency key: reuse it when retrying the same form.
+  Future<DashboardPlanDto> addTask({
+    required String title,
+    required String topic,
+    required DateTime plannedFor,
+    required int timerSeconds,
+    required String clientId,
+    String? userSubjectId,
+  });
+
+  /// The signed-in student's own subjects, for the add-task picker.
+  Future<List<SubjectOptionDto>> getUserSubjects();
   Future<List<DevelopmentAxisDto>> getDevelopmentAxes();
 }
 
@@ -71,6 +85,30 @@ class DashboardDummyDataSource implements DashboardDataSource {
     }
     return DashboardPlanDto(plan: List.of(_tasks), stale: false, note: null);
   }
+
+  @override
+  Future<DashboardPlanDto> addTask({
+    required String title,
+    required String topic,
+    required DateTime plannedFor,
+    required int timerSeconds,
+    required String clientId,
+    String? userSubjectId,
+  }) async {
+    await Future.delayed(const Duration(milliseconds: 150));
+    _tasks.add(
+      DashboardTaskDto(
+        id: clientId,
+        title: title,
+        subject: topic,
+        timerMinutes: (timerSeconds / 60).ceil(),
+      ),
+    );
+    return DashboardPlanDto(plan: List.of(_tasks), stale: false, note: null);
+  }
+
+  @override
+  Future<List<SubjectOptionDto>> getUserSubjects() async => const [];
 
   @override
   Future<List<DevelopmentAxisDto>> getDevelopmentAxes() async {

@@ -190,3 +190,12 @@ class DevelopmentAxisDto {
   DevelopmentAxis toEntity() =>
       DevelopmentAxis(label: label, startOfSemester: startOfSemester, now: now);
 }
+
+/// One of the student's own `user_subjects` rows, labelled for a picker.
+class SubjectOptionDto {
+  final String id;
+  final String name;
+  const SubjectOptionDto({required this.id, required this.name});
+
+  SubjectOption toEntity() => SubjectOption(id: id, name: name);
+}

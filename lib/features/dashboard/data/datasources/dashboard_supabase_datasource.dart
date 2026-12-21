@@ -19,8 +19,8 @@ import 'dashboard_datasource.dart';
 /// and write through the `complete_task` RPC. Development axes still delegate
 /// to [DashboardDummyDataSource] until Nova endpoints are wired up.
 ///
-/// `tasks` has no client INSERT/UPDATE path, so adding a task from the app is
-/// not supported here until a write RPC exists.
+/// `tasks` has no client INSERT/UPDATE path; new tasks go through the
+/// `add_task` RPC (see [addTask]).
 class DashboardSupabaseDataSource implements DashboardDataSource {
   final SupabaseClient _client;
   final DashboardDummyDataSource _dummy = DashboardDummyDataSource();
@@ -279,6 +279,66 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     return _fetchPlan(today);
   }
 
+  /// Creates a task via the `add_task` RPC with named arguments, then returns
+  /// the refreshed plan. `p_planned_for` is the device-local calendar date.
+  ///
+  /// [clientId] is the idempotency key (becomes `tasks.id`): the caller
+  /// generates it once per form open and passes the same value on retry, so a
+  /// request that succeeded but whose response was lost creates nothing twice.
+  ///
+  /// Throws [AddTaskException] for the RPC's known codes; anything else
+  /// (network, unknown) is rethrown so the caller can retry with the same key.
+  @override
+  Future<DashboardPlanDto> addTask({
+    required String title,
+    required String topic,
+    required DateTime plannedFor,
+    required int timerSeconds,
+    required String clientId,
+    String? userSubjectId,
+  }) async {
+    try {
+      await _client.rpc(
+        'add_task',
+        params: {
+          'p_title': title,
+          'p_topic': topic,
+          'p_planned_for': _dateStr(plannedFor),
+          'p_timer_seconds': timerSeconds,
+          'p_client_id': clientId,
+          'p_user_subject_id': ?userSubjectId,
+        },
+      );
+    } on PostgrestException catch (e) {
+      final error = AddTaskException.fromCode(e.code, e.message);
+      if (error == null) rethrow;
+      throw error;
+    }
+    final now = DateTime.now();
+    return _fetchPlan(DateTime(now.year, now.month, now.day));
+  }
+
+  /// The student's own subjects (RLS limits `user_subjects` to their rows),
+  /// labelled with the catalog or custom subject name.
+  @override
+  Future<List<SubjectOptionDto>> getUserSubjects() async {
+    final rows = await _client
+        .from('user_subjects')
+        .select('id, subjects(name), custom_subjects(name)');
+    final options = <SubjectOptionDto>[];
+    for (final r in rows as List<dynamic>) {
+      final m = r as Map<String, dynamic>;
+      final name =
+          (m['subjects'] as Map<String, dynamic>?)?['name'] ??
+          (m['custom_subjects'] as Map<String, dynamic>?)?['name'];
+      if (name is String) {
+        options.add(SubjectOptionDto(id: m['id'] as String, name: name));
+      }
+    }
+    options.sort((a, b) => a.name.compareTo(b.name));
+    return options;
+  }
+
   @override
   Future<List<DevelopmentAxisDto>> getDevelopmentAxes() =>
       _dummy.getDevelopmentAxes();
@@ -346,4 +406,59 @@ class TaskCompletionException implements Exception {
 
   @override
   String toString() => 'TaskCompletionException($error): $message';
+}
+
+/// Business failures of the `add_task` RPC (SQLSTATE -> meaning).
+enum AddTaskError {
+  /// 28000 - no signed-in user.
+  signedOut,
+
+  /// 22004 / 22003 / 22023 - an argument failed validation; [message] is the
+  /// server's explanation (e.g. "title must not be empty").
+  invalid,
+
+  /// 42501 - the chosen subject is not the caller's.
+  subjectNotYours,
+
+  /// 54000 - the week already holds the maximum number of tasks.
+  weekFull,
+}
+
+class AddTaskException implements Exception {
+  final AddTaskError error;
+  final String message;
+  const AddTaskException(this.error, this.message);
+
+  /// Maps a Postgres error code, or null if it is not a known RPC code.
+  static AddTaskException? fromCode(String? code, String? raw) {
+    switch (code) {
+      case '28000':
+        return const AddTaskException(
+          AddTaskError.signedOut,
+          'You are signed out. Sign in again to add tasks.',
+        );
+      case '22004':
+      case '22003':
+      case '22023':
+        final detail = raw?.trim();
+        return AddTaskException(
+          AddTaskError.invalid,
+          detail == null || detail.isEmpty ? 'Check the task details.' : detail,
+        );
+      case '42501':
+        return const AddTaskException(
+          AddTaskError.subjectNotYours,
+          'That subject is not one of yours.',
+        );
+      case '54000':
+        return const AddTaskException(
+          AddTaskError.weekFull,
+          'You have too many tasks planned that week.',
+        );
+    }
+    return null;
+  }
+
+  @override
+  String toString() => 'AddTaskException($error): $message';
 }
