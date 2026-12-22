@@ -165,6 +165,8 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       tasksPlannedThisWeek: weekTaskCounts.planned,
       focusSecondsThisSemester: semesterSeconds,
       focusSecondsThisWeek: weekSeconds,
+      focusSecondsToday:
+          dailyByDateStr[_dateStr(todayLocal)]?.countedFocusSeconds ?? 0,
       dailyCompletions: completions,
     );
   }

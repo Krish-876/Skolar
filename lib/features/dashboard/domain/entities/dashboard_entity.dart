@@ -42,6 +42,9 @@ class ProgressStats {
   /// Focus seconds that meet the threshold for the current configured week.
   final int focusSecondsThisWeek;
 
+  /// Focus seconds that meet the threshold for the device-local date at load.
+  final int focusSecondsToday;
+
   /// Rolling window (semester range), one entry per calendar day, most
   /// recent day last. Days with no sessions will still be present if the
   /// datasource includes them, but may also be absent — the widget handles
@@ -53,6 +56,7 @@ class ProgressStats {
     required this.tasksPlannedThisWeek,
     required this.focusSecondsThisSemester,
     required this.focusSecondsThisWeek,
+    required this.focusSecondsToday,
     required this.dailyCompletions,
   });
 

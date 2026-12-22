@@ -47,6 +47,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     ref.invalidate(progressStatsProvider);
     ref.invalidate(developmentAxesProvider);
     ref.invalidate(hoursPromptProvider);
+    ref.invalidate(studyMinutesProvider);
     ref.invalidate(upcomingEventsProvider);
     await Future.wait([
       ref.read(dashboardPlanProvider.notifier).refresh(),
@@ -138,7 +139,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             ),
           ),
           const SliverToBoxAdapter(child: SetupPromptCard()),
-          const SliverToBoxAdapter(child: UpcomingEventsCard()),
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -151,6 +151,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               child: const CgPullCard(),
             ),
           ),
+          const SliverToBoxAdapter(child: UpcomingEventsCard()),
           SliverToBoxAdapter(
             child: Padding(
               // Top padding (was 0) matches the same breathing-room bump

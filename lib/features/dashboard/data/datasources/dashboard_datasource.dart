@@ -64,6 +64,7 @@ class DashboardDummyDataSource implements DashboardDataSource {
       tasksPlannedThisWeek: 14,
       focusSecondsThisSemester: 477000,
       focusSecondsThisWeek: 28800,
+      focusSecondsToday: 4800,
       dailyCompletions: List.generate(30, (i) {
         final date = _localDate(_today).subtract(Duration(days: 29 - i));
         return DailyCompletionDto(
