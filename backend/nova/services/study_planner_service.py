@@ -1,0 +1,1318 @@
+"""Weekly study plan: choose a student's topics, plan them with the placement planner, save the result.
+
+No LLM: every decision below is a fixed rule. The module has three layers:
+
+* :func:`load_plan_data` -- the only reads. Five queries when every table fits in one page
+  (users with embedded tracks / subjects / exams, nova_config, study_topics with embedded
+  prerequisites and progress, tasks, activity_log); a table above one page costs one more query
+  per page. Nothing is queried per topic.
+* :func:`build_week_plan` -- pure: raw rows in, plan out. No database, clock or network.
+* :func:`save_week_plan` -- the only writes: one ``nova_why_log`` row, then ``apply_study_plan``.
+
+The backend reads with the service role, so RLS does not apply: every query filters to what this
+student may read, and :func:`build_week_plan` checks ownership again on every row it uses.
+
+RULES
+-----
+Topics: active, and readable by this student: own student topics; base topics and own-campus
+college topics whose subject is enrolled (see :func:`enrolled_subjects`: the student's newest
+``user_subjects.semester`` that is not later than today's semester, plus any subject with an exam
+today or later). A topic with a ``track`` also needs that track in ``student_tracks``, not paused. Done and skipped topics are left out, and so are topics whose matching exam is before
+today, unless the student set a ``target_date``. A prerequisite that is not planned (done,
+skipped, unreadable, not enrolled) counts as met. Prerequisite cycles are broken, never fatal.
+
+Deadline: ``target_date``; else the day before the matching exam (same subject, same
+``exam_type``), or today when that day is already past; else the last day of ``target_week``
+counted from the track's ``started_on``; else none.
+
+Plan: ``placement_planner.replan_missed`` over the next 7 days, with weekday minutes from
+``nova_config.capacity_hour_mapping`` (stored 1 = Monday, the planner uses 0 = Monday). Fixed:
+the student's pending tasks, the pending nova tasks planned for today, and one block for today
+covering what is already used up: ``max(focused today, today's minutes - minutes left before
+23:00)``. The block is removed from the output.
+
+Ids: a planned piece reuses the id of a pending nova task for the same topic: first one planned
+on the same day, then an overdue one (latest first), then any other. Other pieces get
+``uuid5(user, request_id, position)``, skipping any id already seen, so a repeated request maps to
+the same ids and changes nothing. Done, dropped and missed ids are never sent.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, cast
+
+from nova.services.placement_planner import (
+    ExistingTask,
+    PlacementPlan,
+    PlannedTask,
+    PlannerInput,
+    PlannerValidationError,
+    Topic,
+    replan_missed,
+)
+
+logger = logging.getLogger(__name__)
+
+HORIZON_DAYS = 7  # today .. today + 6, the planner's default horizon
+DAY_END = time(23, 0)  # no new work is planned after this local time
+MAX_DAY_MINUTES = 720  # same cap as the app's study-hours screen
+MINUTE_STEP = 15  # the app's step for study minutes
+MAX_DATE_SHIFT_DAYS = 60
+MAX_OPTIONAL_TRIES = 25
+MAX_PLAN_TASKS = 100  # apply_study_plan refuses more
+OVERDUE_MISSED_AFTER_DAYS = 7  # apply_study_plan marks older unlisted pending nova tasks missed
+MAX_CLOCK_SKEW_DAYS = 1
+PAGE_SIZE = 1000
+FOCUS_FLOOR_SECONDS = 60
+CAPACITY_KEY = "capacity_hour_mapping"
+FOCUS_MIN_KEY = "focus_min_duration_seconds"
+ELAPSED_BLOCK_ID = "__elapsed_today__"
+ID_NAMESPACE = uuid.UUID("6f3c1f8e-5d0a-4c8e-9a51-2b7f0e6d4c11")
+
+_SEMESTER_RE = re.compile(r"^(\d{4})-S([12])$")
+EXAM_LABELS = {"quiz1": "Quiz 1", "midsem": "Midsem", "quiz2": "Quiz 2", "compre": "Compre"}
+_COMPARED_FIELDS = (
+    "planned_for",
+    "title",
+    "topic",
+    "timer_seconds",
+    "priority",
+    "reason",
+    "user_subject_id",
+    "study_topic_id",
+)
+
+
+class PlanRequestError(ValueError):
+    """The request itself is unusable (for example local_now is too far from the server)."""
+
+
+class PlanConflictError(RuntimeError):
+    """The tasks changed while the plan was being saved; nothing was applied."""
+
+
+# --------------------------------------------------------------------------- #
+# Small pure helpers
+# --------------------------------------------------------------------------- #
+
+
+def _int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip().lstrip("+"))
+        except ValueError:
+            return None
+    return None
+
+
+def _date(value: Any) -> date | None:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _uuid(value: Any) -> str | None:
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def weekday_minutes(value: Any) -> dict[int, int] | None:
+    """``capacity_hour_mapping`` value -> planner minutes keyed 0 = Monday .. 6 = Sunday.
+
+    The stored keys are "1" (Monday) .. "7" (Sunday), like Dart's ``DateTime.weekday``. Missing or
+    unreadable days count as 0 and values are clamped to 0..720, as the app does. None when there is
+    no ``minutes_by_weekday`` map at all.
+    """
+    days = value.get("minutes_by_weekday") if isinstance(value, Mapping) else None
+    if not isinstance(days, Mapping) or not days:
+        return None
+    out: dict[int, int] = {}
+    for iso_day in range(1, 8):
+        raw = days.get(str(iso_day), days.get(iso_day))
+        minutes = _int(raw) if raw is not None else 0
+        out[iso_day - 1] = min(MAX_DAY_MINUTES, max(0, minutes or 0))
+    return out
+
+
+def semester_of(day: date) -> str:
+    """The app's semester label for a date (SemesterUtils.currentSemesterLabel): January to May is
+    "YYYY-S2", June to December is "YYYY-S1"."""
+    return f"{day.year}-S{2 if day.month <= 5 else 1}"
+
+
+def semester_key(label: Any) -> tuple[int, int] | None:
+    """Chronological sort key of a "YYYY-S1" / "YYYY-S2" label; None when it is not one.
+
+    In a year, S2 (January to May) comes before S1 (June to December)."""
+    if not isinstance(label, str):
+        return None
+    m = _SEMESTER_RE.match(label.strip())
+    if m is None:
+        return None
+    return (int(m.group(1)), 1 if m.group(2) == "1" else 0)
+
+
+def _has_exam_from(us: Mapping[str, Any], today: date) -> bool:
+    for ex in us.get("user_subject_exams") or []:
+        day = _date(ex.get("exam_date"))
+        if day is not None and day >= today and ex.get("exam_type") in EXAM_LABELS:
+            return True
+    return False
+
+
+def enrolled_subjects(user_subjects: Iterable[Mapping[str, Any]], user_id: str, today: date) -> list[Mapping[str, Any]]:
+    """The student's subjects for planning, newest semester first.
+
+    The newest ``semester`` label that is not later than the semester of ``today`` (labels that do
+    not parse are ignored), plus any subject, of any semester, with an exam today or later.
+    ``users.current_semester`` and the calendar year are not used: they go stale.
+    """
+    own = [us for us in user_subjects if _uuid(us.get("user_id")) in (None, user_id)]
+    limit = semester_key(semester_of(today)) or (today.year, 1)
+    keys = [k for k in (semester_key(us.get("semester")) for us in own) if k is not None and k <= limit]
+    newest = max(keys, default=None)
+    current = [us for us in own if newest is not None and semester_key(us.get("semester")) == newest]
+    taken = {id(us) for us in current}
+    with_exam = [us for us in own if id(us) not in taken and _has_exam_from(us, today)]
+    with_exam.sort(key=lambda us: semester_key(us.get("semester")) or (0, 0), reverse=True)
+    return current + with_exam
+
+
+def minutes_left_today(local_now: datetime) -> int:
+    """Whole minutes from ``local_now`` until 23:00 on its own calendar day, never negative."""
+    end = datetime.combine(local_now.date(), DAY_END, tzinfo=local_now.tzinfo)
+    return max(0, int((end - local_now).total_seconds() // 60))
+
+
+def plan_dates(local_now: datetime, server_now: datetime) -> tuple[date, date]:
+    """(today, until) for a request; raises PlanRequestError when local_now is unusable."""
+    if local_now.tzinfo is None or local_now.utcoffset() is None:
+        raise PlanRequestError("local_now must include a UTC offset.")
+    today = local_now.date()
+    server_today = server_now.astimezone(timezone.utc).date()
+    if abs((today - server_today).days) > MAX_CLOCK_SKEW_DAYS:
+        raise PlanRequestError("local_now is more than 1 day from the server date.")
+    return today, today + timedelta(days=HORIZON_DAYS - 1)
+
+
+def new_task_id(user_id: str, request_id: str, position: int, attempt: int = 0) -> str:
+    name = f"{user_id}:{request_id}:{position}" + (f":{attempt}" if attempt else "")
+    return str(uuid.uuid5(ID_NAMESPACE, name))
+
+
+def _days(n: int) -> str:
+    return "1 day" if n == 1 else f"{n} days"
+
+
+# --------------------------------------------------------------------------- #
+# Loading
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class RawPlanData:
+    """Rows exactly as the five queries return them."""
+
+    profile: dict[str, Any] | None
+    config: list[dict[str, Any]]
+    topics: list[dict[str, Any]]
+    tasks: list[dict[str, Any]]
+    activity: list[dict[str, Any]]
+
+
+_PROFILE_SELECT = (
+    "id, campus_id, "
+    "student_tracks(user_id, track, started_on, paused_at), "
+    "user_subjects(id, user_id, semester, subject_id, custom_subject_id, "
+    "subjects(name, short_name), custom_subjects(name, course_code), "
+    "user_subject_exams(exam_type, exam_date))"
+)
+_TOPIC_SELECT = (
+    "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, "
+    "sort_order, target_week, exam_type, counter_total, is_optional, is_active, "
+    "study_topic_prereqs!topic_id(prereq_id), "
+    "study_progress(user_id, status, counter_done, target_date)"
+)
+_TASK_SELECT = (
+    "id, user_id, planned_for, status, origin, study_topic_id, user_subject_id, timer_seconds, "
+    "title, topic, reason, priority"
+)
+_ACTIVITY_SELECT = "id, user_id, duration_seconds, completed_on, task_id, tasks(study_topic_id)"
+
+
+def _fetch_all(make_query: Callable[[], Any]) -> list[dict[str, Any]]:
+    """Every row of a query, one request per page.
+
+    The first page asks for an exact count, so the loop stops at the right place even when the
+    server's max-rows setting is smaller than PAGE_SIZE. ``make_query`` must order by a unique key.
+    """
+    rows: list[dict[str, Any]] = []
+    total: int | None = None
+    while True:
+        res = make_query().range(len(rows), len(rows) + PAGE_SIZE - 1).execute()
+        page = cast(list[dict[str, Any]], res.data or [])
+        if total is None:
+            total = getattr(res, "count", None)
+        rows.extend(page)
+        if not page:
+            break
+        if total is not None:
+            if len(rows) >= total:
+                break
+        elif len(page) < PAGE_SIZE:
+            break
+    return rows
+
+
+def _topic_filter(user_id: str, campus_id: str | None, subject_ids: list[str], custom_ids: list[str]) -> str:
+    """PostgREST ``or`` filter for the topics this student may read and might plan.
+
+    Only uuids go into the string (each one re-parsed), never free text: track topics are fetched
+    by ``track IS NOT NULL`` and matched to the student's tracks in Python.
+    """
+    clauses = [f"and(scope.eq.student,user_id.eq.{user_id})", "and(scope.eq.base,track.not.is.null)"]
+    subjects = ",".join(subject_ids)
+    customs = ",".join(custom_ids)
+    if subjects:
+        clauses.append(f"and(scope.eq.base,subject_id.in.({subjects}))")
+    if customs:
+        clauses.append(f"and(scope.eq.base,custom_subject_id.in.({customs}))")
+    if campus_id:
+        clauses.append(f"and(scope.eq.college,campus_id.eq.{campus_id},track.not.is.null)")
+        if subjects:
+            clauses.append(f"and(scope.eq.college,campus_id.eq.{campus_id},subject_id.in.({subjects}))")
+        if customs:
+            clauses.append(f"and(scope.eq.college,campus_id.eq.{campus_id},custom_subject_id.in.({customs}))")
+    return ",".join(clauses)
+
+
+def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
+    """All reads for one plan. See the module docstring for the query count."""
+    uid = _uuid(user_id)
+    if uid is None:
+        raise PlanRequestError("user_id must be a uuid.")
+
+    profile_rows = cast(
+        list[dict[str, Any]],
+        supabase.table("users").select(_PROFILE_SELECT).eq("id", uid).limit(1).execute().data or [],
+    )
+    profile = profile_rows[0] if profile_rows else None
+
+    config = cast(
+        list[dict[str, Any]],
+        supabase.table("nova_config")
+        .select("user_id, key, value")
+        .in_("key", [CAPACITY_KEY, FOCUS_MIN_KEY])
+        .or_(f"user_id.eq.{uid},user_id.is.null")
+        .execute()
+        .data
+        or [],
+    )
+
+    topics: list[dict[str, Any]] = []
+    if profile is not None:
+        enrolled = enrolled_subjects(profile.get("user_subjects") or [], uid, today)
+        subject_ids = sorted({s for s in (_uuid(us.get("subject_id")) for us in enrolled) if s})
+        custom_ids = sorted({s for s in (_uuid(us.get("custom_subject_id")) for us in enrolled) if s})
+        filt = _topic_filter(uid, _uuid(profile.get("campus_id")), subject_ids, custom_ids)
+        topics = _fetch_all(
+            lambda: supabase.table("study_topics")
+            .select(_TOPIC_SELECT, count="exact")
+            .eq("is_active", True)
+            .or_(filt)
+            .eq("study_progress.user_id", uid)
+            .order("id")
+        )
+
+    # Pending tasks of any date (an old one is about to be marked missed), and every task from
+    # the start of the overdue window on, whatever its status (so a new id never repeats one).
+    since = (today - timedelta(days=OVERDUE_MISSED_AFTER_DAYS + 1)).isoformat()
+    tasks = _fetch_all(
+        lambda: supabase.table("tasks")
+        .select(_TASK_SELECT, count="exact")
+        .eq("user_id", uid)
+        .or_(f"planned_for.gte.{since},status.eq.pending")
+        .order("id")
+    )
+
+    # Task-linked sessions of any date (focused time per topic) and every session of today.
+    activity = _fetch_all(
+        lambda: supabase.table("activity_log")
+        .select(_ACTIVITY_SELECT, count="exact")
+        .eq("user_id", uid)
+        .or_(f"task_id.not.is.null,completed_on.eq.{today.isoformat()}")
+        .order("id")
+    )
+    return RawPlanData(profile, config, topics, tasks, activity)
+
+
+# --------------------------------------------------------------------------- #
+# Choosing topics
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class Deadline:
+    day: date
+    kind: str  # "target" | "exam" | "week"
+    label: str = ""  # exam label ("DSA Quiz 1") or track name
+    exam_date: date | None = None
+    week: int | None = None  # the topic's own target_week
+    shifted_weeks: int = 0  # soft track dates moved this many weeks later (never saved)
+
+    @property
+    def hard(self) -> bool:
+        """Exam dates and the student's own target_date are hard; track weeks are soft."""
+        return self.kind in ("target", "exam")
+
+
+@dataclass(frozen=True)
+class StudyTopic:
+    id: str
+    name: str
+    group: str  # subject or track name, written to tasks.topic
+    user_subject_id: str | None
+    est_minutes: int
+    prereqs: tuple[str, ...]
+    deadline: Deadline | None
+    sort_order: int
+    status: str
+    focused_minutes: float
+    counter_done: int | None
+    counter_total: int | None
+    is_optional: bool
+
+
+@dataclass
+class TopicChoice:
+    topics: list[StudyTopic]
+    exams_without_topics: list[dict[str, Any]]
+    warnings: list[dict[str, Any]] = field(default_factory=list)
+    behind_weeks: dict[str, int] = field(default_factory=dict)  # per active track
+
+
+def _subject_name(us: Mapping[str, Any], short: bool) -> str:
+    sub = us.get("subjects") if isinstance(us.get("subjects"), Mapping) else None
+    cus = us.get("custom_subjects") if isinstance(us.get("custom_subjects"), Mapping) else None
+    if sub:
+        name = (sub.get("short_name") if short else None) or sub.get("name")
+    elif cus:
+        name = (cus.get("course_code") if short else None) or cus.get("name")
+    else:
+        name = None
+    return str(name).strip() if name else ""
+
+
+def _readable(row: Mapping[str, Any], user_id: str, campus_id: str | None) -> bool:
+    if row.get("is_active") is not True:
+        return False
+    scope = row.get("scope")
+    if scope == "base":
+        return row.get("campus_id") is None and row.get("user_id") is None
+    if scope == "college":
+        return campus_id is not None and _uuid(row.get("campus_id")) == campus_id and row.get("user_id") is None
+    if scope == "student":
+        return _uuid(row.get("user_id")) == user_id
+    return False
+
+
+def _break_cycles(prereqs: dict[str, list[str]]) -> tuple[dict[str, list[str]], list[str]]:
+    """Drop the prerequisite links among topics that sit on a cycle (Kahn's algorithm leftovers)."""
+    indeg = {t: len(ps) for t, ps in prereqs.items()}
+    dependents: dict[str, list[str]] = {t: [] for t in prereqs}
+    for t, ps in prereqs.items():
+        for p in ps:
+            dependents[p].append(t)
+    ready = [t for t, d in indeg.items() if d == 0]
+    seen: set[str] = set()
+    while ready:
+        t = ready.pop()
+        seen.add(t)
+        for s in dependents[t]:
+            indeg[s] -= 1
+            if indeg[s] == 0:
+                ready.append(s)
+    stuck = sorted(set(prereqs) - seen)
+    if not stuck:
+        return prereqs, []
+    stuck_set = set(stuck)
+    fixed = {t: ([p for p in ps if p not in stuck_set] if t in stuck_set else ps) for t, ps in prereqs.items()}
+    return fixed, stuck
+
+
+def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
+    """Topics to plan, with deadlines and progress. Pure."""
+    uid = _uuid(user_id) or user_id
+    profile = raw.profile or {}
+    if _uuid(profile.get("id")) not in (None, uid):
+        profile = {}
+    campus_id = _uuid(profile.get("campus_id"))
+
+    tracks: dict[str, date] = {}
+    for tr in profile.get("student_tracks") or []:
+        name, started = tr.get("track"), _date(tr.get("started_on"))
+        if _uuid(tr.get("user_id")) in (None, uid) and isinstance(name, str) and started and not tr.get("paused_at"):
+            tracks[name] = started
+
+    enrolled = enrolled_subjects(profile.get("user_subjects") or [], uid, today)
+    by_subject: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for e_us in enrolled:  # newest semester first, so its row wins for a subject listed twice
+        if _uuid(e_us.get("subject_id")):
+            by_subject.setdefault(("subject", str(_uuid(e_us.get("subject_id")))), e_us)
+        if _uuid(e_us.get("custom_subject_id")):
+            by_subject.setdefault(("custom", str(_uuid(e_us.get("custom_subject_id")))), e_us)
+
+    def exams_of(us: Mapping[str, Any]) -> dict[str, date]:
+        out: dict[str, date] = {}
+        for ex in us.get("user_subject_exams") or []:
+            kind, day = ex.get("exam_type"), _date(ex.get("exam_date"))
+            if kind in EXAM_LABELS and day is not None:
+                out[kind] = min(day, out.get(kind, day))
+        return out
+
+    # Focused minutes per topic, through tasks.study_topic_id.
+    focused_s: dict[str, float] = {}
+    for a in raw.activity:
+        if _uuid(a.get("user_id")) != uid:
+            continue
+        task = a.get("tasks") if isinstance(a.get("tasks"), Mapping) else None
+        tid = _uuid(task.get("study_topic_id")) if task else None
+        secs = _int(a.get("duration_seconds")) or 0
+        if tid and secs > 0:
+            focused_s[tid] = focused_s.get(tid, 0.0) + min(secs, 86400)
+
+    exam_topics: set[tuple[str, str]] = set()  # (user_subject id, exam_type) that have any readable topic
+    picked: list[tuple[Mapping[str, Any], Mapping[str, Any] | None, Deadline | None, str, Mapping[str, Any]]] = []
+    warnings: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for row in raw.topics:
+        tid = _uuid(row.get("id"))
+        if tid is None or tid in seen_ids or not _readable(row, uid, campus_id):
+            continue
+        seen_ids.add(tid)
+        subject_key: tuple[str, str] | None = None
+        if _uuid(row.get("subject_id")):
+            subject_key = ("subject", str(_uuid(row.get("subject_id"))))
+        elif _uuid(row.get("custom_subject_id")):
+            subject_key = ("custom", str(_uuid(row.get("custom_subject_id"))))
+        us = by_subject.get(subject_key) if subject_key else None
+        track = row.get("track") if isinstance(row.get("track"), str) else None
+
+        if row.get("scope") != "student" and subject_key is not None and us is None:
+            continue  # subject not enrolled
+        if track is not None and track not in tracks:
+            continue  # no such track, or paused
+
+        exam_type = row.get("exam_type") if row.get("exam_type") in EXAM_LABELS else None
+        if us is not None and exam_type:
+            exam_topics.add((str(us.get("id")), exam_type))
+
+        progress: Mapping[str, Any] = next(
+            (p for p in row.get("study_progress") or [] if _uuid(p.get("user_id")) == uid),
+            {},
+        )
+        status = progress.get("status") if progress.get("status") in ("todo", "in_progress", "done", "skipped") else "todo"
+        if status in ("done", "skipped"):
+            continue
+
+        target = _date(progress.get("target_date"))
+        exam_date = exams_of(us).get(exam_type) if (us is not None and exam_type) else None
+        if exam_date is not None and exam_date < today and target is None:
+            continue  # its exam has passed
+
+        deadline: Deadline | None = None
+        if target is not None:
+            deadline = Deadline(target, "target")
+        elif exam_date is not None and exam_type:
+            name = _subject_name(us or {}, short=True)
+            label_text = f"{name} {EXAM_LABELS[exam_type]}".strip()
+            deadline = Deadline(max(today, exam_date - timedelta(days=1)), "exam", label_text, exam_date=exam_date)
+        else:
+            week = _int(row.get("target_week"))
+            if week is not None and week > 0 and track is not None:
+                end = tracks[track] + timedelta(days=7 * (week - 1) + 6)
+                deadline = Deadline(end, "week", track, week=week)
+
+        group = _subject_name(us, short=False) if us is not None else (track or "")
+        picked.append((row, us, deadline, group or "Study", progress))
+
+    # Track weeks are soft. When a track still has topics from weeks that have ended, every
+    # week-dated topic of that track moves later by the same whole number of weeks, so the earliest
+    # is due at the end of the current track week; order and spacing stay as they were.
+    behind_weeks: dict[str, int] = {}
+    for name, started in sorted(tracks.items()):
+        current_week = (today - started).days // 7 + 1
+        past = [
+            d.week for _r, _u, d, _g, _p in picked
+            if d is not None and d.kind == "week" and d.label == name and d.week is not None and d.week < current_week
+        ]
+        behind_weeks[name] = current_week - min(past) if past else 0
+    if any(behind_weeks.values()):
+        moved: list[tuple[Mapping[str, Any], Mapping[str, Any] | None, Deadline | None, str, Mapping[str, Any]]] = []
+        for m_row, m_us, m_deadline, m_group, m_progress in picked:
+            n = behind_weeks.get(m_deadline.label, 0) if m_deadline is not None and m_deadline.kind == "week" else 0
+            if n and m_deadline is not None and m_deadline.week is not None:
+                start = tracks[m_deadline.label]
+                m_deadline = replace(
+                    m_deadline, day=start + timedelta(days=7 * (m_deadline.week + n - 1) + 6), shifted_weeks=n
+                )
+            moved.append((m_row, m_us, m_deadline, m_group, m_progress))
+        picked = moved
+
+    ids = {str(_uuid(r.get("id"))) for r, *_ in picked}
+    prereqs: dict[str, list[str]] = {}
+    for picked_row, *_ in picked:
+        tid = str(_uuid(picked_row.get("id")))
+        ps: list[str] = []
+        for link in picked_row.get("study_topic_prereqs") or []:
+            p = _uuid(link.get("prereq_id"))
+            if p and p in ids and p != tid and p not in ps:
+                ps.append(p)  # a prerequisite that is not planned counts as met
+        prereqs[tid] = sorted(ps)
+    prereqs, stuck = _break_cycles(prereqs)
+    if stuck:
+        warnings.append({"code": "prerequisite_cycle_ignored", "topics": stuck})
+
+    topics: list[StudyTopic] = []
+    for picked_row, us, deadline, group, progress in picked:
+        tid = str(_uuid(picked_row.get("id")))
+        total = _int(picked_row.get("counter_total"))
+        total = total if total is not None and total > 0 else None
+        done = _int(progress.get("counter_done")) if total is not None else None
+        if total is not None:
+            done = min(total, max(0, done or 0))
+        name = str(picked_row.get("name") or "").strip() or "Study topic"
+        topics.append(
+            StudyTopic(
+                id=tid,
+                name=name,
+                group=group,
+                user_subject_id=_uuid(us.get("id")) if us is not None else None,
+                est_minutes=min(6000, max(1, _int(picked_row.get("est_minutes")) or 1)),
+                prereqs=tuple(prereqs[tid]),
+                deadline=deadline,
+                sort_order=_int(picked_row.get("sort_order")) or 0,
+                status="in_progress" if progress.get("status") == "in_progress" else "todo",
+                focused_minutes=max(0.0, focused_s.get(tid, 0.0) / 60.0),
+                counter_done=done,
+                counter_total=total,
+                is_optional=picked_row.get("is_optional") is True,
+            )
+        )
+
+    exams_without: list[dict[str, Any]] = []
+    for us in enrolled:
+        for kind, day in sorted(exams_of(us).items(), key=lambda kv: (kv[1], kv[0])):
+            if day >= today and (str(us.get("id")), kind) not in exam_topics:
+                exams_without.append(
+                    {
+                        "user_subject_id": _uuid(us.get("id")),
+                        "subject": _subject_name(us, short=False),
+                        "exam_type": kind,
+                        "exam_date": day.isoformat(),
+                    }
+                )
+    exams_without.sort(key=lambda e: (e["exam_date"], e["subject"], e["exam_type"]))
+    return TopicChoice(topics, exams_without, warnings, behind_weeks)
+
+
+# --------------------------------------------------------------------------- #
+# Planning
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class PlanSetup:
+    """Everything the planner needs apart from topics, so options can re-run it."""
+
+    today: date
+    stated: dict[int, int]
+    fixed: tuple[ExistingTask, ...]  # student tasks and today's nova tasks (not the elapsed block)
+    focused_today: int
+    minutes_left: int
+
+
+def elapsed_block_minutes(setup: PlanSetup, stated: Mapping[int, int]) -> int:
+    """Today's minutes that are already used up: focused, or past the point where 23:00 still fits."""
+    cap = stated.get(setup.today.weekday(), 0)
+    return max(0, setup.focused_today, cap - setup.minutes_left)
+
+
+def run_planner(
+    topics: Sequence[StudyTopic],
+    setup: PlanSetup,
+    *,
+    stated: Mapping[int, int] | None = None,
+    skip: Iterable[str] = (),
+    shift: Mapping[str, int] | None = None,
+) -> PlacementPlan:
+    """One planner run. ``skip`` leaves topics out (a skipped prerequisite counts as met);
+    ``shift`` moves topic deadlines by a number of days."""
+    stated = dict(stated if stated is not None else setup.stated)
+    skipped = set(skip)
+    kept = {t.id for t in topics if t.id not in skipped}
+    shift = shift or {}
+    planner_topics = [
+        Topic(
+            id=t.id,
+            subject=t.group,
+            est_minutes=t.est_minutes,
+            prerequisites=tuple(p for p in t.prereqs if p in kept),
+            deadline=(t.deadline.day + timedelta(days=shift.get(t.id, 0))) if t.deadline else None,
+            template_order=t.sort_order,
+            status=t.status,
+            focused_minutes=t.focused_minutes,
+            counter_done=t.counter_done,
+            counter_total=t.counter_total,
+        )
+        for t in topics
+        if t.id in kept
+    ]
+    fixed = [
+        task if task.topic_id is None or task.topic_id in kept else replace(task, topic_id=None)
+        for task in setup.fixed
+    ]
+    block = elapsed_block_minutes(setup, stated)
+    if block > 0:
+        fixed.append(ExistingTask(ELAPSED_BLOCK_ID, None, setup.today, block, student_created=True))
+    return replan_missed(
+        PlannerInput(topics=planner_topics, today=setup.today, stated_minutes=stated, existing_tasks=fixed)
+    )
+
+
+def _feasible(plan: PlacementPlan) -> bool:
+    return plan.status in ("on_track", "at_risk")
+
+
+def _smallest(lo: int, hi: int, works: Callable[[int], bool]) -> int | None:
+    """Smallest n in lo..hi with works(n), by bisection (more never hurts in practice).
+
+    Whatever it returns has itself been run through ``works``, so the answer is proved even if the
+    search skipped past a smaller one."""
+    seen: dict[int, bool] = {}
+
+    def ok(n: int) -> bool:
+        if n not in seen:
+            seen[n] = works(n)
+        return seen[n]
+
+    if hi < lo or not ok(hi):
+        return None
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if ok(mid):
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo if ok(lo) else None
+
+
+def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, plan: PlacementPlan) -> list[dict[str, Any]]:
+    """Computed ways out of an infeasible plan. Each one is proved by a fresh planner run."""
+    names = {t.id: t.name for t in topics}
+    options: list[dict[str, Any]] = []
+
+    # 1. Fewest extra minutes per study day, in steps of 15 (rest days stay rest days).
+    study_days = [w for w, m in setup.stated.items() if m > 0]
+    if study_days:
+        max_steps = max(0, math.ceil((MAX_DAY_MINUTES - min(setup.stated[w] for w in study_days)) / MINUTE_STEP))
+
+        def more(steps: int) -> dict[int, int]:
+            return {
+                w: (min(MAX_DAY_MINUTES, m + steps * MINUTE_STEP) if w in study_days else m)
+                for w, m in setup.stated.items()
+            }
+
+        steps = _smallest(1, max_steps, lambda k: _feasible(run_planner(topics, setup, stated=more(k))))
+        if steps is not None:
+            options.append({"kind": "more_minutes", "extra_minutes_per_day": steps * MINUTE_STEP})
+
+    # 2. Optional topics to skip: all of them first, then put back what still fits. Every set
+    # kept below has passed a planner run.
+    # The planner orders by deadline and puts undated work last, so an optional topic with no date
+    # that nothing depends on never makes anything late: skipping it cannot help.
+    needed_by_others = {p for t in topics for p in t.prereqs}
+    optional = [t for t in topics if t.is_optional and (t.deadline is not None or t.id in needed_by_others)]
+    if optional and _feasible(run_planner(topics, setup, skip=[t.id for t in optional])):
+        skip = [t.id for t in optional]
+        # Put back the ones due soonest first: skipping late-dated work is the smaller loss.
+        order = sorted(optional, key=lambda t: (t.deadline.day if t.deadline else date.max, t.sort_order, t.id))
+        for t in order[:MAX_OPTIONAL_TRIES]:
+            trial = [x for x in skip if x != t.id]
+            if _feasible(run_planner(topics, setup, skip=trial)):
+                skip = trial
+        if skip:
+            options.append(
+                {
+                    "kind": "skip_optional",
+                    "topic_ids": sorted(skip),
+                    "topics": [names[x] for x in sorted(skip, key=lambda x: names[x])],
+                }
+            )
+
+    # 3. Move the late topics' dates by the fewest days. A late topic may take its date from a
+    # topic that depends on it, so those dates move too.
+    dependents: dict[str, list[str]] = {t.id: [] for t in topics}
+    for t in topics:
+        for p in t.prereqs:
+            dependents.setdefault(p, []).append(t.id)
+    reach: set[str] = set()
+    todo = list(plan.affected_topics)
+    while todo:
+        x = todo.pop()
+        if x not in reach:
+            reach.add(x)
+            todo.extend(dependents.get(x, []))
+    by_id = {t.id: t for t in topics}
+    movable = sorted(x for x in reach if x in by_id and by_id[x].deadline)
+    if movable:
+
+        def shifted(n: int) -> dict[str, int]:
+            return dict.fromkeys(movable, n)
+
+        days = _smallest(1, MAX_DATE_SHIFT_DAYS, lambda n: _feasible(run_planner(topics, setup, shift=shifted(n))))
+        if days is not None:
+            options.append(
+                {
+                    "kind": "move_date",
+                    "days": days,
+                    "topic_ids": movable,
+                    "topics": [names[x] for x in sorted(movable, key=lambda x: names[x])],
+                }
+            )
+    return options
+
+
+def hard_view(topics: Sequence[StudyTopic]) -> list[StudyTopic]:
+    """The topics with their soft (track week) dates taken away."""
+    return [replace(t, deadline=None) if t.deadline is not None and not t.deadline.hard else t for t in topics]
+
+
+def _missed(plan: PlacementPlan, topics: Sequence[StudyTopic], *, hard: bool) -> list[str]:
+    """Topics whose own hard (or soft) date the scheduled plan misses, completion projected past the week."""
+    out = []
+    for t in topics:
+        if t.deadline is None or t.deadline.hard != hard:
+            continue
+        summary = plan.summaries.get(t.id)
+        if summary is None or summary.remaining_minutes == 0:
+            continue
+        if summary.completion is None or summary.completion > t.deadline.day:
+            out.append(t.id)
+    return out
+
+
+def _plan_with_soft_tracks(
+    topics: Sequence[StudyTopic], setup: PlanSetup
+) -> tuple[PlacementPlan, str, PlacementPlan | None]:
+    """(plan to use, status, plan judged on hard dates only when one was made).
+
+    Track dates never make a plan infeasible on their own. When the normal plan misses a hard
+    date and a plan without track dates misses fewer, track work yields: the hard-only plan is
+    used. Status is then decided on hard dates; missing only track dates gives at_risk.
+    """
+    plan = run_planner(topics, setup)
+    has_soft = any(t.deadline is not None and not t.deadline.hard for t in topics)
+    if not has_soft:
+        return plan, plan.status, None
+    hard_plan: PlacementPlan | None = None
+    status = plan.status
+    hard_missed = _missed(plan, topics, hard=True)
+    if plan.status == "infeasible" or hard_missed:
+        hard_plan = run_planner(hard_view(topics), setup)
+        if len(_missed(hard_plan, topics, hard=True)) < len(hard_missed):
+            plan = hard_plan
+        if hard_plan.status == "infeasible":
+            status = "infeasible"
+        elif plan.status == "infeasible":
+            status = "at_risk"
+        else:
+            status = plan.status
+    if status == "on_track" and _missed(plan, topics, hard=False):
+        status = "at_risk"
+    return plan, status, hard_plan
+
+
+# --------------------------------------------------------------------------- #
+# Reasons
+# --------------------------------------------------------------------------- #
+
+
+def reason_text(topic: StudyTopic, day: date, by_id: Mapping[str, StudyTopic], plan_reason: Mapping[str, Any]) -> str:
+    """One short plain sentence from a fixed template, relative to the task's own day, so the text of
+    an unchanged task never changes from one day to the next."""
+    d = topic.deadline
+    if d is not None:
+        if d.kind == "exam" and d.exam_date is not None:
+            n = (d.exam_date - day).days
+            if n <= 0:
+                return f"{d.label} is today"
+            return f"{d.label} is tomorrow" if n == 1 else f"{d.label} is in {_days(n)}"
+        n = (d.day - day).days
+        if d.kind == "week" and d.shifted_weeks:
+            what = f"Catching up on {d.label}"
+            if n < 0:
+                return f"{what}: {_days(-n)} late"
+            if n == 0:
+                return f"{what}: due today"
+            return f"{what}: due tomorrow" if n == 1 else f"{what}: due in {_days(n)}"
+        if d.kind == "week":
+            what = f"Week {d.week} of {d.label}"
+            if n < 0:
+                return f"{what} ended {_days(-n)} ago"
+            return f"{what} ends today" if n == 0 else f"{what} ends in {_days(n)}"
+        if n < 0:
+            return f"Was due {_days(-n)} ago"
+        if n == 0:
+            return "Due today"
+        return "Due tomorrow" if n == 1 else f"Due in {_days(n)}"
+    source = plan_reason.get("deadline_from")
+    if isinstance(source, str) and source in by_id and source != topic.id:
+        return f"Needed before {by_id[source].name}"
+    unlocks = [u for u in plan_reason.get("unlocks") or [] if u in by_id]
+    if unlocks:
+        return f"Unlocks {by_id[unlocks[0]].name}"
+    return "No set date: steady progress"
+
+
+# --------------------------------------------------------------------------- #
+# Building the week
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class WeekPlan:
+    status: str
+    today: date
+    until: date
+    days: dict[str, list[dict[str, Any]]]
+    payload: list[dict[str, Any]]  # what apply_study_plan receives
+    changes: dict[str, Any]
+    should_save: bool
+    exams_without_topics: list[dict[str, Any]]
+    options: list[dict[str, Any]]
+    warnings: list[dict[str, Any]]
+    minutes_short: int
+    stats: dict[str, Any]
+    behind_weeks: dict[str, int] = field(default_factory=dict)
+
+    def as_response(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "today": self.today.isoformat(),
+            "until": self.until.isoformat(),
+            "days": self.days,
+            "changes": self.changes,
+            "exams_without_topics": self.exams_without_topics,
+            "behind_weeks": self.behind_weeks,
+            "options": self.options,
+            "warnings": self.warnings,
+            "minutes_short": self.minutes_short,
+        }
+
+
+def _focus_floor(config: Sequence[Mapping[str, Any]], user_id: str) -> int:
+    own = [c for c in config if c.get("key") == FOCUS_MIN_KEY and _uuid(c.get("user_id")) == user_id]
+    glob = [c for c in config if c.get("key") == FOCUS_MIN_KEY and c.get("user_id") is None]
+    for row in own + glob:
+        v = _int(row.get("value"))
+        if v is not None:
+            return min(86400, max(FOCUS_FLOOR_SECONDS, v))
+    return FOCUS_FLOOR_SECONDS
+
+
+def _capacity(config: Sequence[Mapping[str, Any]], user_id: str) -> dict[int, int] | None:
+    own = [c for c in config if c.get("key") == CAPACITY_KEY and _uuid(c.get("user_id")) == user_id]
+    glob = [c for c in config if c.get("key") == CAPACITY_KEY and c.get("user_id") is None]
+    for row in own + glob:
+        minutes = weekday_minutes(row.get("value"))
+        if minutes is not None:
+            return minutes
+    return None
+
+
+def _task_minutes(task: Mapping[str, Any]) -> int:
+    return max(1, math.ceil((_int(task.get("timer_seconds")) or 60) / 60))
+
+
+def build_week_plan(
+    raw: RawPlanData,
+    user_id: str,
+    local_now: datetime,
+    request_id: str,
+    server_today: date,
+) -> WeekPlan:
+    """Pure: the plan, the ids, the apply_study_plan payload and what would change."""
+    uid = _uuid(user_id) or user_id
+    today = local_now.date()
+    until = today + timedelta(days=HORIZON_DAYS - 1)
+    day_keys = [(today + timedelta(days=i)).isoformat() for i in range(HORIZON_DAYS)]
+
+    own_tasks = [t for t in raw.tasks if _uuid(t.get("user_id")) == uid and _uuid(t.get("id"))]
+    known_ids = {str(_uuid(t.get("id"))) for t in own_tasks}
+    pending_nova = [
+        {**t, "_day": _date(t.get("planned_for"))}
+        for t in own_tasks
+        if t.get("origin") == "nova" and t.get("status") == "pending" and _date(t.get("planned_for"))
+    ]
+
+    focused_today = 0
+    for a in raw.activity:
+        if _uuid(a.get("user_id")) == uid and _date(a.get("completed_on")) == today:
+            focused_today += min(86400, max(0, _int(a.get("duration_seconds")) or 0))
+    focused_today_min = focused_today // 60
+
+    choice = choose_topics(raw, uid, today)
+    by_id = {t.id: t for t in choice.topics}
+    stated = _capacity(raw.config, uid)
+    floor = _focus_floor(raw.config, uid)
+
+    def empty(status: str) -> WeekPlan:
+        return WeekPlan(status, today, until, {k: [] for k in day_keys}, [], _empty_changes(), False,
+                        choice.exams_without_topics, [], choice.warnings, 0, {"topics": len(choice.topics)},
+                        dict(choice.behind_weeks))
+
+    if not stated or sum(stated.values()) == 0:
+        return empty("needs_hours")
+
+    # Fixed: the student's pending tasks from today on, and today's pending nova tasks.
+    fixed: list[ExistingTask] = []
+    fixed_rows: dict[str, Mapping[str, Any]] = {}
+    for t in own_tasks:
+        day = _date(t.get("planned_for"))
+        if t.get("status") != "pending" or day is None or day < today:
+            continue
+        is_student = t.get("origin") != "nova"
+        if not is_student and day != today:
+            continue
+        topic_id = _uuid(t.get("study_topic_id"))
+        tid = str(_uuid(t.get("id")))
+        fixed.append(ExistingTask(tid, topic_id if topic_id in by_id else None, day, _task_minutes(t), is_student))
+        fixed_rows[tid] = t
+    setup = PlanSetup(today, stated, tuple(fixed), focused_today_min, minutes_left_today(local_now))
+
+    hard_plan: PlacementPlan | None = None
+    if not choice.topics:
+        plan = None
+        status = "needs_topics"
+        planned: list[PlannedTask] = []
+        for task in fixed:  # still show the student's own tasks
+            planned.append(PlannedTask(task.planned_for, task.topic_id, None, task.minutes, True,
+                                       task.student_created, task.id, {"kind": "fixed"}))
+    else:
+        try:
+            plan, status, hard_plan = _plan_with_soft_tracks(choice.topics, setup)
+        except PlannerValidationError:  # choose_topics cleans the data, so this is a bug, not bad input
+            logger.exception("Planner rejected cleaned input")
+            raise
+        planned = list(plan.tasks)
+
+    # Pieces inside the week, without the elapsed block. Fixed tasks of a day keep their saved
+    # order (the planner lists them by id); planned pieces keep the planner's order after them.
+    pieces = [p for p in planned if p.task_id != ELAPSED_BLOCK_ID and today <= p.day <= until]
+
+    def fixed_key(p: PlannedTask) -> tuple[int, str]:
+        row = fixed_rows.get(p.task_id or "", {})
+        return (_int(row.get("priority")) or 0, p.task_id or "")
+
+    pieces = sorted(
+        pieces,
+        key=lambda p: (p.day, 0 if p.fixed else 1, fixed_key(p) if p.fixed else (0, "")),
+    )
+    generated = [p for p in pieces if not p.fixed]
+
+    # --- ids: reuse pending nova tasks of the same topic -------------------------------------
+    candidates: dict[str, list[Mapping[str, Any]]] = {}
+    for t in pending_nova:
+        topic_id = _uuid(t.get("study_topic_id"))
+        if topic_id and t["_day"] != today:
+            candidates.setdefault(topic_id, []).append(t)
+    assigned: dict[int, Mapping[str, Any]] = {}
+    used: set[str] = set()
+
+    def take(i: int, rows: list[Mapping[str, Any]]) -> None:
+        for row in rows:
+            rid = str(_uuid(row.get("id")))
+            if rid not in used:
+                used.add(rid)
+                assigned[i] = row
+                return
+
+    rules: list[Callable[[PlannedTask, list[Mapping[str, Any]]], list[Mapping[str, Any]]]] = [
+        # Same day: the closest timer first, so two pieces of one topic on one day keep their ids.
+        lambda p, rows: sorted(
+            (r for r in rows if r["_day"] == p.day),
+            key=lambda r: (abs(_task_minutes(r) - p.minutes), str(r.get("id"))),
+        ),
+        lambda p, rows: sorted((r for r in rows if r["_day"] < today), key=lambda r: (-r["_day"].toordinal(), str(r.get("id")))),
+        lambda p, rows: sorted(rows, key=lambda r: (abs((r["_day"] - p.day).days), str(r.get("id")))),
+    ]
+    for rule in rules:
+        for i, p in enumerate(generated):
+            if i not in assigned and p.topic_id in candidates:
+                take(i, rule(p, candidates[p.topic_id]))
+
+    ids: dict[int, str] = {}
+    for i in range(len(generated)):
+        if i in assigned:
+            ids[i] = str(_uuid(assigned[i].get("id")))
+            continue
+        attempt = 0
+        new = new_task_id(uid, request_id, i)
+        while new in known_ids or new in used:
+            attempt += 1
+            new = new_task_id(uid, request_id, i, attempt)
+        used.add(new)
+        ids[i] = new
+
+    # --- output and payload ----------------------------------------------------------------------
+    days: dict[str, list[dict[str, Any]]] = {k: [] for k in day_keys}
+    payload: list[dict[str, Any]] = []
+    gen_index = {id(p): i for i, p in enumerate(generated)}
+    for p in pieces:
+        key = p.day.isoformat()
+        priority = len(days[key]) + 1
+        if p.fixed:
+            row = fixed_rows.get(p.task_id or "", {})
+            source = "student" if p.student_created else "nova"
+            topic = by_id.get(p.topic_id or "")
+            days[key].append(
+                {
+                    "id": p.task_id,
+                    "day": key,
+                    "title": row.get("title") or (topic.name if topic else "Task"),
+                    "subject": row.get("topic") or (topic.group if topic else None),
+                    "study_topic_id": _uuid(row.get("study_topic_id")),
+                    "minutes": p.minutes,
+                    "fixed": True,
+                    "source": source,
+                    "reason": "Your own task" if source == "student" else (row.get("reason") or "Planned for today"),
+                }
+            )
+            continue
+        topic = by_id[p.topic_id or ""]
+        tid = ids[gen_index[id(p)]]
+        reason = reason_text(topic, p.day, by_id, p.reason)
+        item = {
+            "id": tid,
+            "planned_for": key,
+            "title": topic.name,
+            "topic": topic.group,
+            "timer_seconds": min(86400, max(floor, p.minutes * 60)),
+            "priority": priority,
+            "reason": reason,
+            "user_subject_id": topic.user_subject_id,
+            "study_topic_id": topic.id,
+        }
+        payload.append(item)
+        days[key].append(
+            {
+                "id": tid,
+                "day": key,
+                "title": topic.name,
+                "subject": topic.group,
+                "study_topic_id": topic.id,
+                "minutes": p.minutes,
+                "fixed": False,
+                "source": "nova",
+                "reason": reason,
+            }
+        )
+
+    # --- what changes --------------------------------------------------------------------------
+    rows_by_id = {str(_uuid(t.get("id"))): t for t in own_tasks}
+    changes = _empty_changes()
+    listed = {item["id"] for item in payload}
+    for item in payload:
+        old = rows_by_id.get(item["id"])
+        if old is None:
+            changes["added"].append(item["id"])
+            continue
+        old_day = _date(old.get("planned_for"))
+        if old_day is not None and old_day.isoformat() != item["planned_for"]:
+            changes["moved"].append({"id": item["id"], "from": old_day.isoformat(), "to": item["planned_for"]})
+        elif any(_norm(old.get(f)) != _norm(item[f]) for f in _COMPARED_FIELDS):
+            changes["updated"].append(item["id"])
+        else:
+            changes["unchanged"] += 1
+    missed_before = min(today, server_today) - timedelta(days=OVERDUE_MISSED_AFTER_DAYS)
+    for t in pending_nova:
+        rid = str(_uuid(t.get("id")))
+        if rid in listed:
+            continue
+        if today < t["_day"] <= until:
+            changes["dropped"].append(rid)
+        elif t["_day"] < missed_before:
+            changes["missed"].append(rid)
+    for k in ("added", "updated", "dropped", "missed"):
+        changes[k].sort()
+    changes["moved"].sort(key=lambda m: m["id"])
+    should_save = bool(changes["added"] or changes["moved"] or changes["updated"] or changes["dropped"] or changes["missed"])
+
+    options: list[dict[str, Any]] = []
+    if plan is not None and status == "infeasible":
+        # Infeasible always means a hard date is missed: the ways out are judged on hard dates only.
+        options = infeasible_options(hard_view(choice.topics), setup, hard_plan or plan)
+
+    warnings = list(choice.warnings)
+    behind = {k: v for k, v in choice.behind_weeks.items() if v}
+    if behind:
+        warnings.append({"code": "track_behind", "behind_weeks": behind})
+    if plan is not None and _missed(plan, choice.topics, hard=False):
+        warnings.append({"code": "track_dates_missed",
+                         "tracks": sorted({t.deadline.label for t in choice.topics
+                                           if t.id in _missed(plan, choice.topics, hard=False) and t.deadline})})
+    if plan is not None:
+        warnings.extend(w for w in plan.warnings if w.get("code") != "above_usual_pace")
+    if len(payload) > MAX_PLAN_TASKS:
+        warnings.append({"code": "too_many_tasks", "tasks": len(payload), "limit": MAX_PLAN_TASKS})
+        should_save = False
+
+    return WeekPlan(
+        status=status,
+        today=today,
+        until=until,
+        days=days,
+        payload=payload,
+        changes=changes,
+        should_save=should_save,
+        exams_without_topics=choice.exams_without_topics,
+        options=options,
+        warnings=warnings,
+        minutes_short=plan.minutes_short if plan is not None else 0,
+        stats={"topics": len(choice.topics), "generated": len(generated)},
+        behind_weeks=dict(choice.behind_weeks),
+    )
+
+
+def _norm(v: Any) -> Any:
+    if v is None:
+        return None
+    if isinstance(v, str):
+        return v.strip()
+    return v
+
+
+def _empty_changes() -> dict[str, Any]:
+    return {"added": [], "moved": [], "updated": [], "dropped": [], "missed": [], "skipped": [], "unchanged": 0}
+
+
+# --------------------------------------------------------------------------- #
+# Saving
+# --------------------------------------------------------------------------- #
+
+
+def save_week_plan(supabase: Any, user_id: str, week: WeekPlan) -> dict[str, Any]:
+    """One nova_why_log row, then apply_study_plan for today..until. Returns the RPC's summary."""
+    summary = (
+        f"Rule-based weekly plan ({week.status}): {len(week.payload)} tasks, "
+        f"{len(week.changes['added'])} added, {len(week.changes['moved'])} moved, "
+        f"{len(week.changes['dropped'])} dropped."
+    )
+    row = {
+        "user_id": user_id,
+        "entry_type": "full_pass",
+        "facts_snapshot": {"source": "study_planner", "today": week.today.isoformat(), **week.stats},
+        "plan_output": {
+            "status": week.status,
+            "until": week.until.isoformat(),
+            "tasks": [
+                {"id": p["id"], "day": p["planned_for"], "study_topic_id": p["study_topic_id"],
+                 "minutes": p["timer_seconds"] // 60}
+                for p in week.payload
+            ],
+            "options": week.options,
+        },
+        "reasoning_summary": summary,
+    }
+    inserted = cast(list[dict[str, Any]], supabase.table("nova_why_log").insert(row).execute().data or [])
+    if not inserted or not inserted[0].get("id"):
+        raise RuntimeError("nova_why_log insert returned no id")
+    why_log_id = inserted[0]["id"]
+
+    from postgrest.exceptions import APIError
+
+    try:
+        result = supabase.rpc(
+            "apply_study_plan",
+            {
+                "p_user_id": user_id,
+                "p_today": week.today.isoformat(),
+                "p_until": week.until.isoformat(),
+                "p_tasks": week.payload,
+                "p_why_log_id": why_log_id,
+                "p_allow_empty": len(week.payload) == 0,
+            },
+        ).execute()
+    except APIError as e:
+        if e.code in ("TK002", "TK003", "42501"):
+            raise PlanConflictError("Tasks changed while saving; nothing was applied.") from e
+        if e.code == "22023":
+            raise PlanRequestError("The plan dates were rejected by the server.") from e
+        raise
+    data = result.data if isinstance(result.data, dict) else {}
+    return {"why_log_id": why_log_id, **data}
+
+
+def _apply_result(week: WeekPlan, result: Mapping[str, Any]) -> None:
+    """Replace the predicted changes with what apply_study_plan reports, and take out tasks the
+    student finished while the plan was being built (the RPC reports them as skipped)."""
+    skipped = sorted(str(x) for x in result.get("skipped_ids") or [])
+    added = sorted(str(x) for x in result.get("added_ids") or [])
+    updated = {str(x) for x in result.get("updated_ids") or []}
+    week.changes["skipped"] = skipped
+    week.changes["added"] = added
+    week.changes["moved"] = [m for m in week.changes["moved"] if m["id"] in updated]
+    moved = {m["id"] for m in week.changes["moved"]}
+    week.changes["updated"] = sorted(updated - moved)
+    week.changes["dropped"] = sorted(str(x) for x in result.get("dropped_ids") or [])
+    week.changes["missed"] = sorted(str(x) for x in result.get("missed_ids") or [])
+    if skipped:
+        gone = set(skipped)
+        for key in week.days:
+            week.days[key] = [t for t in week.days[key] if t["id"] not in gone]
+
+
+def plan_week(
+    supabase: Any,
+    user_id: str,
+    local_now: datetime,
+    request_id: str,
+    dry_run: bool,
+    server_now: datetime | None = None,
+) -> dict[str, Any]:
+    """Load, plan and (unless dry_run or nothing changed) save. Returns the response body."""
+    server_now = server_now or datetime.now(timezone.utc)
+    today, _until = plan_dates(local_now, server_now)
+    raw = load_plan_data(supabase, user_id, today)
+    week = build_week_plan(raw, user_id, local_now, request_id, server_now.astimezone(timezone.utc).date())
+    saved = False
+    why_log_id = None
+    if week.should_save and not dry_run:
+        result = save_week_plan(supabase, user_id, week)
+        why_log_id = result.get("why_log_id")
+        _apply_result(week, result)
+        saved = True
+    body = week.as_response()
+    body.update({"saved": saved, "dry_run": dry_run, "why_log_id": why_log_id})
+    return body
