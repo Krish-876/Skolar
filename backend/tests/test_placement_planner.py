@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from nova.evals import simulate_planner as sim
 from nova.services import placement_planner as pp
 from nova.services.placement_planner import (
     CounterProgress,
@@ -209,8 +210,6 @@ def test_85_percent_only_decides_status_never_caps_minutes():
     assert p.summaries["a"].lateness_days == 0
     assert p.status == "at_risk"  # but it would not survive a 15% shortfall
     assert p.minutes_short_at_plan == 10 and p.minutes_short_at_full == 0
-    cfg = PlannerConfig(schedule_fraction=0.85)  # ablation knob restores the old cap
-    assert minutes_by_day(run([T("a", 1000)], 100, cfg=cfg))[d(0)] == 85
 
 
 def test_finished_everything_planned_never_lowers_capacity():
@@ -232,8 +231,6 @@ def test_pocket_is_filled_with_a_shorter_session_instead_of_idling():
     day0 = [(t.topic_id, t.minutes) for t in p.generated() if t.day == d(0)]
     assert day0 == [("a", 50), ("a", 25), ("b", 10)]
     assert p.idle_minutes == 0
-    off = run(topics, 85, cfg=PlannerConfig(pocket_sessions=False))
-    assert off.idle_minutes == 10
 
 
 # ---------------------------------------------------------------- rule 5 ----
@@ -338,36 +335,7 @@ def test_final_piece_may_be_shorter_than_a_session():
     assert [t.reason["final_piece"] for t in p.generated()] == [False, False, True]
 
 
-# ---------------------------------------------------------------- rule 8 ----
-
-
-def test_subject_limited_to_60_percent_when_another_subject_can_fill():
-    topics = [T("m", 400, "M", dl=20, order=0), T("p", 400, "P", dl=20, order=1)]
-    p = run(topics, 100)
-    day0 = [t for t in p.generated() if t.day == d(0)]
-    total = sum(t.minutes for t in day0)
-    assert total == 100  # never idle
-    by_subject = Counter()
-    for t in day0:
-        by_subject[t.subject] += t.minutes
-    assert max(by_subject.values()) <= 0.6 * 100 + 1e-9
-    assert len(by_subject) == 2
-
-
-def test_subject_limit_never_makes_a_deadline_late():
-    topics = [T("m", 100, "M", dl=0, order=0), T("p", 85, "P", dl=30, order=1)]
-    p = run(topics, 100)
-    assert p.summaries["m"].completion == d(0)
-    assert minutes_by_day(p)[d(0)] == 100
-
-
-def test_subject_limit_never_leaves_time_idle_with_single_subject():
-    p = run([T("m", 500, "M"), T("n", 500, "M", order=1)], 100)
-    assert all(minutes_by_day(p)[d(i)] == 100 for i in range(7))
-    assert p.idle_minutes == 0
-
-
-# ---------------------------------------------------------------- rule 9 ----
+# --------------------------------------------------------------- rule 8 ----
 
 
 def test_student_tasks_are_fixed_and_reduce_capacity():
@@ -407,7 +375,7 @@ def test_existing_nova_tasks_are_replanned_not_fixed():
     assert p.tasks_moved == 1  # re-planned from scratch: it now sits on day 0
 
 
-# --------------------------------------------------------------- rule 10 ----
+# --------------------------------------------------------------- rule 9 ----
 
 
 def test_status_on_track():
@@ -453,7 +421,7 @@ def test_dependent_deadline_is_inherited_by_prerequisite():
     assert p.summaries["a"].effective_deadline == d(0)  # inherited from b
 
 
-# --------------------------------------------------------------- rule 11 ----
+# -------------------------------------------------------------- rule 10 ----
 
 
 def test_replan_keeps_todays_tasks_and_moves_missed_work():
@@ -486,7 +454,7 @@ def test_dropped_task_ids_for_finished_topics():
     assert p.dropped_task_ids == ("n1",)
 
 
-# --------------------------------------------------------------- rule 12 ----
+# -------------------------------------------------------------- rule 11 ----
 
 
 def test_every_task_has_machine_readable_reason():
@@ -505,7 +473,7 @@ def test_every_task_has_machine_readable_reason():
 
 
 def test_deterministic_and_input_order_independent():
-    rng = random.Random(3)
+    rng = random.Random(3)  # noqa: S311 - seeded so the test is reproducible
     topics = [
         T(f"t{i}", rng.choice([50, 75, 100]), rng.choice("MPC"), dl=rng.choice([None, 2, 5, 9]), order=i)
         for i in range(8)
@@ -558,7 +526,7 @@ def _brute_best_lateness(sizes, pre, deadlines, caps):
 def _random_small_case(seed):
     """Small random case.  Deadlines are consistent (a prerequisite never has a later or
     missing deadline when its dependent has one), the regime where plain EDF is optimal."""
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - seeded so the cases are reproducible
     n = rng.randint(2, 5)
     ids = [f"t{i}" for i in range(n)]
     sizes = {t: rng.choice([25, 50, 75, 100, 150]) for t in ids}
@@ -577,12 +545,6 @@ def _random_small_case(seed):
         for i, t in enumerate(ids)
     ]
     return topics, sizes, pre, deadlines, caps
-
-
-def test_fixed_and_excluded_do_not_break_validation_of_unrelated_cases():
-    # Smoke test for replace() use on frozen config objects.
-    cfg = replace(PlannerConfig(), subject_cap=None)
-    assert run([T("a")], cfg=cfg).status == "on_track"
 
 
 # ---------------------------------------- scheduling vs learned capacity ----
@@ -614,12 +576,6 @@ def test_no_warning_or_status_change_without_history():
     assert p.status == "on_track" and p.warnings == ()
 
 
-def test_learned_schedule_ablation_restores_the_original_cap():
-    cfg = PlannerConfig(schedule_capacity="learned")
-    p = run([T("a", 1000)], 100, history=_slow_mondays(), cfg=cfg)
-    assert minutes_by_day(p)[d(0)] < 40
-
-
 def test_finished_all_planned_changes_status_inputs_not_the_schedule():
     slow = _slow_mondays()
     done = [replace(h, finished_all_planned=True) for h in slow]
@@ -644,7 +600,7 @@ def test_signed_worst_lateness_negative_means_days_to_spare():
 @pytest.mark.parametrize("seed", range(120))
 def test_edf_signed_worst_lateness_is_optimal_vs_brute_force(seed):
     topics, sizes, pre, deadlines, caps = _random_small_case(seed)
-    cfg = PlannerConfig(subject_cap=None, max_projection_days=60)
+    cfg = PlannerConfig(max_projection_days=60)
     plan = plan_placement(PlannerInput(topics, MON, {w: caps[w] for w in range(7)}), cfg)
     assert not plan.unscheduled_minutes
     best = _brute_best_lateness(sizes, pre, deadlines, caps)
@@ -728,3 +684,179 @@ def test_date_warnings_ignore_finished_work_and_never_change_the_order():
     assert _date_warnings(run(bad, 100)) and not _date_warnings(run(consistent, 100))
     # Same own-deadline EDF order is used either way for topics that have deadlines.
     assert [t.topic_id for t in run(bad, 100).generated()][0] == "f"
+
+
+# ================================================= review fixes (PR #155) ====
+# Planner ------------------------------------------------------------------
+
+
+def test_fixed_topics_wait_for_their_whole_prerequisite_chain():
+    # A is open work.  B and C are fully covered by the student's tasks on day 0, but neither
+    # is complete before A is, so D (which needs C) must not start before A is done.
+    topics = [
+        T("A", 200, dl=3, order=0),
+        T("B", 50, pre=("A",), dl=3, order=1),
+        T("C", 50, pre=("B",), dl=3, order=2),
+        T("D", 50, pre=("C",), dl=1, order=3),
+    ]
+    fixed = [ExistingTask("sb", "B", d(0), 50, True), ExistingTask("sc", "C", d(0), 50, True)]
+    p = run(topics, 150, tasks=fixed)
+    a_done = p.summaries["A"].completion
+    assert a_done == d(1)
+    assert p.summaries["B"].completion == a_done and p.summaries["C"].completion == a_done
+    assert min(t.day for t in p.generated() if t.topic_id == "D") >= a_done
+
+
+def test_extra_fixed_tasks_use_capacity_but_never_delay_dependents():
+    topics = [T("A", 50, order=0), T("B", 50, pre=("A",), dl=3, order=1), T("F", 2000, order=2)]
+    # Given out of date order on purpose: the early task covers A, the late one is extra.
+    tasks = [ExistingTask("late", "A", d(4), 30, True), ExistingTask("early", "A", d(1), 50, True)]
+    p = run(topics, 100, tasks=tasks)
+    assert p.summaries["A"].completion == d(1)
+    assert {t.day for t in p.generated() if t.topic_id == "B"} == {d(1)}
+    assert minutes_by_day(p)[d(4)] == 100 - 30  # the extra task still uses its capacity
+
+
+def test_fixed_minutes_beyond_a_days_capacity_do_not_count_for_status():
+    p = run([T("a", 150, dl=0)], 100, tasks=[ExistingTask("s1", "a", d(0), 150, True)])
+    assert [(t.task_id, t.day, t.minutes) for t in p.tasks] == [("s1", d(0), 150)]  # kept, never duplicated
+    assert p.generated() == [] and p.unscheduled_minutes == {}
+    assert p.status == "infeasible"  # only 100 of the 150 minutes fit in the day
+    assert p.minutes_short == 50 and p.affected_topics == ("a",)
+
+
+def test_fixed_minutes_after_the_deadline_count_in_minutes_short():
+    p = run([T("a", 100, dl=0)], 100, tasks=[ExistingTask("s1", "a", d(3), 100, True)])
+    assert p.status == "infeasible" and p.affected_topics == ("a",)
+    assert p.minutes_short == 100
+
+
+def test_late_fixed_minutes_are_counted_once_even_with_extra_tasks():
+    tasks = [ExistingTask("s1", "a", d(3), 100, True), ExistingTask("s2", "a", d(5), 50, True)]
+    p = run([T("a", 100, dl=1)], 100, tasks=tasks)
+    assert p.generated() == [] and p.minutes_short == 100  # not 150: s2 is extra
+
+
+def test_only_the_late_part_of_the_fixed_cover_counts():
+    tasks = [ExistingTask("s1", "a", d(0), 40, True), ExistingTask("s2", "a", d(3), 60, True)]
+    p = run([T("a", 100, dl=0)], 100, tasks=tasks)
+    assert p.minutes_short == 60
+
+
+def test_there_is_no_subject_limit():
+    p = run([T("m", 400, "M", dl=20, order=0), T("p", 400, "P", dl=20, order=1)], 100)
+    assert {(t.topic_id, t.minutes) for t in p.generated() if t.day == d(0)} == {("m", 50)}
+    assert minutes_by_day(p)[d(0)] == 100
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "subject_cap",
+        "schedule_capacity",
+        "schedule_fraction",
+        "learn_capacity",
+        "learn_pace",
+        "pocket_sessions",
+        "finished_all_censors",
+    ],
+)
+def test_ablation_only_settings_are_gone(name):
+    assert not hasattr(PlannerConfig(), name)
+
+
+# Simulation -----------------------------------------------------------------
+
+
+class _Stub(sim.Method):
+    """Plans whatever ``fn(today)`` says, ignoring everything else."""
+
+    def __init__(self, name, fn):
+        self.name = name
+        self.fn = fn
+
+    def plan(self, view, today, stated, pending, hist, *rest):
+        return self.fn(today)
+
+
+def _student(speed=1.0, real=None, days=14):
+    return sim.Student("s", {w: 90 for w in range(7)}, real if real is not None else [90] * days, speed)
+
+
+def test_a_session_is_done_when_its_topic_finishes():
+    prog = sim.Progress()
+    res = sim.execute_day(_student(0.5), {"t": Topic("t", "M", 100)}, prog, 0, [("t", sim.START, 100)])
+    assert "t" in prog.done  # at speed 0.5 the 100-minute session needed only 50 minutes
+    assert res.done_pieces == {0} and res.finished_all
+
+
+def test_an_unfinished_topic_is_never_on_time():
+    cur = sim.Curriculum([Topic("t", "M", 60, deadline=sim.START + timedelta(days=100))])
+    m = sim.run_one(_Stub("idle", lambda today: []), _student(days=10), cur, 10)
+    assert (m.with_deadline, m.on_time) == (1, 0)
+
+
+def test_missed_sessions_count_the_same_for_every_method():
+    cur = sim.Curriculum([Topic("t", "M", 60)])
+    nobody_home = _student(real=[0] * 5)
+    one = lambda today: [("t", today, 30)]  # noqa: E731
+    a = sim.run_one(_Stub("roll_to_today", one), nobody_home, cur, 5).changes
+    b = sim.run_one(_Stub("edf", one), nobody_home, cur, 5).changes
+    assert a == b == 4
+
+
+def test_the_removed_methods_are_gone():
+    assert [m.name for m in sim.make_methods()] == ["nova", "template", "roll_to_today", "edf", "effective_edf"]
+    assert not hasattr(sim, "rank_moore_hodgson")
+
+
+_QUICK = ["--seed-from", "1", "--seed-to", "1", "--days", "3", "--jobs", "1"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [*_QUICK, "--only", "edf", "--candidate", "nova"],  # candidate not among the methods run
+        [*_QUICK, "--only", "edf", "nova", "--versus", "template"],  # versus not among them
+        [*_QUICK, "--only", "edf", "template"],  # default candidate (nova) not among them
+        [*_QUICK, "--only", "nope"],
+        [*_QUICK, "--candidate", "nope"],
+        [*_QUICK, "--versus", "nope"],
+        [*_QUICK, "--candidate", "edf", "--versus", "edf"],
+        ["--seed-from", "5", "--seed-to", "4"],
+    ],
+)
+def test_bad_command_line_combinations_are_rejected_before_running(argv):
+    with pytest.raises(SystemExit):
+        sim.main(argv)
+
+
+@pytest.mark.parametrize("scenario", [n for n, _ in sim.SCENARIOS])
+def test_own_task_student_creates_early_late_extra_and_overloaded_tasks(scenario):
+    cur = dict(sim.SCENARIOS)[scenario](random.Random(5))  # noqa: S311 - seeded so the test is reproducible
+    by_id = {t.id: t for t in cur.topics}
+    own = sim.own_tasks(cur)
+    early = [x for x in own if by_id[x[0]].deadline and (by_id[x[0]].deadline - x[1]).days >= 5]
+    late = [x for x in own if by_id[x[0]].deadline and x[1] > by_id[x[0]].deadline]
+    per_topic: Counter[str] = Counter()
+    per_day: Counter[date] = Counter()
+    for tid, day, minutes in own:
+        per_topic[tid] += minutes
+        per_day[day] += minutes
+    assert early and late
+    assert any(m > by_id[tid].est_minutes for tid, m in per_topic.items())  # extra
+    assert any(m > 90 for m in per_day.values())  # more than the 90 stated minutes of the day
+    assert "own_tasks" in {s.name for s in sim.make_students(random.Random(1), 10)}  # noqa: S311 - seeded, reproducible
+
+
+def test_every_method_leaves_the_students_own_tasks_alone():
+    topic = Topic("t", "M", 100, deadline=sim.START + timedelta(days=3))
+    view = sim.Progress().topic_view([topic], _student())
+    own = [("t", sim.START + timedelta(days=1), 100)]  # covers the whole topic
+    for method in sim.make_methods():
+        assert method.plan(view, sim.START, {w: 90 for w in range(7)}, [], [], own) == [], method.name
+
+
+def test_the_own_task_student_runs_for_every_scenario():
+    _, out, _ = sim.run_seed(1, 10, None)
+    assert {sc for sc, stu, _ in out if stu == "own_tasks"} == {n for n, _ in sim.SCENARIOS}

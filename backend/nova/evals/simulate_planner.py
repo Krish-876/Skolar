@@ -9,10 +9,9 @@ Seed policy: constants are chosen on seeds 1-100, results are reported on 101-20
 the one pre-registered comparison (effective_edf vs edf) used fresh seeds 201-400.
 Paired differences use per-seed means over students and a seeded 95% bootstrap CI over seeds.
 
-Everything is deterministic for a given seed.  Every method gets the same
-curriculum, the same stated weekday minutes and the very same student: the
-student's true daily hours, speed, timer habit and behaviour are generated once
-per (seed, student) and replayed identically for every method.
+Everything is deterministic for a given seed.  Every method gets the same curriculum, the same
+stated weekday minutes and the very same student: the student's true daily hours, speed, timer
+habit and behaviour are generated once per (seed, student) and replayed identically for every method.
 
 Methods
 -------
@@ -20,44 +19,33 @@ nova            placement_planner.plan_placement (own-deadline EDF), re-planned 
 template        template order, prerequisites respected, re-planned every morning.
 roll_to_today   template-order weekly plan; every missed piece is moved to today.
 edf             earliest *own* deadline, prerequisites respected, re-planned daily.
-moore_hodgson   Moore-Hodgson (fewest late topics) in capacity-minute space,
-                adapted so removing a topic also removes its dependents.
 effective_edf   earliest *effective* deadline (own or earliest dependent's); a baseline
                 only -- the planner-based version failed its pre-registered test.
 
-Fairness / how each method's daily capacity is computed
---------------------------------------------------------
-Every method sees the same curriculum, the same *stated* weekday minutes
-(``Student.stated``) and the same real student (``Student.real``, speed, timer
-habit), and receives the same per-topic progress view (timer minutes only if the
-student uses the timer, counters always).  What differs is how they size a day:
-
-* baselines (template, roll_to_today, edf, moore_hodgson): capacity = the stated
-  minutes for that weekday, 100%, with raw estimates (no pace) -- no learning.
-* nova: capacity = the stated minutes at 100% (``schedule_capacity="stated"``),
-  the same hours as the baselines.  Its learned estimate (stated shrunk towards
-  observed) only feeds status/warnings, which the simulation does not score.
-  Nova still differs from the baselines in learned *pace*, session pockets and
-  the subject limit.  ``--legacy`` runs the original rule 4 (learned x 0.85, no pockets);
-  ``nova_learned_schedule`` / ``nova_buffer_85`` are the ablation rows for it.
-
-Student-created tasks are not simulated.
+Fairness
+--------
+Every method sees the same curriculum, the same *stated* weekday minutes (``Student.stated``)
+and the same real student, and receives the same per-topic progress view (timer minutes only if
+the student uses the timer, counters always).  Every method sizes a day with the stated minutes at
+100%.  Nova differs by learned *pace* and by what it reports; the baselines use raw estimates.
+A student who writes their own tasks (``own_tasks``) hands the same tasks to every method: the
+tasks are never moved or dropped, their minutes are reserved, and they count towards the topic's work.
 
 Metrics
 -------
-on_time       topics with a deadline finished on or before it
-worst_late    worst lateness in days (unfinished topics count to the end + 1)
+on_time       topics with a deadline that were FINISHED on or before it (unfinished is never on time)
+worst_late    worst lateness in days (an unfinished topic counts as finishing the day after the run)
 overloaded    days whose planned minutes exceeded what the student really had
-idle          minutes min(stated, real) left unplanned while unfinished,
-              available work existed
-changes       plan entries for today-or-later that disappeared/changed between
-              consecutive mornings (missed pieces moved forward count too)
+idle          minutes min(stated, real) left unplanned while unfinished, available work existed
+changes       plan entries for today-or-later that disappeared/changed between consecutive mornings,
+              plus every session missed the day before (it has to move), the same for every method
 
-Curricula: ``random`` (the original), plus two where prerequisites matter by
-construction -- ``deep_chain`` (A->B->C->D, deadline only on D, competing filler
-topics with their own earlier deadlines) and ``fan_out`` (one deadline-less root
-with four deadline-carrying dependents).  The same nine students run all three.
-Scenario definitions are fixed and not tuned; losses are printed as they come.
+A session counts as done when its minutes are spent or when its topic finishes.
+
+Curricula: ``random``, plus two where prerequisites matter by construction -- ``deep_chain``
+(A->B->C->D, deadline only on D, competing filler topics with their own earlier deadlines) and
+``fan_out`` (one deadline-less root with four deadline-carrying dependents).  The same ten
+students run all three.  Scenario definitions are fixed and not tuned; losses are printed as they come.
 """
 
 from __future__ import annotations
@@ -68,7 +56,7 @@ import os
 import random
 from concurrent.futures import ProcessPoolExecutor
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
@@ -77,7 +65,6 @@ from nova.services.placement_planner import (
     CounterProgress,
     DayHistory,
     ExistingTask,
-    PlannerConfig,
     PlannerInput,
     Topic,
     choose_piece,
@@ -145,6 +132,7 @@ class Student:
     uses_timer: bool = True
     single_subject: bool = False
     clash: bool = False
+    own_tasks: bool = False  # also writes tasks for itself, see own_tasks()
 
 
 def make_students(rng: random.Random, days: int) -> list[Student]:
@@ -166,6 +154,7 @@ def make_students(rng: random.Random, days: int) -> list[Student]:
         Student("never_timer", base, real_from(base, lambda d, s: s), 1.4, uses_timer=False),
         Student("20_min_day", wk(20, 20), real_from(wk(20, 20), lambda d, s: s), 1.0),
         Student("one_subject", base, real_from(base, lambda d, s: s), 1.0, single_subject=True),
+        Student("own_tasks", base, real_from(base, lambda d, s: s), 1.0, own_tasks=True),
     ]
     return out
 
@@ -217,13 +206,39 @@ class DayResult:
     finished_all: bool = False
 
 
-def execute_day(student: Student, topics: dict[str, Topic], prog: Progress, day: int, pieces: list[Piece]) -> DayResult:
-    """Student works through today's pieces in order with their real minutes."""
+def own_tasks(cur: Curriculum) -> list[Piece]:
+    """The tasks the ``own_tasks`` student writes for themselves, built from the curriculum.
+
+    One topic is started early (day 0, far ahead of its deadline), one is scheduled after its
+    deadline, one gets more minutes than it needs (the second task is extra), and three topics
+    share a Friday that holds more minutes than the day allows.  Some of these topics may have
+    prerequisites that are not done yet; the student then cannot do the task, as in real life.
+    """
+    roots = [t for t in cur.topics if not t.prerequisites]
+    dated = sorted((t for t in roots if t.deadline), key=lambda t: (t.deadline or date.max, t.id))
+    dated = dated or sorted((t for t in cur.topics if t.deadline), key=lambda t: (t.deadline or date.max, t.id))
+    out: list[Piece] = []
+    if dated:
+        out.append((dated[-1].id, START, 45))  # early
+        late = dated[0]
+        out.append((late.id, (late.deadline or START) + timedelta(days=2), 45))  # after its deadline
+    first = roots[0]
+    out.append((first.id, START + timedelta(days=2), first.est_minutes))  # all of the topic ...
+    out.append((first.id, START + timedelta(days=3), 40))  # ... and then some
+    out.extend((t.id, START + timedelta(days=4), 60) for t in roots[:3])  # 180 minutes in a 90-minute day
+    return sorted(out, key=lambda x: (x[1], x[0]))
+
+
+def execute_day(
+    student: Student, topics: dict[str, Topic], prog: Progress, day: int, pieces: list[Piece], own: Sequence[Piece] = ()
+) -> DayResult:
+    """Student works through today's tasks in order with their real minutes: their own first."""
     today = START + timedelta(days=day)
     res = DayResult(stated=student.stated[today.weekday()], real=student.real[day])
     left = float(student.real[day])
-    res.planned = sum(m for _, d, m in pieces if d == today)
-    todays = [(i, p) for i, p in enumerate(pieces) if p[1] == today]
+    todays = [(-1 - j, p) for j, p in enumerate(q for q in own if q[1] == today)]  # own tasks: -1, -2, ...
+    todays += [(i, p) for i, p in enumerate(pieces) if p[1] == today]
+    res.planned = sum(p[2] for _, p in todays)
     for i, (tid, _, minutes) in todays:
         t = topics[tid]
         if tid in prog.done:
@@ -242,10 +257,10 @@ def execute_day(student: Student, topics: dict[str, Topic], prog: Progress, day:
         res.focused += spend
         if t.counter_total:
             res.counter_units[tid] = res.counter_units.get(tid, 0.0) + delta * t.counter_total
-        if spend + 1e-9 >= minutes:
-            res.done_pieces.add(i)
         if prog.prog[tid] >= 1 - 1e-9:
             prog.done[tid] = day
+        if spend + 1e-9 >= minutes or tid in prog.done:  # a session is done when its topic finishes
+            res.done_pieces.add(i)
     res.finished_all = bool(todays) and all(i in res.done_pieces for i, _ in todays)
     return res
 
@@ -349,102 +364,49 @@ def rank_effective_edf(topics: list[Topic]) -> dict[str, int]:
     return {t.id: i for i, t in enumerate(ordered)}
 
 
-def rank_moore_hodgson(topics: list[Topic], today: date, stated: dict[int, int]) -> dict[str, int]:
-    """Moore-Hodgson over cumulative capacity minutes, removing dependents with a removed topic."""
-    by_id = {t.id: t for t in topics}
-    dep = depth_of(topics)
-    rem = {t.id: baseline_remaining(t) for t in topics}
-    active = [t for t in topics if rem[t.id] > 0]
-    edf = sorted(active, key=lambda t: (t.deadline or date.max, dep[t.id], t.template_order, t.id))
-
-    def cum_cap(dl: date) -> float:
-        if dl == date.max:
-            return math.inf
-        total = 0
-        for i in range((dl - today).days + 1):
-            total += stated[(today + timedelta(days=i)).weekday()]
-        return total
-
-    def descendants(tid: str, within: set[str]) -> set[str]:
-        out = {tid}
-        grew = True
-        while grew:
-            grew = False
-            for s in within:
-                if s not in out and any(p in out for p in by_id[s].prerequisites):
-                    out.add(s)
-                    grew = True
-        return out
-
-    selected: list[str] = []
-    late: list[str] = []
-    for t in edf:
-        if any(p in late for p in by_id[t.id].prerequisites):
-            late.append(t.id)
-            continue
-        selected.append(t.id)
-        while (
-            selected
-            and sum(rem[s] for s in selected) > cum_cap(by_id[selected[-1]].deadline or date.max)
-            and (selected)
-        ):
-            # Check feasibility of every prefix; remove the biggest (with dependents) among the violating prefix.
-            total, victim_pool = 0, []
-            violated = False
-            for s in selected:
-                total += rem[s]
-                victim_pool.append(s)
-                if total > cum_cap(by_id[s].deadline or date.max):
-                    violated = True
-                    break
-            if not violated:
-                break
-            victim = max(victim_pool, key=lambda s: (sum(rem[x] for x in descendants(s, set(selected))), s))
-            gone = descendants(victim, set(selected))
-            selected = [s for s in selected if s not in gone]
-            late.extend(sorted(gone, key=lambda s: edf.index(by_id[s])))
-    ordered = selected + [x for x in late if x not in selected]
-    rank = {tid: i for i, tid in enumerate(ordered)}
-    for t in topics:
-        rank.setdefault(t.id, 10**5 + t.template_order)
-    return rank
+def own_load(own: list[Piece]) -> tuple[Counter[str], dict[date, int]]:
+    """Per topic the minutes the student's own tasks cover, and per day the minutes they reserve."""
+    covered: Counter[str] = Counter()
+    reserved: dict[date, int] = {}
+    for tid, day, minutes in own:
+        covered[tid] += minutes
+        reserved[day] = reserved.get(day, 0) + minutes
+    return covered, reserved
 
 
 class Method:
     name = ""
 
     def plan(
-        self, view: list[Topic], today: date, stated: dict[int, int], pending: list[Piece], hist: list[DayHistory]
+        self,
+        view: list[Topic],
+        today: date,
+        stated: dict[int, int],
+        pending: list[Piece],
+        hist: list[DayHistory],
+        own: list[Piece],
     ) -> list[Piece]:
         raise NotImplementedError
 
 
-LEGACY_CONFIG = PlannerConfig(
-    schedule_capacity="learned",
-    schedule_fraction=0.85,
-    pocket_sessions=False,
-    finished_all_censors=False,
-)
-
-
 class NovaMethod(Method):
-    def __init__(self, name: str = "nova", config: PlannerConfig | None = None):
-        self.name = name
-        self.config = config
+    name = "nova"
 
-    def plan(self, view, today, stated, pending, hist):  # type: ignore[no-untyped-def]
+    def plan(self, view, today, stated, pending, hist, own):  # type: ignore[no-untyped-def]
         existing = [ExistingTask(f"p{i}", tid, d, m) for i, (tid, d, m) in enumerate(pending)]
-        result = plan_placement(PlannerInput(view, today, stated, existing, hist), self.config)
-        return [(x.topic_id, x.day, x.minutes) for x in result.tasks if not x.student_created and x.topic_id]  # type: ignore[misc]
+        existing += [ExistingTask(f"s{i}", tid, d, m, student_created=True) for i, (tid, d, m) in enumerate(own)]
+        result = plan_placement(PlannerInput(view, today, stated, existing, hist))
+        return [(x.topic_id, x.day, x.minutes) for x in result.generated() if x.topic_id is not None]
 
 
 class RankedMethod(Method):
-    def __init__(self, name: str, rank_fn: Callable[[list[Topic], date, dict[int, int]], dict[str, int]]):
+    def __init__(self, name: str, rank_fn: Callable[[list[Topic]], dict[str, int]]):
         self.name = name
         self.rank_fn = rank_fn
 
-    def plan(self, view, today, stated, pending, hist):  # type: ignore[no-untyped-def]
-        return fill(view, today, stated, self.rank_fn(view, today, stated))
+    def plan(self, view, today, stated, pending, hist, own):  # type: ignore[no-untyped-def]
+        covered, reserved = own_load(own)
+        return fill(view, today, stated, self.rank_fn(view), already=covered, preset=reserved)
 
 
 class RollToToday(Method):
@@ -452,44 +414,26 @@ class RollToToday(Method):
 
     name = "roll_to_today"
 
-    def plan(self, view, today, stated, pending, hist):  # type: ignore[no-untyped-def]
+    def plan(self, view, today, stated, pending, hist, own):  # type: ignore[no-untyped-def]
         open_ids = {t.id for t in view if t.status != "done"}
         kept = [(tid, today if d < today else d, m) for tid, d, m in pending if tid in open_ids]
         if today.weekday() != 0 and pending:
             return kept
-        covered: Counter[str] = Counter()
-        for tid, _, m in kept:
-            covered[tid] += m
-        preset: dict[date, int] = {}
-        for _, d, m in kept:
-            preset[d] = preset.get(d, 0) + m
-        extra = fill(view, today, stated, rank_template(view), already=covered, preset=preset)
-        return kept + extra
+        covered, reserved = own_load([*own, *kept])
+        return kept + fill(view, today, stated, rank_template(view), already=covered, preset=reserved)
 
 
-def make_methods(legacy: bool = False) -> list[Method]:
-    """Baselines plus nova and its ablations (``legacy``: nova as before the fixes)."""
-    base = LEGACY_CONFIG if legacy else DEFAULT_CONFIG
-    nova = [
-        NovaMethod("nova_full", base),
-        NovaMethod("nova_learned_schedule", replace(base, schedule_capacity="learned")),
-        NovaMethod("nova_buffer_85", replace(base, schedule_fraction=0.85)),
-        NovaMethod("nova_no_variety", replace(base, subject_cap=None)),
-        NovaMethod("nova_no_pace", replace(base, learn_pace=False)),
-    ]
-    if not legacy:
-        nova += [
-            NovaMethod("nova_no_pocket", replace(base, pocket_sessions=False)),
-        ]
+def make_methods() -> list[Method]:
     return [
-        *nova[:1],
-        RankedMethod("template", lambda v, t, s: rank_template(v)),
+        NovaMethod(),
+        RankedMethod("template", rank_template),
         RollToToday(),
-        RankedMethod("edf", lambda v, t, s: rank_edf(v)),
-        RankedMethod("moore_hodgson", rank_moore_hodgson),
-        RankedMethod("effective_edf", lambda v, t, s: rank_effective_edf(v)),
-        *nova[1:],
+        RankedMethod("edf", rank_edf),
+        RankedMethod("effective_edf", rank_effective_edf),
     ]
+
+
+METHOD_NAMES = tuple(m.name for m in make_methods())
 
 
 # --------------------------------------------------------------------------- #
@@ -516,17 +460,18 @@ def run_one(method: Method, student: Student, curriculum: Curriculum, days: int)
     prog = Progress()
     hist: list[DayHistory] = []
     pending: list[Piece] = []  # not yet fully executed, any date
+    own = own_tasks(curriculum) if student.own_tasks else []
     m = Metrics()
     for day in range(days):
         today = START + timedelta(days=day)
         view = prog.topic_view(base, student)
-        new = method.plan(view, today, student.stated, pending, hist)
+        new = method.plan(view, today, student.stated, pending, hist, [p for p in own if p[1] >= today])
         old_future = Counter(p for p in pending if p[1] >= today)
         old_missed = [p for p in pending if p[1] < today]
         if day > 0:
             changed = old_future - Counter(new)
-            m.changes += sum(changed.values()) + len(old_missed if method.name == "roll_to_today" else [])
-        res = execute_day(student, by_id, prog, day, new)
+            m.changes += sum(changed.values()) + len(old_missed)  # a missed session has to move: for every method
+        res = execute_day(student, by_id, prog, day, new, own)
         if res.planned > res.real:
             m.overloaded += 1
         unfinished_available = any(t.id not in prog.done and all(p in prog.done for p in t.prerequisites) for t in base)
@@ -548,12 +493,10 @@ def run_one(method: Method, student: Student, curriculum: Curriculum, days: int)
         if t.deadline is None:
             continue
         m.with_deadline += 1
-        if t.id in prog.done:
-            done_day = START + timedelta(days=prog.done[t.id])
-        else:
-            done_day = end
+        finished = t.id in prog.done
+        done_day = START + timedelta(days=prog.done[t.id]) if finished else end
         late = (done_day - t.deadline).days
-        if late <= 0:
+        if finished and late <= 0:
             m.on_time += 1
         m.worst_late = max(m.worst_late, late)
         m.signed_late = late if m.signed_late is None else max(m.signed_late, late)
@@ -623,23 +566,19 @@ SCENARIOS: list[tuple[str, Callable[[random.Random], Curriculum]]] = [
 ]
 
 
-CORE = ("nova_full", "template", "roll_to_today", "edf", "moore_hodgson", "effective_edf")
 FIELDS = ("on_time", "worst_late", "signed_late", "changes")
 
 
 def run_seed(
-    seed: int,
-    days: int,
-    legacy: bool,
-    only: tuple[str, ...] | None,
-):
+    seed: int, days: int, only: tuple[str, ...] | None
+) -> tuple[int, dict[tuple[str, str, str], Metrics], dict[str, tuple[int, int]]]:
     """Run every scenario x student x method for one seed (executed in a worker process)."""
-    methods = [m for m in make_methods(legacy) if only is None or m.name in only]
-    rng = random.Random(1000 + seed)
+    methods = [m for m in make_methods() if only is None or m.name in only]
+    rng = random.Random(1000 + seed)  # noqa: S311 - seeded simulation data, not security
     curricula = {"random": make_curriculum(rng)}
     students = make_students(rng, days)  # same students for every scenario
     for sc, fn in SCENARIOS[1:]:
-        curricula[sc] = fn(random.Random(2000 + seed))
+        curricula[sc] = fn(random.Random(2000 + seed))  # noqa: S311 - seeded simulation data, not security
     out: dict[tuple[str, str, str], Metrics] = {}
     prereq: dict[str, tuple[int, int]] = {}
     for sc, cur in curricula.items():
@@ -656,7 +595,7 @@ def _mean(xs: list[float]) -> float:
 
 def bootstrap_ci(xs: list[float], reps: int = 4000, rng_seed: int = 12345) -> tuple[float, float]:
     """95% percentile bootstrap CI of the mean over seeds (seeded, deterministic)."""
-    r = random.Random(rng_seed)
+    r = random.Random(rng_seed)  # noqa: S311 - seeded bootstrap, not security
     n = len(xs)
     means = sorted(sum(xs[r.randrange(n)] for _ in range(n)) / n for _ in range(reps))
     return means[int(0.025 * reps)], means[int(0.975 * reps) - 1]
@@ -667,27 +606,43 @@ def _value(m: Metrics, f: str) -> float:
     return 0.0 if v is None else float(v)
 
 
-def main(argv: list[str] | None = None) -> None:
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse and check the command line; a bad combination exits before anything runs."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed-from", type=int, default=101, help="first seed (reporting set is 101-200)")
     ap.add_argument("--seed-to", type=int, default=200)
     ap.add_argument("--days", type=int, default=42)
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-    ap.add_argument("--legacy", action="store_true", help="nova before the fixes (learned x 0.85 etc.)")
-    ap.add_argument("--all-methods", action="store_true", help="include the ablation rows")
     ap.add_argument("--versus", default="edf", help="baseline for the paired differences")
-    ap.add_argument("--candidate", default="nova_full", help="method compared with --versus")
-    ap.add_argument("--only", nargs="*", help="restrict to these method names")
+    ap.add_argument("--candidate", default="nova", help="method compared with --versus")
+    ap.add_argument("--only", nargs="+", help=f"restrict to these methods ({', '.join(METHOD_NAMES)})")
     args = ap.parse_args(argv)
+    args.only = tuple(dict.fromkeys(args.only or METHOD_NAMES))
+    unknown = sorted({n for n in (*args.only, args.candidate, args.versus) if n not in METHOD_NAMES})
+    if unknown:
+        ap.error(f"unknown method {', '.join(unknown)}; choose from {', '.join(METHOD_NAMES)}")
+    for flag, name in (("--candidate", args.candidate), ("--versus", args.versus)):
+        if name not in args.only:
+            ap.error(f"{flag} {name} is not among the methods being run ({', '.join(args.only)})")
+    if args.candidate == args.versus:
+        ap.error("--candidate and --versus must be different methods")
+    if args.seed_from > args.seed_to:
+        ap.error("--seed-from must not be after --seed-to")
+    if args.days < 1 or args.jobs < 1:
+        ap.error("--days and --jobs must be at least 1")
+    return args
 
-    only = tuple(args.only) if args.only else (None if args.all_methods else CORE)
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    only = args.only
     seeds = list(range(args.seed_from, args.seed_to + 1))
     prereq_counts: dict[str, list[tuple[int, int]]] = {n: [] for n, _ in SCENARIOS}
 
     def collect() -> dict[int, dict[tuple[str, str, str], Metrics]]:
         res: dict[int, dict[tuple[str, str, str], Metrics]] = {}
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-            futs = [pool.submit(run_seed, sd, args.days, args.legacy, only) for sd in seeds]
+            futs = [pool.submit(run_seed, sd, args.days, only) for sd in seeds]
             for fu in futs:
                 sd, out, pre = fu.result()
                 res[sd] = out
