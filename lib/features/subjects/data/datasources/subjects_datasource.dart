@@ -184,15 +184,6 @@ class SubjectsRemoteDataSource implements SubjectsDataSource {
       throw Exception('Could not determine institution ID for custom subject.');
     }
 
-    if (institutionId.isEmpty && resolvedInstitutionId.isNotEmpty) {
-      _client
-          .from('users')
-          .update({'institution_id': resolvedInstitutionId})
-          .eq('id', userId)
-          .then((_) {})
-          .catchError((_) {});
-    }
-
     final customSubjectId =
         await _client.rpc(
               'get_or_create_custom_subject',
