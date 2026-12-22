@@ -41,8 +41,7 @@ lib/
 │   │       ├── main.py                # FastAPI app — all endpoints
 │   │       ├── pipeline.py            # DICL: parsing, MMR, generation, bank I/O
 │   │       ├── question_bank.json     # Unified question store (PYQ + generated)
-│   │       ├── embeddings.npy         # Embedding matrix (N, 384)
-│   │       └── .env                   # GROQ_API_KEY (not committed)
+│   │       └── embeddings.npy         # Embedding matrix (N, 384)
 │   ├── config/                        # Environment and app constants
 │   ├── di/                            # GetIt service locator setup
 │   ├── errors/                        # Failure types and exception classes
@@ -224,7 +223,7 @@ Run after any model change, and after any `git pull` that touched entity or DTO 
 
 ## AI Backend
 
-The Python FastAPI backend lives at `lib/core/ai/rag_llms/`. It is a separate process — run with `uvicorn main:app --reload --port 8000`.
+The Python FastAPI backend lives at `lib/core/ai/rag_llms/`. It is a separate process — run with `uvicorn main:app --reload --port 8090`. Its `.env` is in the repo root (not committed).
 
 ### DICL Pipeline
 

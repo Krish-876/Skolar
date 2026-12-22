@@ -134,27 +134,26 @@ values invented here, no secrets included:
 | `GROQ_COMPLETION_TOKENS_ESTIMATE` | No (defaults to 450) | `llm/client.py:136` | Overrides the completion-token estimate reserved per call when the caller doesn't specify a max. |
 | `GROQ_MAX_WORKERS` | No (defaults to 2) | `services/generate.py:26` | Concurrent workers for batch generation. |
 
-These are loaded from a `.env` file in `backend/` via `python-dotenv`
-(`pyq/rag/__init__.py`); no `.env.example` exists in this repo, so create
-your own `.env` with the four required keys above before running anything
-that touches Supabase or Groq.
+These are loaded from the `.env` file in the repo root via `python-dotenv`
+(`pyq/rag/__init__.py`). Copy `.env.example` to `.env` there and fill in the
+required keys above before running anything that touches Supabase or Groq.
 
 ### Run the API locally
 
 ```bash
 cd backend
-uvicorn pyq.rag.main:app --reload --port 8000
+uvicorn pyq.rag.main:app --reload --port 8090
 # or: python -m pyq.rag.main
 ```
 
 Then hit it, e.g.:
 
 ```bash
-curl http://localhost:8000/health
-curl -X POST http://localhost:8000/upload-pyq \
+curl http://localhost:8090/health
+curl -X POST http://localhost:8090/upload-pyq \
     -F "file=@somepaper.pdf" -F "subject=Operating Systems" \
     -F "paper_year=2024" -F "exam_type=midsem" -F "college=BITS Pilani Hyderabad"
-curl -X POST http://localhost:8000/generate-batch \
+curl -X POST http://localhost:8090/generate-batch \
     -H "Content-Type: application/json" \
     -d '{"subject":"Operating Systems","college":"BITS Pilani Hyderabad","count":5}'
 ```
@@ -285,15 +284,15 @@ fail your run, just silently skip.
   it's not a pip dependency, so `pip install -r requirements.txt` alone
   won't make `.doc` uploads work.
 - **`evaluate.py` is a manual script, not part of `pytest`.** It expects a
-  server already running on `http://localhost:8000` and spends real Groq
+  server already running on `http://localhost:8090` and spends real Groq
   tokens (10 MCQs + 5 open-ended per run); don't run it reflexively.
 - **Batch generation workers are independent**: `services/generate.py`
   runs several Groq calls concurrently per batch, so near-duplicate
   questions across workers are expected and are caught by two dedup passes
   (word-overlap, then embedding similarity) with backfill, not prevented
   upfront.
-- **No `.env.example` exists** in this repo. You have to create your own
-  `.env` in `backend/` with the four vars listed in §4 before anything that
+- **`.env` lives in the repo root**, not in `backend/`. Copy `.env.example`
+  there and fill in the required vars listed in §4 before anything that
   touches Supabase or Groq will run.
 - **`cleanup_generated_questions.py` is never run automatically.** If you
   see old `doc_type='generated'` rows cluttering a question bank from before

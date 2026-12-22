@@ -17,7 +17,7 @@ import numpy as np
 import requests
 from numpy.linalg import norm
 
-BASE_URL = "http://localhost:8000"
+BASE_URL = "http://localhost:8090"
 COLLEGE  = "hyderabad"
 SUBJECT  = "Operating Systems"
 MCQ_COUNT  = 10
@@ -266,7 +266,7 @@ if __name__ == "__main__":
     results = {}
     results["health"]        = test_health()
     if not results["health"]:
-        print("\n❌ Server not reachable. Start with: uvicorn main:app --reload --port 8000")
+        print("\n❌ Server not reachable. Start with: uvicorn main:app --reload --port 8090")
         sys.exit(1)
 
     results["stats"]         = test_stats()

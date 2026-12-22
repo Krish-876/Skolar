@@ -14,7 +14,7 @@ Skolar has three parts:
 
 - A Flutter app (`lib/`).
 - Three independent FastAPI services under `backend/`:
-  - `pyq/rag` on :8000, which does question generation.
+  - `pyq/rag` on :8090, which does question generation.
   - `nova` on :8080, which runs the AI mentor (chat, facts, reasoning, proposals, subjects).
   - `app` on :8001, which does the Nova trigger-check.
 - One Supabase project (`supabase/migrations/`).
@@ -64,7 +64,7 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
 | Component | Path | What it is | Status |
 |---|---|---|---|
 | Flutter app | `lib/` | Riverpod + GoRouter + Clean Architecture (partially), Supabase Auth | VERIFIED |
-| pyq/rag service | `backend/pyq/rag/` | FastAPI :8000, PDF ingest, embeddings (`all-MiniLM-L6-v2`), top-k retrieval → MMR → Groq generation | VERIFIED |
+| pyq/rag service | `backend/pyq/rag/` | FastAPI :8090, PDF ingest, embeddings (`all-MiniLM-L6-v2`), top-k retrieval → MMR → Groq generation | VERIFIED |
 | Nova API | `backend/nova/api/` | FastAPI :8080: chat, facts, reasoning, proposals, subjects, health | VERIFIED |
 | Nova trigger-check | `backend/app/` | FastAPI :8001, `POST /nova/trigger/check` → RPC `get_nova_triggers` | VERIFIED |
 | Nova CLI | `backend/nova/__main__.py` | `python -m nova <user_id>` REPL with a Realtime listener | VERIFIED (has a crash bug, §10) |
@@ -76,7 +76,7 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
                          ┌───────────────────────────── Flutter app (lib/) ─────────────────────────────┐
                          │ auth / onboarding / subjects / feed / profile ──supabase_flutter (anon key)──┼──┐
                          │ nova_chat ──Dio, NO bearer──► http://localhost:8080                          │  │
-                         │ mock_tests, exam_prediction ──http──► http://localhost:8090  (port mismatch!) │  │
+                         │ mock_tests, exam_prediction ──http──► http://localhost:8090                   │  │
                          │ subjects ──functions.invoke('extract-plan-proxy')─────────────────────────────┼──┤
                          │ dashboard ──► DashboardDummyDataSource (no I/O)                              │  │
                          └──────────────────────────────────────────────────────────────────────────────┘  │
@@ -85,7 +85,7 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
  │ nova/api  :8080  chat·facts·reasoning·proposals (no auth) · subjects (bearer) ──► Groq (+Cerebras/   │─►│  Supabase    │
  │                   OpenRouter shadow)                                                                 │  │  Postgres+RLS│
  │ app       :8001  /nova/trigger/check (bearer) ──rpc get_nova_triggers─────────────────────────────── │─►│  Auth        │
- │ pyq/rag   :8000  /generate* /upload-pyq /questions /stats (no auth, CORS *) ──► Groq, SBERT          │─►│  Storage     │
+ │ pyq/rag   :8090  /generate* /upload-pyq /questions /stats (no auth, CORS *) ──► Groq, SBERT          │─►│  Storage     │
  │ bench/           offline harness, imports pyq.rag.core.{retrieval,mmr,features} ──► Groq              │  │  Edge Fn     │
  └────────────────────────────────────────────────────────────────────────────────────────────────────┘  └──────────────┘
 ```
@@ -229,7 +229,7 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
 | Piece | Command | Env vars (names only) |
 |---|---|---|
 | Flutter | `flutter pub get && dart run build_runner build --delete-conflicting-outputs && flutter run` (Flutter 3.44.0 stable, matching CI) | None read at runtime. Supabase URL/key are **hardcoded** in `lib/main.dart:19-22`. `--dart-define=ENVIRONMENT` is read by `Environment.currentEnvironment()` but Nova chat ignores it (`nova_chat_remote_datasource.dart:55`). The repo-root `.env` is listed as a Flutter asset (`pubspec.yaml` flutter.assets), so it **must exist** for builds (CI creates an empty one). |
-| pyq/rag | `cd backend && pip install -r requirements.txt && uvicorn pyq.rag.main:app --reload --port 8000` | `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`, optional `GROQ_TPM_LIMIT`, `GROQ_COMPLETION_TOKENS_ESTIMATE`, `GROQ_MAX_WORKERS`. `load_dotenv()` runs at import (`backend/pyq/rag/__init__.py:8-10`) |
+| pyq/rag | `cd backend && pip install -r requirements.txt && uvicorn pyq.rag.main:app --reload --port 8090` | `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`, optional `GROQ_TPM_LIMIT`, `GROQ_COMPLETION_TOKENS_ESTIMATE`, `GROQ_MAX_WORKERS`. `load_dotenv()` runs at import (`backend/pyq/rag/__init__.py:8-10`) |
 | Nova API | `cd backend && pip install -r nova/requirements.txt && uvicorn nova.api.main:app --reload --port 8080` (add `--host 0.0.0.0` for a device; NOVA.md suggests `adb reverse`) | `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`, optional `GROQ_API_KEY_2`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY` (`backend/nova/services/clients.py:16-64`) |
 | Trigger-check | `cd backend && uvicorn app.main:app --reload --port 8001` | `SUPABASE_URL`, `SUPABASE_KEY` (`backend/app/dependencies.py:10-14`) |
 | Nova CLI | `cd backend && python -m nova <user_id>` | as Nova API (**crashes after the first answer**, §10 #6) |
@@ -479,7 +479,7 @@ CA = Clean Architecture (domain/data/presentation).
 | math_game | mental-math game | logic/models/services | local, SharedPreferences high score | `/math-game` |
 | splash screen | splash | single file in a folder **with a space in its name** | — | via `/syllabus` |
 
-**Port mismatch:** `mock_tests` and `exam_prediction` call `:8090`, but pyq/rag documents and runs on `:8000`. FLUTTER.md already flags this (VERIFIED).
+**Port:** `mock_tests` and `exam_prediction` call `:8090`, the port pyq/rag documents and runs on.
 
 ### 7.2 Auth flow (VERIFIED unless marked)
 
@@ -619,7 +619,7 @@ CA = Clean Architecture (domain/data/presentation).
 | 12 | high | RLS test suite gives false coverage when `SUPABASE_KEY` is a secret key; not in CI; skips silently | `backend/tests/test_rls.py` | #62, #51 |
 | 13 | low | PR #107's squash deleted `backend/nova/MODEL_TIERS_AUDIT.md` and `UI_INTEGRATION_PREREQS.md` (added by #109), yet NOVA.md still links to them. Recover with `git show d30d1c8:<path>` | `git log --diff-filter=D` → `6b55f39` | none |
 | 14 | low | `model_tiers.yaml` not loaded; models hardcoded in 3 places | §5.6 | none |
-| 15 | high | Flutter mock_tests / exam_prediction call `:8090`; rag runs on `:8000` | §7.1 | FLUTTER.md |
+| 15 | resolved | Port mismatch between the app (`:8090`) and pyq/rag: rag now documents and runs on `:8090` | §7.1 | FLUTTER.md |
 | 16 | high | `_DevMenu` at `/` in production | `app_routes.dart:115,184-234` | #58 |
 | 17 | high | Onboarding flash / dual navigation; completion inferred from `full_name` | `app_routes.dart:48-111`, `auth_pages.dart:296-309` | #34 |
 | 18 | low | Two `save_onboarding_seed_context` overloads (6-arg INVOKER and 15-arg DEFINER) | migrations `20260716115056`, `20260830163226` | none |
@@ -653,7 +653,7 @@ CA = Clean Architecture (domain/data/presentation).
 | 7 | Add a CI pytest job (safe subset, as run here); make the RLS suite use a publishable key + seeded accounts, and fail rather than skip | No backend tests run in CI | `ci.yml`, `test_rls.py` (cf. PR #90, which needs its PowerShell wrapping fixed) | M | #1 (key handling) |
 | 8 | RLS cleanup migration: drop `dev read all *`, scope `custom_subjects` UPDATE, scope `subjects` INSERT, enable RLS on `topics`, drop `_integration_test`, dedupe `users` policies | #62 | new migration | S–M | #7 to verify |
 | 9 | Dashboard time tracking per `DASHBOARD_TIME_AUDIT.md` §8 | Product ask (R1–R4) | PR #98 + dashboard feature + `activity_log_service.dart` + focus page | M–L | decisions in §12; #7 for the RLS test |
-| 10 | Auth for pyq/rag; fix the Flutter `:8090` → configurable base URL | #60, broken mock tests/exam prediction | `backend/pyq/rag/main.py`, two datasources, `environment.dart` | M | #2 pattern |
+| 10 | Auth for pyq/rag; make the Flutter `:8090` base URL configurable | #60, broken mock tests/exam prediction | `backend/pyq/rag/main.py`, two datasources, `environment.dart` | M | #2 pattern |
 | 11 | Router: single navigation authority; gate `_DevMenu` behind `kDebugMode`; persist onboarding completion | #58, #34, flash bug | `app_routes.dart`, `auth_pages.dart`, migration for a completion flag | M | — |
 | 12 | Persist Nova plans (table or `study_plans` extension, with item ids + durations) and map them to `DashboardPlan` | Dashboard tasks, `tasksPlannedThisWeek`, spec §1 output | Nova reasoning router, new migration, dashboard data layer | L | #3 |
 | 13 | Spec gaps: atomic snapshot RPC, `academic_pressure`, minor/major scoping, cold-start mode, a scheduler for triggers | spec §2a/§3/§9/§11 | Nova services, SQL | L | #3, #12 |

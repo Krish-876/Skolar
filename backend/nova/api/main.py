@@ -3,13 +3,13 @@ import logging
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from shared.http import cors_kwargs, global_exception_handler
+from shared.http import cors_kwargs, docs_kwargs, global_exception_handler
 from nova.api.deps import require_same_user
 from nova.api.routers import chat, facts, health, proposals, reasoning, subjects
 
 logging.basicConfig(level=logging.WARNING)
 
-app = FastAPI(title="Nova API")
+app = FastAPI(title="Nova API", **docs_kwargs())
 
 app.add_exception_handler(Exception, global_exception_handler)
 app.add_middleware(CORSMiddleware, **cors_kwargs())

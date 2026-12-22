@@ -1,6 +1,6 @@
 """
 Run with (from backend/):
-    uvicorn pyq.rag.main:app --reload --port 8000
+    uvicorn pyq.rag.main:app --reload --port 8090
 
 Endpoints:
     POST /generate               → one AI-generated open-ended question
@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from shared.auth import get_current_profile, get_current_user_id, get_fresh_role, rate_limit
+from shared.http import docs_kwargs
 
 from .llm.extraction import ExamTypeUndeterminedError
 from .services.generate import run_generate, run_generate_mcq_batch, run_generate_open_batch
@@ -110,6 +111,7 @@ app = FastAPI(
     title="Skolar AI API",
     description="DICL-based exam question generation using college PYQs",
     version="2.2.0",
+    **docs_kwargs(),
 )
 
 app.add_middleware(
@@ -601,4 +603,4 @@ app.include_router(protected_router)
 # Run from backend/ with: python -m pyq.rag.main
 
 if __name__ == "__main__":
-    uvicorn.run("pyq.rag.main:app", host="0.0.0.0", port=8000, reload=True)  # noqa: S104 -- local dev server, intentional
+    uvicorn.run("pyq.rag.main:app", host="0.0.0.0", port=8090, reload=True)  # noqa: S104 -- local dev server, intentional

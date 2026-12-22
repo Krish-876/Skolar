@@ -261,12 +261,10 @@ out from `exam_prediction_repository_impl.dart`.
 there's no `source` filter in the actual query params today, despite a
 plausible expectation there would be.
 
-> **Port inconsistency** — `ExamPredictionRemoteDataSourceImpl` hardcodes
+> **Hardcoded base URL** — `ExamPredictionRemoteDataSourceImpl` hardcodes
 > `http://localhost:8090` as its base URL, calling `POST /generate`,
-> `POST /upload-pyq`, `GET /stats`, `GET /questions`. That's a **third**,
-> independent, hardcoded port that doesn't match the documented `8000` for
-> `backend/pyq/rag` (which owns those exact endpoints) or `8080` for Nova.
-> See [Tech Debt](#tech-debt).
+> `POST /upload-pyq`, `GET /stats`, `GET /questions`. That is the port of
+> `backend/pyq/rag`, which owns those endpoints. See [Tech Debt](#tech-debt).
 
 ## Focus Session
 
@@ -528,9 +526,8 @@ backend auth requires this to change too.
 - **Onboarding subject selection — not wired to DB.** The subject-selection
   step's UI exists but doesn't fetch real subjects from the `subjects`
   table.
-- **`exam_prediction_with_bank` hardcodes `localhost:8090`.** A third,
-  inconsistent backend port — reconcile with the documented `8000` for
-  `backend/pyq/rag`, which owns the endpoints this datasource calls.
+- **`exam_prediction_with_bank` hardcodes `localhost:8090`.** It is the
+  `backend/pyq/rag` port, but it should come from configuration.
 - **`dartz` vs `fpdart` — `CONTRIBUTING.md` doesn't match the codebase.**
   `CONTRIBUTING.md`'s architecture guidelines still mandate `fpdart` and
   explicitly say not to introduce `dartz`; the app depends on `dartz`

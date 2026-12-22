@@ -60,6 +60,7 @@ question_bank.jsons
 
 # Supabase CLI
 supabase/.temp/
+supabase/.branches/
 
 # Environment variables
 .env
