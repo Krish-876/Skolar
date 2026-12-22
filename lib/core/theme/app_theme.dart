@@ -225,6 +225,8 @@ class AppTheme {
   // label).
   static const Color textMuted = Color(0xFF8A8A90);
   static const Color accent = Color(0xFFB388FF); // brand purple accent
+  // Sage green, a soft complement to `accent`: the done part of progress rings.
+  static const Color progressRing = Color(0xFF9CCC8F);
   static const Color dividerColor = surface; // already have this
 
   // ── Chart segments ────────────────────────────────────────────────────────

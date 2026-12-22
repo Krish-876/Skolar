@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
 
@@ -137,8 +138,10 @@ class UpcomingEventsCard extends ConsumerWidget {
             ),
           ),
           if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
-          for (final event in events.take(_shownOnCard))
+          for (final (i, event) in events.take(_shownOnCard).indexed) ...[
+            if (i > 0) _ruledLine,
             _EventRow(event: event, today: today),
+          ],
           if (events.length > _shownOnCard)
             TextButton(
               onPressed: () => showModalBottomSheet<void>(
@@ -152,6 +155,154 @@ class UpcomingEventsCard extends ConsumerWidget {
             ),
           const SizedBox(height: 6),
         ],
+      ),
+    );
+  }
+}
+
+/// The faint rule between events, like the lines of a notebook.
+final _ruledLine = Divider(
+  height: 1,
+  thickness: 1,
+  color: AppTheme.white.withValues(alpha: 0.12),
+);
+
+/// One event on [UpcomingEventsTile]: its name beside its countdown.
+class _TileEventRow extends StatelessWidget {
+  final UpcomingEvent event;
+  final DateTime today;
+
+  const _TileEventRow({required this.event, required this.today});
+
+  @override
+  Widget build(BuildContext context) {
+    final days = daysUntil(event.date, today);
+    final urgent = days <= _urgentDays;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              event.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _style(12, AppTheme.onBackground, FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _countdown(days),
+            style: _style(
+              11,
+              urgent ? AppTheme.accent : AppTheme.onBackground2,
+              urgent ? FontWeight.bold : FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Half-width summary of [UpcomingEventsCard] showing the next few events,
+/// shaped like the closed progress card it sits beside. Tapping it opens the full card.
+class UpcomingEventsTile extends ConsumerWidget {
+  const UpcomingEventsTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(upcomingEventsProvider);
+    final today = ref.watch(todayProvider);
+    final events = async.valueOrNull?.data.events
+        .where((e) => daysUntil(e.date, today) >= 0)
+        .toList();
+    final next = events == null || events.isEmpty ? null : events.first;
+
+    void openCard() => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      // The dock is drawn over the sheet, so keep the card clear of it.
+      builder: (sheetContext) => SingleChildScrollView(
+        padding: EdgeInsets.only(
+          top: 8,
+          bottom: kDockInset + MediaQuery.viewPaddingOf(sheetContext).bottom,
+        ),
+        child: const UpcomingEventsCard(),
+      ),
+    );
+
+    // Same order as the full card: loading and errors must not look like
+    // "no dates set".
+    final String headline;
+    String? detail;
+    VoidCallback? onTap = openCard;
+    if (async.isLoading && next == null) {
+      headline = 'Loading…';
+      onTap = null;
+    } else if ((async.hasError && !async.isLoading) || events == null) {
+      headline = 'Could not load';
+      detail = 'Tap to retry';
+      onTap = () => ref.invalidate(upcomingEventsProvider);
+    } else if (next == null) {
+      headline = async.valueOrNull?.savedAt != null
+          ? 'No exams saved'
+          : 'Set exam dates';
+    } else {
+      headline = next.title;
+    }
+
+    return GlassCard(
+      borderRadius: 20,
+      enableBlur: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.0,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // Shrinks rather than cuts off on a narrow screen.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Upcoming events',
+                      style: _style(17, AppTheme.onBackground, FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (next != null)
+                    for (final (i, event)
+                        in events!.take(_shownOnCard).indexed) ...[
+                      if (i > 0) _ruledLine,
+                      _TileEventRow(event: event, today: today),
+                    ]
+                  else ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      headline,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: _style(12, AppTheme.onBackground, FontWeight.w600),
+                    ),
+                    if (detail != null)
+                      Text(detail, style: _style(11, AppTheme.onBackground2)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -283,8 +434,10 @@ class _AllEventsSheet extends ConsumerWidget {
       children: [
         if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
         for (final event in events)
-          if (daysUntil(event.date, today) >= 0)
+          if (daysUntil(event.date, today) >= 0) ...[
             _EventRow(event: event, today: today),
+            _ruledLine,
+          ],
       ],
     );
   }

@@ -8,7 +8,7 @@ import 'package:Skolar/features/dashboard/presentation/widgets/add_task_sheet.da
 
 class DashboardQuickActions extends StatelessWidget {
   /// [showDevTools] is injectable for tests; it defaults to [kDebugMode] so
-  /// the dev-only "Animation test" card never appears in release builds.
+  /// the dev-only test cards never appear in release builds.
   const DashboardQuickActions({super.key, this.showDevTools = kDebugMode});
 
   final bool showDevTools;
@@ -85,6 +85,13 @@ class DashboardQuickActions extends StatelessWidget {
                   subtitle: 'Streak animation',
                   icon: Icons.animation_outlined,
                   route: AppRoutes.animationPlayground,
+                ),
+                const SizedBox(width: 10),
+                const _ActionCard(
+                  title: '404 test',
+                  subtitle: 'Bird animation',
+                  icon: Icons.error_outline,
+                  route: AppRoutes.notFoundAnimation,
                 ),
               ],
             ],

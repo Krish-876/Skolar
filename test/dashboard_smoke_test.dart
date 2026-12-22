@@ -1,5 +1,8 @@
 import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
+import 'package:Skolar/features/study_setup/presentation/widgets/upcoming_events_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +37,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
           dashboardDataSourceProvider.overrideWithValue(
             DashboardDummyDataSource(),
           ),
@@ -44,15 +48,13 @@ void main() {
     await _settle(tester);
 
     expect(find.textContaining('Halo'), findsOneWidget);
-    expect(find.text('day streak'), findsWidgets);
+    expect(find.text('days'), findsWidgets);
     expect(find.text('All-Round Development'), findsOneWidget);
 
     // Drag the progress card fully open, then fully closed, exercising the
     // whole 0..1 expansion range (ring resize, bar chart at full width, etc).
-    final cardDrag = find.byWidgetPredicate(
-      (w) => w is GestureDetector && w.onVerticalDragUpdate != null,
-    );
-    expect(cardDrag, findsOneWidget);
+    final closedCard = find.byType(ClosedProgressCard);
+    expect(closedCard, findsOneWidget);
 
     // The collapsed/expanded content trees both stay permanently mounted
     // (`Visibility(maintainState: true)`, see expandable_progress_card.dart)
@@ -70,7 +72,7 @@ void main() {
           .first,
     );
 
-    await tester.drag(cardDrag, const Offset(0, -600));
+    await tester.drag(closedCard, const Offset(0, -600));
     await _settle(tester, ticks: 10);
     expect(find.text('Weekly Progress'), findsOneWidget);
     expect(expandedVisibility().visible, isTrue);
@@ -81,7 +83,81 @@ void main() {
     // the system back gesture/button (PopScope), not a second drag.
     await tester.binding.handlePopRoute();
     await _settle(tester, ticks: 10);
-    expect(expandedVisibility().visible, isFalse);
+    // Closed again: the overlay is offstage and the card in the page shows.
+    expect(find.text('Weekly Progress'), findsNothing);
+    expect(closedCard, findsOneWidget);
+
+    // A tap opens it too.
+    await tester.tap(closedCard);
+    await _settle(tester, ticks: 10);
+    expect(expandedVisibility().visible, isTrue);
+  });
+
+  testWidgets('the closed card scrolls in step with the page', (tester) async {
+    tester.view.physicalSize = const Size(400, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+          dashboardDataSourceProvider.overrideWithValue(
+            DashboardDummyDataSource(),
+          ),
+        ],
+        child: const MaterialApp(home: DashboardPage()),
+      ),
+    );
+    await _settle(tester);
+
+    final card = find.byType(ClosedProgressCard);
+    final neighbour = find.byType(UpcomingEventsTile);
+    final page = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+
+    // One frame per step: the card must not trail its neighbour in the row.
+    for (final offset in [40.0, 90.0, 20.0, 0.0]) {
+      page.jumpTo(offset);
+      await tester.pump();
+      expect(
+        tester.getTopLeft(card).dy,
+        moreOrLessEquals(tester.getTopLeft(neighbour).dy),
+        reason: 'at scroll offset $offset',
+      );
+    }
+  });
+
+  testWidgets('a downward swipe on the closed card is left to the page', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+          dashboardDataSourceProvider.overrideWithValue(
+            DashboardDummyDataSource(),
+          ),
+        ],
+        child: const MaterialApp(home: DashboardPage()),
+      ),
+    );
+    await _settle(tester);
+    final card = find.byType(ClosedProgressCard);
+    final page = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    page.jumpTo(100);
+    await tester.pump();
+
+    await tester.drag(card, const Offset(0, 60));
+    await _settle(tester, ticks: 10);
+
+    expect(page.offset, lessThan(100));
+    expect(find.text('Weekly Progress'), findsNothing);
   });
 
   testWidgets('every debug task-section state renders without throwing', (
@@ -90,6 +166,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
           dashboardDataSourceProvider.overrideWithValue(
             DashboardDummyDataSource(),
           ),
@@ -104,10 +181,8 @@ void main() {
     );
 
     // Fully expand once so the task section is actually built/visible.
-    final cardDrag = find.byWidgetPredicate(
-      (w) => w is GestureDetector && w.onVerticalDragUpdate != null,
-    );
-    await tester.drag(cardDrag, const Offset(0, -600));
+    final closedCard = find.byType(ClosedProgressCard);
+    await tester.drag(closedCard, const Offset(0, -600));
     await _settle(tester, ticks: 10);
 
     for (final state in DebugTaskSectionState.values) {

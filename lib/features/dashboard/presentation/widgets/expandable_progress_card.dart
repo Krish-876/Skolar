@@ -1,7 +1,8 @@
 import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:dotlottie_loader/dotlottie_loader.dart';
-import 'package:flutter/gestures.dart' show VelocityTracker;
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lottie/lottie.dart' as lottie;
@@ -13,6 +14,7 @@ import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart'
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/donut_progress_chart.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_bar_chart.dart';
 
@@ -28,38 +30,163 @@ int _currentStreak(List<DailyCompletion> days) {
   return streak;
 }
 
-/// The collapsed progress card that expands in place to a full-screen view.
+/// Side of the square holding the streak flame.
+const double _streakFlameSize = 68;
+
+/// Side of the flame while the card is collapsed and it sits inside the donut.
+/// Fits the ring's inner space (38 radius - 8 stroke on each side = 60).
+const double _collapsedFlameSize = 44;
+
+/// How the row's width is shared. The streak side holds the flame, so it gets
+/// more than the text-only hours side.
+const int _streakFlex = 3;
+const int _hoursFlex = 2;
+
+/// How far the page behind slides up as the card opens.
+const double kPageShiftWhileExpanding = 16;
+
+/// The open and opening states of the progress card, drawn over the page. The
+/// closed card is [ClosedProgressCard], an ordinary card in the page, so it
+/// scrolls and moves with everything else. This overlay is hidden until that
+/// card is swiped up or tapped, then starts from its exact rect.
 /// This is the one hand-rolled-animation exception in the dashboard rework:
-/// an [AnimationController] driven directly by a [GestureDetector], so the
-/// ring can interpolate continuously with the drag instead of only snapping
-/// on release.
+/// an [AnimationController] driven directly by drag gestures, so the ring can
+/// interpolate continuously with the drag instead of only snapping on release.
 class ExpandableProgressCard extends ConsumerStatefulWidget {
-  /// Key on the fixed placeholder box in the page layout — its measured
-  /// on-screen rect is the card's collapsed geometry.
+  /// Key on the [ClosedProgressCard] in the page: its rect is where this
+  /// overlay opens from and closes to.
   final GlobalKey anchorKey;
 
   /// Notified every frame with the 0..1 expansion progress so the rest of
   /// the page can fade/offset around the card.
   final ValueNotifier<double> expansionProgress;
 
-  /// The scroll controller for the list the anchor placeholder now lives in.
-  /// The collapsed card is an overlay positioned from the anchor's measured
-  /// global rect, not an actual child of that scrollable — without this, its
-  /// rect was only ever measured once (plus on the heatmap week/month
-  /// toggle), so scrolling the page left the overlay stuck in place while
-  /// the anchor it was supposed to track scrolled away underneath it.
-  final ScrollController? scrollController;
-
   const ExpandableProgressCard({
     super.key,
     required this.anchorKey,
     required this.expansionProgress,
-    this.scrollController,
   });
 
   @override
   ConsumerState<ExpandableProgressCard> createState() =>
-      _ExpandableProgressCardState();
+      ExpandableProgressCardState();
+}
+
+/// The closed progress card, laid out in the page like any other card. A
+/// downward swipe scrolls or refreshes the page; an upward one opens it.
+class ClosedProgressCard extends ConsumerWidget {
+  final ValueListenable<double> expansionProgress;
+  final VoidCallback onDragStart;
+  final GestureDragUpdateCallback onDragUpdate;
+  final GestureDragEndCallback onDragEnd;
+  final VoidCallback onTap;
+
+  const ClosedProgressCard({
+    super.key,
+    required this.expansionProgress,
+    required this.onDragStart,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final content = ref
+        .watch(progressStatsProvider)
+        .when(
+          data: (stats) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+            child: Row(
+              children: [
+                DonutProgressChart(
+                  percent: stats.weeklyCompletionRatio,
+                  radius: 38,
+                  lineWidth: 8,
+                  center: StreakFlame(
+                    assetPath: ref.watch(streakFlameAssetProvider),
+                    size: _collapsedFlameSize,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _StreakBadge(
+                    flame: const SizedBox(height: _streakFlameSize),
+                    days: _currentStreak(stats.dailyCompletions),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          loading: () => const Center(
+            child: CircularProgressIndicator(color: AppTheme.accent),
+          ),
+          error: (_, _) => const Center(
+            child: Icon(Icons.error_outline, color: AppTheme.error),
+          ),
+        );
+
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        _UpwardDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<_UpwardDragRecognizer>(
+              _UpwardDragRecognizer.new,
+              (recognizer) => recognizer
+                ..onStart = ((_) => onDragStart())
+                ..onUpdate = onDragUpdate
+                ..onEnd = onDragEnd,
+            ),
+        TapGestureRecognizer:
+            GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              TapGestureRecognizer.new,
+              (recognizer) => recognizer.onTap = onTap,
+            ),
+      },
+      // Hidden, not removed, while the overlay stands in for it: removing it
+      // would end the drag that is opening the overlay.
+      child: ValueListenableBuilder<double>(
+        valueListenable: expansionProgress,
+        builder: (context, progress, child) =>
+            Opacity(opacity: progress == 0 ? 1 : 0, child: child),
+        child: GlassCard(borderRadius: 20, enableBlur: false, child: content),
+      ),
+    );
+  }
+}
+
+/// A vertical drag that gives up if the finger first moves down, leaving that
+/// swipe to the page's scroll view.
+class _UpwardDragRecognizer extends VerticalDragGestureRecognizer {
+  static const double _downwardTolerance = 4;
+
+  double _startY = 0;
+  bool _accepted = false;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _startY = event.position.dy;
+    _accepted = false;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void acceptGesture(int pointer) {
+    _accepted = true;
+    super.acceptGesture(pointer);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (!_accepted &&
+        event is PointerMoveEvent &&
+        event.position.dy - _startY > _downwardTolerance) {
+      resolve(GestureDisposition.rejected);
+      stopTrackingPointer(event.pointer);
+      return;
+    }
+    super.handleEvent(event);
+  }
 }
 
 class _CardAnchors {
@@ -67,7 +194,6 @@ class _CardAnchors {
   final Rect? expandedRing;
   final Rect? collapsedStreak;
   final Rect? expandedStreak;
-  final Rect? collapsedHours;
   final Rect? expandedHours;
 
   const _CardAnchors({
@@ -75,27 +201,19 @@ class _CardAnchors {
     this.expandedRing,
     this.collapsedStreak,
     this.expandedStreak,
-    this.collapsedHours,
     this.expandedHours,
   });
 }
 
-class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
+class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 320),
   )..addListener(() => widget.expansionProgress.value = _controller.value);
 
-  // Holds the page-level anchor's measured rect without going through
-  // State.setState. This rect only ever feeds this overlay's own
-  // `Positioned.fromRect` below — it's never read by `_CardSurface` — but
-  // routing its updates through setState forced the *entire* card (including
-  // the off-screen expanded task list, shimmer, and Lottie animations) to
-  // rebuild on every scroll tick and on every frame of the header's
-  // week/month-toggle remeasure burst, which is exactly the "lag in the
-  // week-month transition" this was causing. A ValueNotifier lets only the
-  // cheap positioning wrapper in `build()` react to it.
+  // The closed card's rect. A ValueNotifier so that measuring it moves the
+  // overlay without rebuilding the card's content.
   final ValueNotifier<Rect?> _collapsedRectNotifier = ValueNotifier(null);
 
   // Holds the measured anchor rects for the ring and stat badges. Held in a
@@ -105,14 +223,6 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   final ValueNotifier<_CardAnchors> _ringAnchorsNotifier = ValueNotifier(
     const _CardAnchors(),
   );
-
-  // How many more animation frames to keep re-measuring the anchor for
-  // after the header's week/month toggle. The heatmap's AnimatedSwitcher
-  // (see StreakStrip) animates its height over ~400ms, which pushes this
-  // card's anchor to a new Y position frame-by-frame — a single one-shot
-  // measure (as done in initState) would leave the collapsed card frozen
-  // at its pre-toggle position while everything below actually moved.
-  int _remeasureFramesLeft = 0;
 
   // The ring is one continuous widget floated above both the collapsed and
   // expanded layouts (see `_CardSurface`) instead of being a separate
@@ -137,7 +247,7 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   final _expandedScrollController = ScrollController();
 
   // Same floating-anchor technique as the ring, applied to the two stat
-  // badges ("day streak" / "this semester"): they used to be two entirely
+  // badges (streak / hours): they used to be two entirely
   // separate widget instances (a vertical pair beside the collapsed ring, a
   // horizontal pair at the top of the expanded view), hard-swapped by the
   // same Visibility toggle as the rest of the content — so, like the ring
@@ -147,8 +257,11 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   // continuously, same as the ring already does.
   final _collapsedStreakAnchorKey = GlobalKey();
   final _expandedStreakAnchorKey = GlobalKey();
-  final _collapsedHoursAnchorKey = GlobalKey();
   final _expandedHoursAnchorKey = GlobalKey();
+
+  // The surface is re-parented whenever the collapsed blur is added or removed;
+  // this keeps the flame playing instead of reloading each time.
+  final _streakFlameKey = GlobalKey();
 
   @override
   void initState() {
@@ -157,11 +270,7 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
       _measure();
       _measureRingAnchors();
     });
-    // The anchor now scrolls with the page, so its global rect changes on
-    // every scroll tick — re-measure continuously rather than only once.
-    widget.scrollController?.addListener(_measure);
-    // Same reasoning as `scrollController` above, but for the expanded
-    // view's own internal scroll (see `_expandedScrollController`'s doc).
+    // The expanded view scrolls on its own (see `_expandedScrollController`).
     _expandedScrollController.addListener(_measureRingAnchors);
   }
 
@@ -181,7 +290,6 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
     final expandedRing = readAnchor(_expandedRingAnchorKey);
     final collapsedStreak = readAnchor(_collapsedStreakAnchorKey);
     final expandedStreak = readAnchor(_expandedStreakAnchorKey);
-    final collapsedHours = readAnchor(_collapsedHoursAnchorKey);
     final expandedHours = readAnchor(_expandedHoursAnchorKey);
 
     final current = _ringAnchorsNotifier.value;
@@ -191,7 +299,6 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
         differs(expandedRing, current.expandedRing) ||
         differs(collapsedStreak, current.collapsedStreak) ||
         differs(expandedStreak, current.expandedStreak) ||
-        differs(collapsedHours, current.collapsedHours) ||
         differs(expandedHours, current.expandedHours);
     if (!changed) return;
 
@@ -200,7 +307,6 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
       expandedRing: expandedRing ?? current.expandedRing,
       collapsedStreak: collapsedStreak ?? current.collapsedStreak,
       expandedStreak: expandedStreak ?? current.expandedStreak,
-      collapsedHours: collapsedHours ?? current.collapsedHours,
       expandedHours: expandedHours ?? current.expandedHours,
     );
   }
@@ -209,45 +315,37 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
     final box =
         widget.anchorKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize || !mounted) return;
-    final rect = box.localToGlobal(Offset.zero) & box.size;
+    // The page is shifted up while the card is open; undo that so the card
+    // closes onto where the closed card will be.
+    final rect = (box.localToGlobal(Offset.zero) & box.size).shift(
+      Offset(0, kPageShiftWhileExpanding * _controller.value),
+    );
     if (rect != _collapsedRectNotifier.value) {
       _collapsedRectNotifier.value = rect;
     }
   }
 
-  void _scheduleRemeasureBurst() {
-    // ~30 frames at 60fps covers the header's ~400ms resize with margin.
-    _remeasureFramesLeft = 30;
-    _remeasureNextFrame();
-  }
-
-  void _remeasureNextFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _measure();
-      _measureRingAnchors();
-      _remeasureFramesLeft--;
-      if (_remeasureFramesLeft > 0) _remeasureNextFrame();
-    });
-  }
-
-  @override
-  void didUpdateWidget(ExpandableProgressCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.scrollController != widget.scrollController) {
-      oldWidget.scrollController?.removeListener(_measure);
-      widget.scrollController?.addListener(_measure);
-    }
-  }
-
   @override
   void dispose() {
-    widget.scrollController?.removeListener(_measure);
     _expandedScrollController.dispose();
     _collapsedRectNotifier.dispose();
     _ringAnchorsNotifier.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Call when a drag starts on the closed card.
+  void startDrag() => _measure();
+
+  void dragUpdate(DragUpdateDetails details) =>
+      _onDragUpdate(details, MediaQuery.sizeOf(context).height);
+
+  void dragEnd(DragEndDetails details) => _onDragEnd(details);
+
+  /// Call when the closed card is tapped.
+  void open() {
+    _measure();
+    _expand();
   }
 
   // Same divisor regardless of drag direction — the whole point is that
@@ -321,6 +419,7 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   static const double _defaultProgressPerSecond = 3.0;
 
   void _collapse() {
+    _measure();
     final distance = _controller.value;
     _controller.animateTo(
       0.0,
@@ -348,39 +447,10 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
 
   @override
   Widget build(BuildContext context) {
-    // The heatmap's week/month toggle resizes the header above this card's
-    // anchor, so its collapsed position needs re-measuring across that
-    // transition, not just once at mount.
-    ref.listen<StreakViewMode>(streakViewModeProvider, (previous, next) {
-      if (previous != next) _scheduleRemeasureBurst();
-    });
-    // Same reasoning, for the "All-Round Development" card's details
-    // AnimatedSize toggle: that resize can shift the anchor's on-screen
-    // position (e.g. via the scrollable correcting its offset once the
-    // content below shrinks), but only once, or at a moment the scroll
-    // listener's single `_measure()` catches a stale mid-animation frame —
-    // not continuously across the whole ~380ms resize the way a drag does.
-    // Without this, toggling "Hide Details" left the collapsed card frozen
-    // at its pre-toggle position until an unrelated scroll gesture forced a
-    // fresh measure.
-    ref.listen<bool>(developmentDetailsOpenProvider, (previous, next) {
-      if (previous != next) _scheduleRemeasureBurst();
-    });
-    // `StreakStrip` shows a short `SizedBox(height: 28)` placeholder while
-    // `progressStatsProvider` is still loading, then swaps in the real,
-    // much-taller week/month view once it resolves — growing the header by
-    // the same "resize after the anchor's one-shot initState measure" class
-    // of bug the two listeners above already guard against. Without this,
-    // the very first `_measure()` (scheduled once in `initState`, before this
-    // provider's artificial network delay resolves) permanently captured the
-    // anchor's *loading-placeholder* position, leaving the collapsed card's
-    // overlay stuck overlapping the header's real content for the entire
-    // session unless some unrelated scroll/toggle happened to fix it.
-    ref.listen<AsyncValue<ProgressStats>>(progressStatsProvider, (
-      previous,
-      next,
-    ) {
-      if (previous != next) _scheduleRemeasureBurst();
+    // Measure once the stats are in, so the ring's anchors are ready before
+    // the first swipe.
+    ref.listen<AsyncValue<ProgressStats>>(progressStatsProvider, (_, _) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
     });
 
     final screenSize = MediaQuery.sizeOf(context);
@@ -431,10 +501,9 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
           expandedStreakAnchorKey: _expandedStreakAnchorKey,
           collapsedStreakRect: anchors.collapsedStreak,
           expandedStreakRect: anchors.expandedStreak,
-          collapsedHoursAnchorKey: _collapsedHoursAnchorKey,
           expandedHoursAnchorKey: _expandedHoursAnchorKey,
-          collapsedHoursRect: anchors.collapsedHours,
           expandedHoursRect: anchors.expandedHours,
+          streakFlameKey: _streakFlameKey,
         );
       },
     );
@@ -454,57 +523,59 @@ class _ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
         final rect = Rect.lerp(collapsedRect, fullRect, _controller.value)!;
         return Positioned.fromRect(
           rect: rect,
-          child: PopScope(
-            // While the card is expanded it covers the whole screen, so the
-            // system/hardware back gesture must collapse it first — without
-            // this the only way back was the vertical drag, with no
-            // fallback for a user who doesn't discover that gesture (the
-            // focus timer screen's AMOLED view has the same expanded-over-
-            // the-dashboard shape and handles its own back button the same
-            // way, via its own PopScope).
-            canPop: _controller.value == 0.0,
-            onPopInvokedWithResult: (didPop, result) {
-              if (!didPop) _collapse();
-            },
-            child: GestureDetector(
-              // Claims vertical drags whenever the card isn't fully
-              // expanded — regardless of the underlying page's scroll
-              // position. This overlay and the page's `CustomScrollView`
-              // are siblings (see `dashboard_page.dart`'s `Stack`), not
-              // ancestor/descendant, and this card paints on top of it —
-              // Flutter's hit-testing walks a `Stack`'s children topmost
-              // first and stops at whichever one claims the hit, so with
-              // `HitTestBehavior.opaque` here, a touch inside the card's
-              // (collapsed) bounds never even reaches the scroll view
-              // underneath. There's no gesture-arena race to win; the card
-              // simply is the only thing hit-tested at that point, so its
-              // drag always takes priority there, however far the page has
-              // been scrolled. A touch outside the card's small collapsed
-              // rect was never part of this hit-test region to begin with,
-              // so the page scrolls completely normally everywhere else.
-              //
-              // A previous version of this gated the *start* of a drag on
-              // the page already being scrolled to the top, specifically so
-              // a scroll gesture that happened to start over the collapsed
-              // card could fall through to the page instead of popping the
-              // card open. That's an intentional trade-off this reverses:
-              // a touch that starts on the card now always controls the
-              // card, never the page underneath it, at any scroll position.
-              //
-              // Once fully expanded (`_controller.value == 1.0`) this still
-              // defers entirely so the expanded view's own scroll view is
-              // reachable (collapsing from there goes through
-              // `_ExpandedContent`'s own pull-to-collapse `Listener`
-              // instead — see that class).
-              behavior: _controller.value < 1.0
-                  ? HitTestBehavior.opaque
-                  : HitTestBehavior.deferToChild,
-              onVerticalDragUpdate: _controller.value < 1.0
-                  ? (d) => _onDragUpdate(d, screenSize.height)
-                  : null,
-              onVerticalDragEnd: _controller.value < 1.0 ? _onDragEnd : null,
-              onTap: _controller.value == 0.0 ? _expand : null,
-              child: child,
+          child: Offstage(
+            offstage: _controller.value == 0.0,
+            child: PopScope(
+              // While the card is expanded it covers the whole screen, so the
+              // system/hardware back gesture must collapse it first — without
+              // this the only way back was the vertical drag, with no
+              // fallback for a user who doesn't discover that gesture (the
+              // focus timer screen's AMOLED view has the same expanded-over-
+              // the-dashboard shape and handles its own back button the same
+              // way, via its own PopScope).
+              canPop: _controller.value == 0.0,
+              onPopInvokedWithResult: (didPop, result) {
+                if (!didPop) _collapse();
+              },
+              child: GestureDetector(
+                // Claims vertical drags whenever the card isn't fully
+                // expanded — regardless of the underlying page's scroll
+                // position. This overlay and the page's `CustomScrollView`
+                // are siblings (see `dashboard_page.dart`'s `Stack`), not
+                // ancestor/descendant, and this card paints on top of it —
+                // Flutter's hit-testing walks a `Stack`'s children topmost
+                // first and stops at whichever one claims the hit, so with
+                // `HitTestBehavior.opaque` here, a touch inside the card's
+                // (collapsed) bounds never even reaches the scroll view
+                // underneath. There's no gesture-arena race to win; the card
+                // simply is the only thing hit-tested at that point, so its
+                // drag always takes priority there, however far the page has
+                // been scrolled. A touch outside the card's small collapsed
+                // rect was never part of this hit-test region to begin with,
+                // so the page scrolls completely normally everywhere else.
+                //
+                // A previous version of this gated the *start* of a drag on
+                // the page already being scrolled to the top, specifically so
+                // a scroll gesture that happened to start over the collapsed
+                // card could fall through to the page instead of popping the
+                // card open. That's an intentional trade-off this reverses:
+                // a touch that starts on the card now always controls the
+                // card, never the page underneath it, at any scroll position.
+                //
+                // Once fully expanded (`_controller.value == 1.0`) this still
+                // defers entirely so the expanded view's own scroll view is
+                // reachable (collapsing from there goes through
+                // `_ExpandedContent`'s own pull-to-collapse `Listener`
+                // instead — see that class).
+                behavior: _controller.value < 1.0
+                    ? HitTestBehavior.opaque
+                    : HitTestBehavior.deferToChild,
+                onVerticalDragUpdate: _controller.value < 1.0
+                    ? (d) => _onDragUpdate(d, screenSize.height)
+                    : null,
+                onVerticalDragEnd: _controller.value < 1.0 ? _onDragEnd : null,
+                child: child,
+              ),
             ),
           ),
         );
@@ -528,10 +599,9 @@ class _CardSurface extends ConsumerWidget {
   final GlobalKey expandedStreakAnchorKey;
   final Rect? collapsedStreakRect;
   final Rect? expandedStreakRect;
-  final GlobalKey collapsedHoursAnchorKey;
   final GlobalKey expandedHoursAnchorKey;
-  final Rect? collapsedHoursRect;
   final Rect? expandedHoursRect;
+  final GlobalKey streakFlameKey;
 
   const _CardSurface({
     required this.progress,
@@ -548,10 +618,9 @@ class _CardSurface extends ConsumerWidget {
     required this.expandedStreakAnchorKey,
     required this.collapsedStreakRect,
     required this.expandedStreakRect,
-    required this.collapsedHoursAnchorKey,
     required this.expandedHoursAnchorKey,
-    required this.collapsedHoursRect,
     required this.expandedHoursRect,
+    required this.streakFlameKey,
   });
 
   @override
@@ -566,11 +635,22 @@ class _CardSurface extends ConsumerWidget {
       expandedStreakRect,
       progress,
     );
-    final hoursRect = Rect.lerp(
-      collapsedHoursRect,
-      expandedHoursRect,
+
+    final flameSize = lerpDouble(
+      _collapsedFlameSize,
+      _streakFlameSize,
       progress,
-    );
+    )!;
+    final flameCenter = ringRect == null || expandedStreakRect == null
+        ? null
+        : Offset.lerp(
+            ringRect.center,
+            Offset(
+              expandedStreakRect!.left + _streakFlameSize / 2,
+              expandedStreakRect!.center.dy,
+            ),
+            progress,
+          );
 
     // Glassmorphic only while the card is fully at rest, collapsed (same
     // blurred, whitish-translucent-edge treatment as `GlassCard` elsewhere on
@@ -581,7 +661,7 @@ class _CardSurface extends ConsumerWidget {
     // during the drag instead of a clean static-vs-moving state change.
     final isStatic = progress <= 0.0;
     final glassColor = isStatic
-        ? AppTheme.white.withValues(alpha: 0.06)
+        ? AppTheme.white.withValues(alpha: 0.03)
         : AppTheme.pureBlack;
 
     // `BackdropFilter` forces a compositing saveLayer every frame it's in
@@ -597,7 +677,7 @@ class _CardSurface extends ConsumerWidget {
         borderRadius: BorderRadius.circular(cornerRadius),
         border: isStatic
             ? Border.all(
-                color: AppTheme.white.withValues(alpha: 0.14),
+                color: AppTheme.white.withValues(alpha: 0.08),
                 width: 1.2,
               )
             : null,
@@ -631,7 +711,6 @@ class _CardSurface extends ConsumerWidget {
                 radius: radius,
                 ringAnchorKey: collapsedRingAnchorKey,
                 streakAnchorKey: collapsedStreakAnchorKey,
-                hoursAnchorKey: collapsedHoursAnchorKey,
               ),
             ),
             Visibility(
@@ -756,6 +835,22 @@ class _CardSurface extends ConsumerWidget {
                   ),
                 ),
               ),
+            // The streak flame floats on its own: inside the donut while the
+            // card is collapsed, gliding to its slot in the streak badge as
+            // the card opens (the badge's flame slot below grows to match),
+            // so at the end it sits exactly where it always did.
+            if (flameCenter != null)
+              Positioned(
+                left: flameCenter.dx - flameSize / 2,
+                top: flameCenter.dy - flameSize / 2,
+                child: IgnorePointer(
+                  child: StreakFlame(
+                    key: streakFlameKey,
+                    assetPath: ref.watch(streakFlameAssetProvider),
+                    size: flameSize,
+                  ),
+                ),
+              ),
             // The two stat badges — same floating technique as the ring
             // just above: one real instance each, gliding between its
             // collapsed and expanded anchor points instead of being torn
@@ -764,25 +859,29 @@ class _CardSurface extends ConsumerWidget {
               Positioned.fromRect(
                 rect: streakRect,
                 child: IgnorePointer(
-                  child: _StatBadge(
-                    icon: Icons.local_fire_department_rounded,
-                    iconColor: AppTheme.accent,
-                    value: '${_currentStreak(stats.dailyCompletions)}',
-                    label: 'day streak',
+                  child: _StreakBadge(
+                    flame: SizedBox(
+                      width: lerpDouble(0, _streakFlameSize, progress),
+                      height: _streakFlameSize,
+                    ),
+                    days: _currentStreak(stats.dailyCompletions),
                   ),
                 ),
               ),
-            if (hoursRect != null)
+            // Hours only appear in the open card, so they fade in at their
+            // expanded slot.
+            if (expandedHoursRect != null)
               Positioned.fromRect(
-                rect: hoursRect,
+                rect: expandedHoursRect!,
                 child: IgnorePointer(
-                  child: _StatBadge(
-                    icon: Icons.schedule_rounded,
-                    iconColor: AppTheme.chartInProgress,
-                    value: '${stats.hoursThisWeek.toStringAsFixed(1)}h',
-                    label: 'this week',
-                    secondaryLabel:
-                        '${stats.hoursThisSemester.toStringAsFixed(1)}h sem',
+                  child: Opacity(
+                    opacity: ((progress - 0.06) / 0.3).clamp(0.0, 1.0),
+                    child: _StatBadge(
+                      value: '${stats.hoursThisWeek.toStringAsFixed(1)}h',
+                      label: 'this week',
+                      secondaryLabel:
+                          '${stats.hoursThisSemester.toStringAsFixed(1)}h sem',
+                    ),
                   ),
                 ),
               ),
@@ -816,80 +915,39 @@ class _CardSurface extends ConsumerWidget {
   }
 }
 
+/// The closed card: the ring (with the flame inside it) and the day count.
 class _CollapsedContent extends StatelessWidget {
   final ProgressStats stats;
   final double radius;
   final Key ringAnchorKey;
   final Key streakAnchorKey;
-  final Key hoursAnchorKey;
 
   const _CollapsedContent({
     required this.stats,
     required this.radius,
     required this.ringAnchorKey,
     required this.streakAnchorKey,
-    required this.hoursAnchorKey,
   });
 
   @override
   Widget build(BuildContext context) {
     final diameter = radius * 2;
     return Padding(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // Reserves the ring's footprint in this layout — the real ring is
-          // drawn once, by `_CardSurface`, floating above both layouts, now
-          // carrying its own centered readout (see `_CardSurface`) instead
-          // of duplicating that number in this text column.
+          // Reserves the ring's footprint; `_CardSurface` draws the real one.
           SizedBox(key: ringAnchorKey, width: diameter, height: diameter),
-          const SizedBox(width: 16),
-          // Side-by-side, matching `_ExpandedContent`'s own badge pair —
-          // was a vertical Column stacking both badges into half of the
-          // collapsed ring's 76px height each, which is why they read as
-          // small: a fixed-size badge squeezed to fit a half-height budget
-          // looks equally small once expanded too, since its *position*
-          // changes but its *intrinsic size* never did. Laid out
-          // side-by-side instead, each badge gets the row's full height to
-          // size itself against — see `_StatBadge` for the bigger layout
-          // that room now allows.
+          const SizedBox(width: 10),
+          // Likewise for the day count.
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // These reserve the badges' footprint only — the real
-                // badges are drawn once, by `_CardSurface`, floating above
-                // both layouts (see the streak/hours anchor comment on
-                // `_ExpandableProgressCardState`).
-                Expanded(
-                  child: Opacity(
-                    key: streakAnchorKey,
-                    opacity: 0,
-                    child: _StatBadge(
-                      icon: Icons.local_fire_department_rounded,
-                      iconColor: AppTheme.accent,
-                      value: '${_currentStreak(stats.dailyCompletions)}',
-                      label: 'day streak',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Opacity(
-                    key: hoursAnchorKey,
-                    opacity: 0,
-                    child: _StatBadge(
-                      icon: Icons.schedule_rounded,
-                      iconColor: AppTheme.chartInProgress,
-                      value: '${stats.hoursThisWeek.toStringAsFixed(1)}h',
-                      label: 'this week',
-                      secondaryLabel:
-                          '${stats.hoursThisSemester.toStringAsFixed(1)}h sem',
-                    ),
-                  ),
-                ),
-              ],
+            child: Opacity(
+              key: streakAnchorKey,
+              opacity: 0,
+              child: _StreakBadge(
+                flame: const SizedBox(height: _streakFlameSize),
+                days: _currentStreak(stats.dailyCompletions),
+              ),
             ),
           ),
         ],
@@ -1146,26 +1204,27 @@ class _ExpandedContentState extends State<_ExpandedContent> {
                               // ever gets a chance to shrink once it's actually
                               // given a bound.
                               Expanded(
+                                flex: _streakFlex,
                                 child: Opacity(
                                   key: widget.streakAnchorKey,
                                   opacity: 0,
-                                  child: _StatBadge(
-                                    icon: Icons.local_fire_department_rounded,
-                                    iconColor: AppTheme.accent,
-                                    value:
-                                        '${_currentStreak(stats.dailyCompletions)}',
-                                    label: 'day streak',
+                                  child: _StreakBadge(
+                                    flame: const SizedBox.square(
+                                      dimension: _streakFlameSize,
+                                    ),
+                                    days: _currentStreak(
+                                      stats.dailyCompletions,
+                                    ),
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 24),
                               Expanded(
+                                flex: _hoursFlex,
                                 child: Opacity(
                                   key: widget.hoursAnchorKey,
                                   opacity: 0,
                                   child: _StatBadge(
-                                    icon: Icons.schedule_rounded,
-                                    iconColor: AppTheme.chartInProgress,
                                     value:
                                         '${stats.hoursThisWeek.toStringAsFixed(1)}h',
                                     label: 'this week',
@@ -1379,68 +1438,76 @@ class _TodaysTasks extends ConsumerWidget {
   }
 }
 
-/// Compact stat pair, e.g. "🔥 3  day streak" — used beside the ring in both
-/// the collapsed and expanded layouts. The icon+value row is what overflowed
-/// for "this semester": that value ("132.5h") is longer than the streak's
-/// bare number, and the 36px icon circle plus its gap ate into the same
-/// narrow half-width slot a longer string already needed. [showIcon] drops
-/// the icon entirely and centers the value on its own line (label centered
-/// beneath it) instead, freeing that width rather than shrinking the text
-/// further via ellipsis.
+/// The streak flame with the day count beside it and "days" under the count.
+/// Used beside the ring in both the collapsed and expanded layouts.
+class _StreakBadge extends StatelessWidget {
+  final Widget flame;
+  final int days;
+
+  const _StreakBadge({required this.flame, required this.days});
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.0,
+      child: Row(
+        children: [
+          flame,
+          const SizedBox(width: 4),
+          // Shrinks on a narrow screen instead of overflowing.
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$days',
+                    style: const TextStyle(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.textPrimary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 30,
+                    ),
+                  ),
+                  const Text(
+                    'days',
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Text-only stat: a value with its label, and optionally a second line, below.
 class _StatBadge extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
   final String value;
   final String label;
-  final String? secondaryLabel;
+  final String secondaryLabel;
 
   const _StatBadge({
-    required this.icon,
-    required this.iconColor,
     required this.value,
     required this.label,
-    this.secondaryLabel,
+    required this.secondaryLabel,
   });
 
   @override
   Widget build(BuildContext context) {
-    final valueText = Text(
-      value,
+    Text line(String text, TextStyle style) => Text(
+      text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      textAlign: TextAlign.start,
-      style: TextStyle(
-        fontFamily: 'GoogleSans',
-        color: AppTheme.textPrimary,
-        fontWeight: FontWeight.w700,
-        fontSize: 20,
-      ),
+      style: style.copyWith(fontFamily: 'GoogleSans'),
     );
-    final labelText = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      textAlign: TextAlign.start,
-      style: TextStyle(
-        fontFamily: 'GoogleSans',
-        color: AppTheme.textSecondary,
-        fontSize: 12,
-      ),
-    );
-    final secondaryText = secondaryLabel != null
-        ? Text(
-            secondaryLabel!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.start,
-            style: TextStyle(
-              fontFamily: 'GoogleSans',
-              color: AppTheme.textSecondary.withValues(alpha: 0.8),
-              fontSize: 10,
-              fontWeight: FontWeight.w500,
-            ),
-          )
-        : null;
 
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.0,
@@ -1449,29 +1516,28 @@ class _StatBadge extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: iconColor.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                alignment: Alignment.center,
-                child: Icon(icon, size: 18, color: iconColor),
-              ),
-              const SizedBox(width: 10),
-              Flexible(child: valueText),
-            ],
+          line(
+            value,
+            const TextStyle(
+              color: AppTheme.textPrimary,
+              fontWeight: FontWeight.w700,
+              fontSize: 20,
+            ),
           ),
           const SizedBox(height: 2),
-          labelText,
-          if (secondaryText != null) ...[
-            const SizedBox(height: 1),
-            secondaryText,
-          ],
+          line(
+            label,
+            const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+          ),
+          const SizedBox(height: 1),
+          line(
+            secondaryLabel,
+            TextStyle(
+              color: AppTheme.textSecondary.withValues(alpha: 0.8),
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ],
       ),
     );

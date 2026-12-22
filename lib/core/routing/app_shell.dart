@@ -9,6 +9,13 @@ import 'package:Skolar/core/theme/app_theme.dart';
 /// Can be toggled to false during active immersive sessions (e.g. running focus timer).
 final dockVisibilityProvider = StateProvider<bool>((ref) => true);
 
+const double _dockHeight = 64;
+const double _dockBottomGap = 12;
+
+/// Height the floating navigation dock covers at the bottom of the screen, not
+/// counting the system's own bottom inset.
+const double kDockInset = _dockHeight + _dockBottomGap;
+
 class AppShell extends ConsumerStatefulWidget {
   final StatefulNavigationShell navigationShell;
 
@@ -98,9 +105,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                   child: SafeArea(
                     top: false,
                     child: Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.only(bottom: _dockBottomGap),
                       child: Container(
-                        height: 64,
+                        height: _dockHeight,
                         margin: const EdgeInsets.symmetric(horizontal: 18),
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         decoration: BoxDecoration(

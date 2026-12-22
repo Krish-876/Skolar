@@ -136,16 +136,27 @@ class _Progress extends StatelessWidget {
       );
     }
 
+    // A rest day shows no time, even if a session was done.
+    if (target == 0) {
+      return Center(
+        child: Text(
+          'Rest day!',
+          semanticsLabel: "Today's focus: rest day",
+          style: _detailStyle.copyWith(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+    }
+
     final goal = formatMinutes(target);
-    final reached = target > 0 && completedSeconds >= target * 60;
+    final reached = completedSeconds >= target * 60;
     final String first;
     String? second;
     var status = '';
-    if (target == 0) {
-      first = 'Rest day';
-      status = ', rest day';
-      if (completedSeconds > 0) second = '$done completed';
-    } else if (reached) {
+    if (reached) {
       first = 'Goal reached';
       status = ', goal reached';
       final extra = completedSeconds - target * 60;
@@ -170,16 +181,14 @@ class _Progress extends StatelessWidget {
               if (second != null) Text(second, style: _detailStyle),
             ],
           ),
-          if (target > 0) ...[
-            const SizedBox(height: AppTheme.sm),
-            LinearProgressIndicator(
-              value: (completedSeconds / (target * 60)).clamp(0.0, 1.0),
-              minHeight: 6,
-              color: AppTheme.accentPurple,
-              backgroundColor: AppTheme.surfaceLight,
-              borderRadius: BorderRadius.circular(AppTheme.radiusSm),
-            ),
-          ],
+          const SizedBox(height: AppTheme.sm),
+          LinearProgressIndicator(
+            value: (completedSeconds / (target * 60)).clamp(0.0, 1.0),
+            minHeight: 6,
+            color: AppTheme.white,
+            backgroundColor: AppTheme.surfaceLight,
+            borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+          ),
         ],
       ),
     );
