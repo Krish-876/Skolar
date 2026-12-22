@@ -89,3 +89,19 @@ def test_dotenv_file_applies_when_env_var_unset(monkeypatch, tmp_path, module):
     _use_dotenv(monkeypatch, _write_dotenv(tmp_path, "production"))
     monkeypatch.delenv("ENV", raising=False)
     assert _statuses(module) == [404, 404, 404]
+
+
+@pytest.mark.parametrize("value", ["1", "true", "t", "yes", "y", "TRUE", "Yes"])
+def test_dotenv_disabled_values_skip_the_file(monkeypatch, tmp_path, value):
+    _use_dotenv(monkeypatch, _write_dotenv(tmp_path, "production"))
+    monkeypatch.delenv("ENV", raising=False)
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", value)
+    assert not http.is_production()
+
+
+@pytest.mark.parametrize("value", ["", "0", "false", "no", "n", "off", "on", " 1"])
+def test_other_values_leave_dotenv_enabled(monkeypatch, tmp_path, value):
+    _use_dotenv(monkeypatch, _write_dotenv(tmp_path, "production"))
+    monkeypatch.delenv("ENV", raising=False)
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", value)
+    assert http.is_production()

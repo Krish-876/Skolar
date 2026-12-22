@@ -35,7 +35,7 @@ Skolar has three parts:
 
 - Never run `supabase db push`. Migrations go straight to production; there is no preview DB (`.github/PULL_REQUEST_TEMPLATE.md`).
 - Never edit an existing migration file.
-- Never commit `.env` (it holds a **secret-type** Supabase key plus LLM keys) or anything in `backend/bench/.cache/` or `backend/bench/results/raw/`.
+- Never commit `backend/.env` (it holds a **secret-type** Supabase key plus LLM keys; Flutter must never package them) or anything in `backend/bench/.cache/` or `backend/bench/results/raw/`.
 - Never run `RUN_NOVA_E2E=1` tests, `backend/tests/test_rls.py`, or `backend/tests/test_subject_match_log_rls.py` without explicit owner approval. They make real writes and billed Groq calls.
 - Don't run bench sweeps without `--estimate` first.
 
@@ -44,7 +44,7 @@ Skolar has three parts:
 - The Nova API is mostly unauthenticated and does IDOR by path `user_id` (§5.6).
 - `nova_why_log` inserts always fail (§10 #2).
 - Confirming a `situation_flag` proposal will fail (§10 #3).
-- `.env` (with the secret key) is bundled into the Flutter app (§10 #1).
+- App builds made while `.env` was a Flutter asset contain the secret key; rotate it (§10 #1).
 
 ---
 
@@ -81,7 +81,7 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
                          │ dashboard ──► DashboardDummyDataSource (no I/O)                              │  │
                          └──────────────────────────────────────────────────────────────────────────────┘  │
                                                                                                            ▼
- ┌─────────── backend/ (each loads repo-root .env; SUPABASE_KEY is a secret-type key → bypasses RLS) ──┐  ┌──────────────┐
+ ┌─────────── backend/ (each loads backend/.env;  SUPABASE_KEY is a secret-type key → bypasses RLS) ──┐  ┌──────────────┐
  │ nova/api  :8080  chat·facts·reasoning·proposals (no auth) · subjects (bearer) ──► Groq (+Cerebras/   │─►│  Supabase    │
  │                   OpenRouter shadow)                                                                 │  │  Postgres+RLS│
  │ app       :8001  /nova/trigger/check (bearer) ──rpc get_nova_triggers─────────────────────────────── │─►│  Auth        │
@@ -102,7 +102,7 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
   - `D:/Projects/Skolar/.claude/worktrees/dreamy-beaming-peacock` on branch `worktree-dreamy-beaming-peacock` (fully merged).
   - `D:/Projects/Skolar-tasks-schema` on branch `feat/dashboard-activity-log`.
 - Notable ignored local artifacts:
-  - `.env`: var names `GROQ_API_KEY`, `GROQ_API_KEY_2`, `SUPABASE_URL`, `SUPABASE_KEY`, `OPENROUTER_API_KEY`, `CEREBRAS_API_KEY`.
+  - `backend/.env` (the only place for server keys): var names `GROQ_API_KEY`, `GROQ_API_KEY_2`, `SUPABASE_URL`, `SUPABASE_KEY`, `OPENROUTER_API_KEY`, `CEREBRAS_API_KEY`.
   - `backend/venv` (Python 3.14.2).
   - `backend/bench/.cache/` (2,412 cached Groq responses plus `.npy` embeddings).
   - `backend/bench/results/raw/` (12 result files).
@@ -228,8 +228,8 @@ Skolar is a college exam-prep app for BITS Pilani (VERIFIED from its README and 
 
 | Piece | Command | Env vars (names only) |
 |---|---|---|
-| Flutter | `flutter pub get && dart run build_runner build --delete-conflicting-outputs && flutter run` (Flutter 3.44.0 stable, matching CI) | None read at runtime. Supabase URL/key are **hardcoded** in `lib/main.dart:19-22`. `--dart-define=ENVIRONMENT` is read by `Environment.currentEnvironment()` but Nova chat ignores it (`nova_chat_remote_datasource.dart:55`). The repo-root `.env` is listed as a Flutter asset (`pubspec.yaml` flutter.assets), so it **must exist** for builds (CI creates an empty one). |
-| pyq/rag | `cd backend && pip install -r requirements.txt && uvicorn pyq.rag.main:app --reload --port 8090` | `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`, optional `GROQ_TPM_LIMIT`, `GROQ_COMPLETION_TOKENS_ESTIMATE`, `GROQ_MAX_WORKERS`. `load_dotenv()` runs at import (`backend/pyq/rag/__init__.py:8-10`) |
+| Flutter | `flutter pub get && dart run build_runner build --delete-conflicting-outputs && flutter run` (Flutter 3.44.0 stable, matching CI) | None read at runtime. Supabase URL/key are **hardcoded** in `lib/main.dart:19-22`. `--dart-define=ENVIRONMENT` is read by `Environment.currentEnvironment()` but Nova chat ignores it (`nova_chat_remote_datasource.dart:55`). The app needs no `.env` and must never package one: server keys live only in `backend/.env`. |
+| pyq/rag | `cd backend && pip install -r requirements.txt && uvicorn pyq.rag.main:app --reload --port 8090` | `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`, optional `GROQ_TPM_LIMIT`, `GROQ_COMPLETION_TOKENS_ESTIMATE`, `GROQ_MAX_WORKERS`. `load_dotenv()` runs at import and finds `backend/.env` (`backend/pyq/rag/__init__.py:8-10`) |
 | Nova API | `cd backend && pip install -r nova/requirements.txt && uvicorn nova.api.main:app --reload --port 8080` (add `--host 0.0.0.0` for a device; NOVA.md suggests `adb reverse`) | `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY`, optional `GROQ_API_KEY_2`, `CEREBRAS_API_KEY`, `OPENROUTER_API_KEY` (`backend/nova/services/clients.py:16-64`) |
 | Trigger-check | `cd backend && uvicorn app.main:app --reload --port 8001` | `SUPABASE_URL`, `SUPABASE_KEY` (`backend/app/dependencies.py:10-14`) |
 | Nova CLI | `cd backend && python -m nova <user_id>` | as Nova API (**crashes after the first answer**, §10 #6) |
@@ -401,8 +401,8 @@ Run `npx supabase migration list` (read-only) to confirm the current state.
 
 ### 5.8 Security summary
 
-- **Unauthenticated + IDOR:** all Nova chat/facts/reasoning/proposals routes (§5.2), and all pyq/rag routes. Every service uses `SUPABASE_KEY`, which in the local `.env` is a **secret-type key** that bypasses RLS (checked by prefix only).
-- **Secret exposure:** `.env` is a Flutter asset (`pubspec.yaml` assets list includes `- .env`), so the secret Supabase key and Groq keys are packaged into app builds (issue #61, still open). `flutter_dotenv` is a dependency but unused in `lib/`.
+- **Unauthenticated + IDOR:** all Nova chat/facts/reasoning/proposals routes (§5.2), and all pyq/rag routes. Every service uses `SUPABASE_KEY`, which in the local `backend/.env` is a **secret-type key** that bypasses RLS (checked by prefix only).
+- **Secret exposure:** `.env` used to be a Flutter asset, so earlier app builds contain the secret Supabase key and Groq keys (issue #61). The asset and the unused `flutter_dotenv` dependency are removed and CI blocks both `.env` routes, but the keys still need rotating. Server keys live only in `backend/.env`; Flutter must never package them.
 - Tracebacks returned to clients (Nova `main.py:14-21`); exception strings returned in 500s (chat/reasoning routers).
 - CORS `*` on Nova and rag.
 - RLS debt:
@@ -469,8 +469,8 @@ CA = Clean Architecture (domain/data/presentation).
 | focus_session | Pomodoro timer, PiP, notifications, tutorial | **not CA** (controllers/services/widgets) | local only (SharedPreferences for tutorial flag) | `/focus-session` |
 | nova_chat | chat, quizzes, flashcards, plan card, proposal cards | full | Dio → Nova :8080, **no bearer** | `/nova-chat` |
 | feed | published tests + votes | full | Supabase `published_tests`, `post_votes`, RPC `handle_vote`; local `assets/data/feed.json` source exists | `/feed` |
-| mock_tests | MCQ blitz / written practice | full | Supabase `questions` + HTTP `http://localhost:8090` (`mock_test_datasource.dart:35`) | `/mock-tests` |
-| exam_prediction_with_bank | question bank browser | flat folder, layered by filename | HTTP `http://localhost:8090` (`exam_prediction_datasource.dart:42`) | `/exam-prediction` |
+| mock_tests | MCQ blitz / written practice | full | Supabase `questions` + HTTP `http://localhost:8090` (`Environment.pyqApiBaseUrl`, `mock_test_datasource.dart`) | `/mock-tests` |
+| exam_prediction_with_bank | question bank browser | flat folder, layered by filename | HTTP `http://localhost:8090` (`Environment.pyqApiBaseUrl`, `exam_prediction_datasource.dart`) | `/exam-prediction` |
 | profile | profile page | domain/data **unused scaffold** (issue #50); page queries Supabase from providers | Supabase direct | `/profile` |
 | analytics | analytics page | scaffold | `assets/data/analytics.json`; provider file is 1 line | `/analytics` |
 | colleges | — | scaffold | datasource returns `[]` / throws (TODO) | `/colleges` |
@@ -547,9 +547,10 @@ CA = Clean Architecture (domain/data/presentation).
 | `changes` | always | dorny/paths-filter: `flutter` = `lib/**`, `pubspec.*`; `python` = `backend/**` |
 | `gitleaks` | always | full-history secret scan |
 | `env-file-check` | always | fails if any `.env` is tracked |
+| `asset-env-check` | always | fails if `pubspec.yaml` lists a `.env` asset or the built asset bundle contains one |
 | `format` | flutter changed | `dart format --set-exit-if-changed` |
 | `codegen` | flutter changed | build_runner, then a clean tree |
-| `analyze` | flutter changed | `dart analyze` (with an empty `.env` placeholder) |
+| `analyze` | flutter changed | `dart analyze` |
 | `test` | flutter changed | `flutter test --coverage` |
 | `python-lint` | python changed | `ruff check backend/`, `ruff check --select S`, a grep ban on `api_core.retry.if_transient_error`, `mypy backend/nova --ignore-missing-imports` (Python 3.14) |
 | `pr-title` | PRs | regex above |
@@ -605,7 +606,7 @@ CA = Clean Architecture (domain/data/presentation).
 
 | # | Severity | Bug / debt | Ref | Issue? |
 |---|---|---|---|---|
-| 1 | **blocking** | `.env` (secret-type Supabase key + Groq/OpenRouter/Cerebras keys) bundled as a Flutter asset. Keys must be considered leaked and rotated. `.env` itself was **never committed to git**: `git log --all --full-history -- .env` and `-S"sb_secret_"` both return nothing (VERIFIED). The leak path is built app bundles, not repo history | `pubspec.yaml` flutter.assets `- .env` | #61 |
+| 1 | **blocking** (rotation) | `.env` (secret-type Supabase key + Groq/OpenRouter/Cerebras keys) was bundled as a Flutter asset; the asset is now removed. Keys must still be considered leaked and rotated. `.env` itself was **never committed to git**: `git log --all --full-history -- .env` and `-S"sb_secret_"` both return nothing (VERIFIED). The leak path is built app bundles, not repo history | `pubspec.yaml` flutter.assets (removed) | #61 |
 | 2 | **blocking (for spec §7)** | `nova_why_log` inserts use columns that don't exist. Every insert fails silently, so there is no audit trail, and `get_nova_triggers`' "since last reasoned" logic never advances | `backend/nova/api/routers/reasoning.py:39-46,78-85` vs `20260710040155_add_nova_why_log.sql` | none (NOVA.md tech debt mentions it) |
 | 3 | **high** | Confirming a `situation_flag` proposal inserts `source`, a column `situation_flags` doesn't have, so it fails with an error. Also an E2E coverage gap | `proposals_service.py:212`; `situation_flags` never gets `source` in any migration | none |
 | 4 | **blocking (before real users)** | Nova chat/facts/reasoning/proposals unauthenticated + IDOR via path `user_id` + server key bypassing RLS | §5.2 | #51 (partly), NOVA.md |
@@ -644,7 +645,7 @@ CA = Clean Architecture (domain/data/presentation).
 
 | # | Item | Why | Files | Size | Depends on |
 |---|---|---|---|---|---|
-| 1 | Rotate all keys; remove `- .env` from `pubspec.yaml` assets; stop the Flutter build from needing `.env` | Secrets are shipped in builds | `pubspec.yaml`, CI `analyze`/`test` steps (the placeholder `.env` becomes unnecessary) | S (+ a dashboard rotation by the owner) | owner access to the Supabase/Groq dashboards |
+| 1 | Rotate all keys and put the new ones only in `backend/.env` (the `.env` asset is already removed) | Secrets shipped in earlier builds | Supabase/Groq/OpenRouter/Cerebras dashboards, `backend/.env` | S (a dashboard rotation by the owner) | owner access to the Supabase/Groq dashboards |
 | 2 | Auth on all Nova routes using the existing `get_current_user_id` + path match (as in `subjects.py`); attach the bearer in `nova_chat_remote_datasource.dart` from `currentSession.accessToken`; drop the dev user-id fallbacks; hide tracebacks; narrow CORS | IDOR of every student's facts | `backend/nova/api/routers/*.py`, `deps.py`, `main.py`, `lib/features/nova_chat/data/datasources/…` | M | — |
 | 3 | Fix the why-log insert to the real schema (`entry_type`, `facts_snapshot`, `plan_output`, `reasoning_summary`) + unit test | Spec §7; the trigger layer depends on it | `reasoning.py`, new test | S | — |
 | 4 | Fix situation_flag confirm (drop `source` for that kind, or add the column via a new migration) + unit tests for `proposals_service` | Runtime failure | `proposals_service.py` or a new migration, `backend/tests/` | S | — |
@@ -653,7 +654,7 @@ CA = Clean Architecture (domain/data/presentation).
 | 7 | Add a CI pytest job (safe subset, as run here); make the RLS suite use a publishable key + seeded accounts, and fail rather than skip | No backend tests run in CI | `ci.yml`, `test_rls.py` (cf. PR #90, which needs its PowerShell wrapping fixed) | M | #1 (key handling) |
 | 8 | RLS cleanup migration: drop `dev read all *`, scope `custom_subjects` UPDATE, scope `subjects` INSERT, enable RLS on `topics`, drop `_integration_test`, dedupe `users` policies | #62 | new migration | S–M | #7 to verify |
 | 9 | Dashboard time tracking per `DASHBOARD_TIME_AUDIT.md` §8 | Product ask (R1–R4) | PR #98 + dashboard feature + `activity_log_service.dart` + focus page | M–L | decisions in §12; #7 for the RLS test |
-| 10 | Auth for pyq/rag; make the Flutter `:8090` base URL configurable | #60, broken mock tests/exam prediction | `backend/pyq/rag/main.py`, two datasources, `environment.dart` | M | #2 pattern |
+| 10 | Auth for pyq/rag; set real staging/production `pyqApiBaseUrl` hosts | #60, mock tests/exam prediction | `backend/pyq/rag/main.py`, two datasources, `environment.dart` | M | #2 pattern |
 | 11 | Router: single navigation authority; gate `_DevMenu` behind `kDebugMode`; persist onboarding completion | #58, #34, flash bug | `app_routes.dart`, `auth_pages.dart`, migration for a completion flag | M | — |
 | 12 | Persist Nova plans (table or `study_plans` extension, with item ids + durations) and map them to `DashboardPlan` | Dashboard tasks, `tasksPlannedThisWeek`, spec §1 output | Nova reasoning router, new migration, dashboard data layer | L | #3 |
 | 13 | Spec gaps: atomic snapshot RPC, `academic_pressure`, minor/major scoping, cold-start mode, a scheduler for triggers | spec §2a/§3/§9/§11 | Nova services, SQL | L | #3, #12 |

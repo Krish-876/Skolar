@@ -17,10 +17,10 @@ versions if the pins ever loosen or a transitive dependency changes.
 
 `GROQ_API_KEY` is required in the environment for any `bench/run.py`
 invocation that makes a live call (`--estimate`-only invocations need no
-key, since they're pure CPU work against the response cache). **No
-`.env.example` exists in this repository** — a fresh checkout needs a
-hand-created `.env` with at least this variable before anything that calls
-the API will run.
+key, since they're pure CPU work against the response cache). A fresh checkout
+needs `.env.example` copied to `backend/.env` with at least this variable before
+anything that calls the API will run. Server keys live only in that file;
+Flutter must never package them.
 
 ## Caching behavior and what it means for reproducibility
 
@@ -148,7 +148,7 @@ For a co-author trying to reproduce a specific number in
 2. Install exactly the package versions `REPORT.md`'s run header records
    (not just whatever `requirements.txt` currently resolves to, if it has
    since changed).
-3. Populate `.env` with `GROQ_API_KEY`.
+3. Populate `backend/.env` with `GROQ_API_KEY`.
 4. **Do not delete `bench/.cache/`.** Deleting the response cache forces
    live re-calls to the hosted API, which — per the nondeterminism caveat
    above — is not guaranteed to reproduce the original numbers even with

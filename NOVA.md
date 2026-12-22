@@ -68,7 +68,8 @@ uvicorn nova.api.main:app --reload --host 0.0.0.0 --port 8080
 ```
 
 **Environment variables** (`backend/nova/services/clients.py`, loaded via
-`python-dotenv`): `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY` are
+`python-dotenv` from `backend/.env`, the only place for server keys; Flutter
+must never package them, since anyone with an app build can read its contents): `SUPABASE_URL`, `SUPABASE_KEY`, `GROQ_API_KEY` are
 required; `GROQ_API_KEY_2` (backup Groq key), `CEREBRAS_API_KEY`, and
 `OPENROUTER_API_KEY` are optional and gate the shadow-eval tiers (see
 [Prior Audits](#prior-audits)) — missing optional keys just mean that tier

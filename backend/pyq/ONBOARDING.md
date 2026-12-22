@@ -134,9 +134,12 @@ values invented here, no secrets included:
 | `GROQ_COMPLETION_TOKENS_ESTIMATE` | No (defaults to 450) | `llm/client.py:136` | Overrides the completion-token estimate reserved per call when the caller doesn't specify a max. |
 | `GROQ_MAX_WORKERS` | No (defaults to 2) | `services/generate.py:26` | Concurrent workers for batch generation. |
 
-These are loaded from the `.env` file in the repo root via `python-dotenv`
-(`pyq/rag/__init__.py`). Copy `.env.example` to `.env` there and fill in the
-required keys above before running anything that touches Supabase or Groq.
+These are loaded from `backend/.env` via `python-dotenv`
+(`pyq/rag/__init__.py`). Copy `.env.example` from the repo root to
+`backend/.env` and fill in the required keys above before running anything that
+touches Supabase or Groq. Server keys live only in that file: Flutter must never
+package them, because anything inside an app build can be read by whoever has
+the app.
 
 ### Run the API locally
 
@@ -291,9 +294,9 @@ fail your run, just silently skip.
   questions across workers are expected and are caught by two dedup passes
   (word-overlap, then embedding similarity) with backfill, not prevented
   upfront.
-- **`.env` lives in the repo root**, not in `backend/`. Copy `.env.example`
-  there and fill in the required vars listed in §4 before anything that
-  touches Supabase or Groq will run.
+- **`.env` lives in `backend/`**, not the repo root. Copy `.env.example` to
+  `backend/.env` and fill in the required vars listed in §4 before anything
+  that touches Supabase or Groq will run. Flutter must never package these keys.
 - **`cleanup_generated_questions.py` is never run automatically.** If you
   see old `doc_type='generated'` rows cluttering a question bank from before
   the `persist` opt-in existed, this is the tool, but it's a manual,

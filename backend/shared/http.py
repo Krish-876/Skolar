@@ -44,13 +44,18 @@ def cors_kwargs() -> dict:
     }
 
 
+def _dotenv_disabled() -> bool:
+    """PYTHON_DOTENV_DISABLED, read the way python-dotenv reads it."""
+    return os.getenv("PYTHON_DOTENV_DISABLED", "").casefold() in {"1", "true", "t", "yes", "y"}
+
+
 def is_production() -> bool:
     """True when ENV=production, from the process env or else from .env.
 
     Reads .env without loading it into os.environ, so calling this at import
     time changes no other setting."""
     env = os.getenv("ENV")
-    if env is None and not os.getenv("PYTHON_DOTENV_DISABLED"):
+    if env is None and not _dotenv_disabled():
         env = dotenv_values(find_dotenv()).get("ENV")
     return (env or "").strip().lower() == "production"
 

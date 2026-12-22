@@ -68,6 +68,31 @@ jobs:
             exit 1
           fi
 
+  # Server keys live only in backend/.env: anything packaged into the app can
+  # be read by whoever has it. Not gated by the changes filter, since a folder
+  # under assets/ can pull a file in without touching lib/ or pubspec.yaml.
+  asset-env-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - run: pip install pyyaml==6.0.3
+      - name: Check pubspec.yaml lists no .env asset
+        run: python .github/scripts/check_no_env_assets.py pubspec.yaml
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.0'
+          channel: 'stable'
+          cache: true
+      - run: flutter pub get
+      - name: Build the asset bundle
+        run: flutter build bundle
+      - name: Check the built bundle has no .env file
+        run: python .github/scripts/check_no_env_assets.py --bundle build/flutter_assets
+
   format:
     needs: changes
     if: needs.changes.outputs.flutter == 'true'
@@ -150,8 +175,6 @@ jobs:
           channel: 'stable'
           cache: true
       - run: flutter pub get
-      - name: Create placeholder .env for CI
-        run: echo "" > .env
       - name: Analyze
         run: dart analyze
 
@@ -168,8 +191,6 @@ jobs:
           channel: 'stable'
           cache: true
       - run: flutter pub get
-      - name: Create placeholder .env for CI
-        run: echo "" > .env
       - name: Run tests
         run: flutter test --coverage
 

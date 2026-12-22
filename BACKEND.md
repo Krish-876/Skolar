@@ -62,7 +62,7 @@ explicitly:
 uvicorn pyq.rag.main:app --reload --host 0.0.0.0 --port 8090
 ```
 
-`.env` (in the repo root, not committed) needs `SUPABASE_URL`, `SUPABASE_KEY`,
+`backend/.env` (not committed) needs `SUPABASE_URL`, `SUPABASE_KEY`,
 `GROQ_API_KEY`; optional `GROQ_API_KEY_2` for one-retry fallback. Full
 environment variable reference (including rate-limit tuning) is in
 [`backend/pyq/ONBOARDING.md` §4](backend/pyq/ONBOARDING.md).
@@ -87,7 +87,9 @@ limit can be treated as global.
 
 ### Environment variables
 
-Read from `.env` in the repo root (not committed); see `.env.example` next to it.
+Read from `backend/.env` (not committed); copy `.env.example` from the repo root
+there. Server keys live only in that file: Flutter must never package them,
+because anything inside an app build can be read by whoever has the app.
 
 | Variable | Default | Used by |
 |---|---|---|

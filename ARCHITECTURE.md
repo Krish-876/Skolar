@@ -223,7 +223,7 @@ Run after any model change, and after any `git pull` that touched entity or DTO 
 
 ## AI Backend
 
-The Python FastAPI backend lives at `lib/core/ai/rag_llms/`. It is a separate process — run with `uvicorn main:app --reload --port 8090`. Its `.env` is in the repo root (not committed).
+The Python FastAPI backend lives at `lib/core/ai/rag_llms/`. It is a separate process — run with `uvicorn main:app --reload --port 8090`. Server keys live only in `backend/.env` (not committed); Flutter must never package them, because anything inside an app build can be read by whoever has the app.
 
 ### DICL Pipeline
 

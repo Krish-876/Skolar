@@ -112,6 +112,10 @@ flutter run
 (see [BACKEND.md](BACKEND.md) and [NOVA.md](NOVA.md) for full detail, env
 vars, and `--host 0.0.0.0` guidance for physical-device testing):
 
+Server keys go only in `backend/.env` (copy `.env.example` there). Flutter must
+never package them: anything inside an app build can be read by whoever has the
+app.
+
 ```bash
 cd backend
 pip install -r requirements.txt          # pyq/rag pipeline
