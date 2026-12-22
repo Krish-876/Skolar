@@ -3,6 +3,8 @@ import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
 import 'package:Skolar/model_viewer.dart';
 // import 'package:Skolar/place_holder.dart';
+import 'package:Skolar/features/dev_tools/presentation/streak_animation_page.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -84,6 +86,9 @@ class AppRoutes {
   static const String novaChat = '/nova-chat';
   static const String mathGame = '/math-game';
   static const String studyHours = '/study-hours';
+
+  /// Debug-only (registered only when kDebugMode is true).
+  static const String animationPlayground = '/dev/animation-playground';
 }
 
 final goRouterProvider = GoRouter(
@@ -229,6 +234,13 @@ final goRouterProvider = GoRouter(
         modelPath: 'assets/models/knowledge_tree.glb',
       ),
     ),
+
+    // Developer-only tools: never registered in profile/release builds.
+    if (kDebugMode)
+      GoRoute(
+        path: AppRoutes.animationPlayground,
+        builder: (_, _) => const StreakAnimationPage(),
+      ),
 
     // Unimplemented skeleton routes (preserved untouched)
     GoRoute(

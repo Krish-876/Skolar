@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -6,7 +7,11 @@ import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/add_task_sheet.dart';
 
 class DashboardQuickActions extends StatelessWidget {
-  const DashboardQuickActions({super.key});
+  /// [showDevTools] is injectable for tests; it defaults to [kDebugMode] so
+  /// the dev-only "Animation test" card never appears in release builds.
+  const DashboardQuickActions({super.key, this.showDevTools = kDebugMode});
+
+  final bool showDevTools;
 
   @override
   Widget build(BuildContext context) {
@@ -73,6 +78,15 @@ class DashboardQuickActions extends StatelessWidget {
                 icon: Icons.menu_book_outlined,
                 route: AppRoutes.subjects,
               ),
+              if (showDevTools) ...[
+                const SizedBox(width: 10),
+                const _ActionCard(
+                  title: 'Animation test',
+                  subtitle: 'Streak animation',
+                  icon: Icons.animation_outlined,
+                  route: AppRoutes.animationPlayground,
+                ),
+              ],
             ],
           ),
         ),
