@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field
 
 from nova.api.deps import get_session, get_supabase_and_groq, rate_limit
 from nova.schemas.api import ChatRequest, ChatResponse
-from nova.schemas.chat import ChatTurn
 from nova.services.chat_service import GROQ_MODEL, ask_nova, generate_initial_suggestions
 from nova.services.proposals_service import create_proposals
 from shared.http import server_error
@@ -65,7 +64,7 @@ def chat(
             groq,
             snapshot_dict,
             req.question,
-            session.history,
+            list(session.history),
             groq_backup,
             GROQ_MODEL,
         )
@@ -83,6 +82,5 @@ def chat(
         raise server_error(logger, "Chat generation failed.") from None
 
     session.facts_state.commit()
-    session.history.append(ChatTurn(role="user", content=req.question))
-    session.history.append(ChatTurn(role="assistant", content=response.message))
+    session.remember_turn(req.question, response.message)
     return response

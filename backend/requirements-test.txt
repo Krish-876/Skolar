@@ -1,0 +1,18 @@
+# Install for the CI python-test job. Leaves out easyocr from requirements.txt;
+# no test needs it. CI installs the CPU-only torch wheel before this file so
+# sentence-transformers does not pull the CUDA one. Versions match requirements.txt.
+-r requirements-lint.txt
+uvicorn[standard]==0.51.0
+numpy==2.5.1
+scipy==1.18.1
+scikit-learn==1.9.0
+pyyaml==6.0.3
+pyjwt[crypto]>=2.8.0
+python-multipart==0.0.32
+requests==2.34.2
+pillow==12.3.0
+pdfplumber==0.11.10
+pypdfium2==5.12.0
+python-docx==1.2.0
+pytesseract==0.3.13
+sentence-transformers==5.6.1
