@@ -49,24 +49,32 @@ abstract class INovaChatRemoteDatasource {
   });
 }
 
+/// The Nova API client: the backend base URL, Nova's timeouts and the
+/// Supabase bearer token (refreshed once on a 401). Shared by Nova chat and
+/// every other caller of the Nova backend, so they all authenticate the same
+/// way. Pass [dio] to attach the auth interceptor to an existing client.
+Dio createNovaApiClient({Dio? dio}) {
+  final client =
+      dio ??
+      Dio(
+        BaseOptions(
+          baseUrl: Environment.currentEnvironment().apiBaseUrl,
+          connectTimeout: const Duration(seconds: 25),
+          receiveTimeout: const Duration(seconds: 45),
+          headers: {'Content-Type': 'application/json'},
+        ),
+      );
+  client.interceptors.add(SupabaseAuthInterceptor(dio: client));
+  return client;
+}
+
 class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
   final Dio _dio;
   final String _baseUrl;
 
   NovaChatRemoteDatasource({Dio? dio})
     : _baseUrl = Environment.currentEnvironment().apiBaseUrl,
-      _dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              baseUrl: Environment.currentEnvironment().apiBaseUrl,
-              connectTimeout: const Duration(seconds: 25),
-              receiveTimeout: const Duration(seconds: 45),
-              headers: {'Content-Type': 'application/json'},
-            ),
-          ) {
-    _dio.interceptors.add(SupabaseAuthInterceptor(dio: _dio));
-  }
+      _dio = createNovaApiClient(dio: dio);
 
   String _authenticatedUserId() {
     final userId = Supabase.instance.client.auth.currentUser?.id;

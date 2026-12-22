@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:Skolar/core/services/activity_log_service.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/finished_topic_provider.dart';
 import 'package:Skolar/features/focus_session/services/focus_haptic_service.dart';
 import 'package:Skolar/features/focus_session/services/focus_notification_service.dart';
 import 'package:Skolar/features/focus_session/services/focus_pip_service.dart';
@@ -423,6 +424,13 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     if (timer == null) return;
     final messenger = ScaffoldMessenger.of(context);
     final plan = ref.read(dashboardPlanProvider.notifier);
+    final topicQuestion = ref.read(finishedTopicQuestionProvider.notifier);
+    final finishedTask = ref
+        .read(dashboardPlanProvider)
+        .valueOrNull
+        ?.tasks
+        .where((t) => t.id == timer.taskId)
+        .firstOrNull;
     final completion = await timer.finish();
     _task = null;
 
@@ -460,6 +468,9 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       ),
     );
     if (mounted && context.canPop()) context.pop();
+    // Asked only after the task is complete and the timer has closed, so the
+    // question never holds up the completion or sits on top of the timer.
+    topicQuestion.offerFor(finishedTask);
   }
 
   /// Inserts one activity_log row for this completed session, then

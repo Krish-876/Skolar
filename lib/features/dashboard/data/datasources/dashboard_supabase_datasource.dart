@@ -20,14 +20,12 @@ import 'dashboard_datasource.dart';
 /// - current streak  = counted back over every loaded day
 ///
 /// Plan and task completion read the `tasks` table (RLS: SELECT own rows only)
-/// and write through the `complete_task` RPC. Development axes still delegate
-/// to [DashboardDummyDataSource] until Nova endpoints are wired up.
+/// and write through the `complete_task` RPC.
 ///
 /// `tasks` has no client INSERT/UPDATE path; new tasks go through the
 /// `add_task` RPC (see [addTask]).
 class DashboardSupabaseDataSource implements DashboardDataSource {
   final SupabaseClient _client;
-  final DashboardDummyDataSource _dummy = DashboardDummyDataSource();
 
   /// Sunday = 7 (Dart's DateTime.weekday convention).
   /// Cached in memory; call [invalidateConfigCache] to refresh.
@@ -171,6 +169,7 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       return DailyCompletionDto(
         date: dateStr,
         tasksCompleted: row?.sessions ?? 0,
+        focusSeconds: row?.countedFocusSeconds ?? 0,
       );
     });
 
@@ -194,11 +193,13 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       focusSecondsToday:
           dailyByDateStr[_dateStr(todayLocal)]?.countedFocusSeconds ?? 0,
       dailyCompletions: completions,
+      weekStart: _dateStr(weekStart),
     );
   }
 
   static const _taskColumns =
-      'id, title, topic, timer_seconds, status, user_subject_id';
+      'id, title, topic, timer_seconds, status, user_subject_id, origin, '
+      'study_topic_id, study_topics(name)';
 
   /// Today's tasks (device-local date), dropped ones hidden. Tasks Nova
   /// rolled forward carry the new `planned_for`, so they appear here too.
@@ -231,7 +232,17 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
         subject: r['topic'] as String,
         timerMinutes: ((r['timer_seconds'] as num) / 60).ceil(),
         completed: r['status'] == 'done',
+        fromNova: r['origin'] == 'nova',
+        studyTopicId: r['study_topic_id'] as String?,
+        studyTopicName: _topicName(r['study_topics']),
       );
+
+  /// The embedded `study_topics(name)`; null when the topic is not linked or
+  /// not readable.
+  static String? _topicName(Object? embedded) {
+    final name = embedded is Map ? embedded['name'] : null;
+    return name is String && name.trim().isNotEmpty ? name.trim() : null;
+  }
 
   Future<({int planned, int completed})> _weekTaskCounts(
     DateTime weekStart,
@@ -355,10 +366,6 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     options.sort((a, b) => a.name.compareTo(b.name));
     return options;
   }
-
-  @override
-  Future<List<DevelopmentAxisDto>> getDevelopmentAxes() =>
-      _dummy.getDevelopmentAxes();
 
   // ---------------------------------------------------------------------------
 

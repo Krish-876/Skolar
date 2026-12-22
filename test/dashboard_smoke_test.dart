@@ -49,7 +49,7 @@ void main() {
 
     expect(find.textContaining('Halo'), findsOneWidget);
     expect(find.text('days'), findsWidgets);
-    expect(find.text('All-Round Development'), findsOneWidget);
+    expect(find.text('Weekly analysis'), findsOneWidget);
 
     // Drag the progress card fully open, then fully closed, exercising the
     // whole 0..1 expansion range (ring resize, bar chart at full width, etc).

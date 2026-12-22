@@ -23,29 +23,42 @@ class ActivityDailyRowDto {
         countedFocusSeconds: (json['counted_focus_seconds'] as num).toInt(),
       );
 
-  DailyCompletion toEntity() =>
-      DailyCompletion(date: DateTime.parse(day), sessionCount: sessions);
+  DailyCompletion toEntity() => DailyCompletion(
+    date: DateTime.parse(day),
+    sessionCount: sessions,
+    focusSeconds: countedFocusSeconds,
+  );
 }
 
 class DailyCompletionDto {
   final String date; // ISO yyyy-MM-dd
   final int tasksCompleted;
+  final int focusSeconds;
 
-  const DailyCompletionDto({required this.date, required this.tasksCompleted});
+  const DailyCompletionDto({
+    required this.date,
+    required this.tasksCompleted,
+    this.focusSeconds = 0,
+  });
 
   factory DailyCompletionDto.fromJson(Map<String, dynamic> json) =>
       DailyCompletionDto(
         date: json['date'] as String,
         tasksCompleted: json['tasksCompleted'] as int,
+        focusSeconds: json['focusSeconds'] as int? ?? 0,
       );
 
   Map<String, dynamic> toJson() => {
     'date': date,
     'tasksCompleted': tasksCompleted,
+    'focusSeconds': focusSeconds,
   };
 
-  DailyCompletion toEntity() =>
-      DailyCompletion(date: DateTime.parse(date), sessionCount: tasksCompleted);
+  DailyCompletion toEntity() => DailyCompletion(
+    date: DateTime.parse(date),
+    sessionCount: tasksCompleted,
+    focusSeconds: focusSeconds,
+  );
 }
 
 class ProgressStatsDto {
@@ -57,6 +70,9 @@ class ProgressStatsDto {
   final List<DailyCompletionDto> dailyCompletions;
   final int currentStreak;
 
+  /// ISO yyyy-MM-dd: first day of the current configured week.
+  final String? weekStart;
+
   const ProgressStatsDto({
     required this.currentStreak,
     required this.tasksCompletedThisWeek,
@@ -65,6 +81,7 @@ class ProgressStatsDto {
     required this.focusSecondsThisWeek,
     required this.focusSecondsToday,
     required this.dailyCompletions,
+    this.weekStart,
   });
 
   factory ProgressStatsDto.fromJson(Map<String, dynamic> json) =>
@@ -78,6 +95,7 @@ class ProgressStatsDto {
         dailyCompletions: (json['dailyCompletions'] as List)
             .map((e) => DailyCompletionDto.fromJson(e as Map<String, dynamic>))
             .toList(),
+        weekStart: json['weekStart'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -88,6 +106,7 @@ class ProgressStatsDto {
     'focusSecondsThisWeek': focusSecondsThisWeek,
     'focusSecondsToday': focusSecondsToday,
     'dailyCompletions': dailyCompletions.map((e) => e.toJson()).toList(),
+    'weekStart': weekStart,
   };
 
   ProgressStats toEntity() => ProgressStats(
@@ -98,6 +117,7 @@ class ProgressStatsDto {
     focusSecondsThisWeek: focusSecondsThisWeek,
     focusSecondsToday: focusSecondsToday,
     dailyCompletions: dailyCompletions.map((e) => e.toEntity()).toList(),
+    weekStart: weekStart == null ? null : DateTime.tryParse(weekStart!),
   );
 }
 
@@ -107,6 +127,9 @@ class DashboardTaskDto {
   final String subject;
   final int timerMinutes;
   final bool completed;
+  final bool fromNova;
+  final String? studyTopicId;
+  final String? studyTopicName;
 
   const DashboardTaskDto({
     required this.id,
@@ -114,6 +137,9 @@ class DashboardTaskDto {
     required this.subject,
     required this.timerMinutes,
     this.completed = false,
+    this.fromNova = false,
+    this.studyTopicId,
+    this.studyTopicName,
   });
 
   factory DashboardTaskDto.fromJson(Map<String, dynamic> json) =>
@@ -139,6 +165,9 @@ class DashboardTaskDto {
     subject: subject,
     timerDuration: Duration(minutes: timerMinutes),
     completed: completed,
+    fromNova: fromNova,
+    studyTopicId: studyTopicId,
+    studyTopicName: studyTopicName,
   );
 }
 
@@ -171,34 +200,6 @@ class DashboardPlanDto {
     stale: stale,
     note: note,
   );
-}
-
-class DevelopmentAxisDto {
-  final String label;
-  final double startOfSemester;
-  final double now;
-
-  const DevelopmentAxisDto({
-    required this.label,
-    required this.startOfSemester,
-    required this.now,
-  });
-
-  factory DevelopmentAxisDto.fromJson(Map<String, dynamic> json) =>
-      DevelopmentAxisDto(
-        label: json['label'] as String,
-        startOfSemester: (json['startOfSemester'] as num).toDouble(),
-        now: (json['now'] as num).toDouble(),
-      );
-
-  Map<String, dynamic> toJson() => {
-    'label': label,
-    'startOfSemester': startOfSemester,
-    'now': now,
-  };
-
-  DevelopmentAxis toEntity() =>
-      DevelopmentAxis(label: label, startOfSemester: startOfSemester, now: now);
 }
 
 /// One of the student's own `user_subjects` rows, labelled for a picker.

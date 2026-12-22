@@ -1,0 +1,501 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/routing/app_shell.dart' show kDockInset;
+import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
+import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_quick_actions.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/plan_week_sheet.dart';
+
+import 'week_plan_fixtures.dart';
+
+class _World {
+  final repo = FakeWeekPlanRepository();
+  var ids = 0;
+  var refreshes = 0;
+
+  List<Override> get overrides => [
+    weekPlanRepositoryProvider.overrideWithValue(repo),
+    weekPlanClockProvider.overrideWithValue(
+      () => DateTime(2026, 12, 22, 21, 5),
+    ),
+    weekPlanIdProvider.overrideWithValue(() => 'req-${++ids}'),
+    weekPlanAfterSaveProvider.overrideWithValue(() async => refreshes++),
+  ];
+}
+
+Future<void> _pump(
+  WidgetTester tester,
+  _World world, {
+  double textScale = 1,
+  Size? size,
+}) async {
+  if (size != null) {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+  }
+  final router = GoRouter(
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const Scaffold(
+          body: Center(child: DashboardQuickActions(showDevTools: false)),
+        ),
+      ),
+      for (final path in [AppRoutes.studyHours, AppRoutes.subjects])
+        GoRoute(
+          path: path,
+          builder: (_, _) => Scaffold(body: Text('screen $path')),
+        ),
+    ],
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: world.overrides,
+      child: MaterialApp.router(
+        routerConfig: router,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Taps "Plan my week" and lets the preview finish.
+Future<void> _open(WidgetTester tester) async {
+  await tester.tap(find.text('Plan my week'));
+  await tester.pumpAndSettle();
+}
+
+Finder _inSheet(Finder f) =>
+    find.descendant(of: find.byType(PlanWeekSheet), matching: f);
+
+Future<void> _tapInSheet(WidgetTester tester, String text) async {
+  final f = _inSheet(find.text(text));
+  await tester.ensureVisible(f);
+  await tester.pumpAndSettle();
+  await tester.tap(f);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('shows a loading state while planning', (tester) async {
+    final w = _World()..repo.gate = Completer<void>();
+    await _pump(tester, w);
+    await tester.tap(find.text('Plan my week'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Planning your week…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    w.repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Planning your week…'), findsNothing);
+  });
+
+  testWidgets('on_track preview: days, minutes, reasons, own tasks, changes', (
+    tester,
+  ) async {
+    final w = _World();
+    await _pump(tester, w);
+    await _open(tester);
+
+    expect(w.repo.calls.single.dryRun, isTrue);
+    expect(find.text(statusMessage(WeekPlanStatus.onTrack)), findsOneWidget);
+    expect(find.text('TODAY · TUE 22 DEC'), findsOneWidget);
+    expect(find.text('TOMORROW · WED 23 DEC'), findsOneWidget);
+    expect(find.text('Graphs: BFS'), findsOneWidget);
+    expect(find.text('45 min'), findsOneWidget);
+    expect(find.text('1 h'), findsOneWidget);
+    expect(find.text('CS F211 Midsem is in 5 days'), findsNWidgets(2));
+    expect(find.text('Lab record'), findsOneWidget);
+    expect(find.text('Your task'), findsOneWidget); // only the student's
+    expect(find.text('Nothing planned'), findsOneWidget);
+    expect(find.text('• 2 new tasks added'), findsOneWidget);
+    expect(find.text('• 1 task moved to another day'), findsOneWidget);
+    expect(find.text('• 1 task removed'), findsOneWidget);
+    expect(_inSheet(find.text('Use this plan')), findsOneWidget);
+  });
+
+  testWidgets('at_risk preview', (tester) async {
+    final w = _World()..repo.onPreview = () => plan(status: 'at_risk');
+    await _pump(tester, w);
+    await _open(tester);
+    expect(find.text(statusMessage(WeekPlanStatus.atRisk)), findsOneWidget);
+    expect(_inSheet(find.text('Use this plan')), findsOneWidget);
+  });
+
+  testWidgets('needs_hours links to study hours and cannot be saved', (
+    tester,
+  ) async {
+    final w = _World()
+      ..repo.onPreview = () => plan(
+        status: 'needs_hours',
+        days: {'2026-12-22': []},
+        changes: emptyChanges,
+      );
+    await _pump(tester, w);
+    await _open(tester);
+    expect(find.text(statusMessage(WeekPlanStatus.needsHours)), findsOneWidget);
+    expect(find.text('Use this plan'), findsNothing);
+    expect(find.textContaining('already up to date'), findsNothing);
+
+    await _tapInSheet(tester, 'Set study hours');
+    expect(find.text('screen ${AppRoutes.studyHours}'), findsOneWidget);
+  });
+
+  testWidgets('needs_topics lists exams and links to Subjects', (tester) async {
+    final w = _World()
+      ..repo.onPreview = () => plan(
+        status: 'needs_topics',
+        days: {
+          '2026-12-22': [
+            taskJson('s1', '2026-12-22', 'Lab record', 30, source: 'student'),
+          ],
+        },
+        changes: emptyChanges,
+        examsWithoutTopics: [
+          {
+            'user_subject_id': 'us-1',
+            'subject': 'Operating Systems',
+            'exam_type': 'midsem',
+            'exam_date': '2027-01-05',
+          },
+          {
+            'user_subject_id': 'us-2',
+            'subject': 'Microeconomics',
+            'exam_type': 'compre',
+            'exam_date': '2027-01-12',
+          },
+        ],
+      );
+    await _pump(tester, w);
+    await _open(tester);
+    expect(
+      find.text(statusMessage(WeekPlanStatus.needsTopics)),
+      findsOneWidget,
+    );
+    expect(find.text('Operating Systems · Midsem on 5 Jan'), findsOneWidget);
+    expect(find.text('Microeconomics · Compre on 12 Jan'), findsOneWidget);
+    expect(find.text('Your task'), findsOneWidget);
+
+    await _tapInSheet(tester, 'Add topics in Subjects');
+    expect(find.text('screen ${AppRoutes.subjects}'), findsOneWidget);
+  });
+
+  testWidgets('infeasible shows options as information only', (tester) async {
+    final w = _World()
+      ..repo.onPreview = () => plan(
+        status: 'infeasible',
+        options: [
+          {'kind': 'more_minutes', 'extra_minutes_per_day': 30},
+          {
+            'kind': 'skip_optional',
+            'topic_ids': ['x'],
+            'topics': ['Tries', 'Segment trees'],
+          },
+          {
+            'kind': 'move_date',
+            'days': 2,
+            'topic_ids': ['y'],
+            'topics': ['Heaps'],
+          },
+        ],
+      );
+    await _pump(tester, w);
+    await _open(tester);
+    expect(find.text(statusMessage(WeekPlanStatus.infeasible)), findsOneWidget);
+    expect(
+      find.text(
+        '• More minutes: about 30 more minutes on each study day would make '
+        'it fit.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('• Leave out optional topics: Tries, Segment trees.'),
+      findsOneWidget,
+    );
+    expect(find.text('• Give Heaps 2 more days.'), findsOneWidget);
+    expect(
+      find.text('These are only ideas. Nothing changes unless you change it.'),
+      findsOneWidget,
+    );
+    // Nothing was saved or changed by showing them.
+    expect(w.repo.calls.where((c) => !c.dryRun), isEmpty);
+
+    await _tapInSheet(tester, 'Change study hours');
+    expect(find.text('screen ${AppRoutes.studyHours}'), findsOneWidget);
+    expect(w.repo.calls.where((c) => !c.dryRun), isEmpty);
+  });
+
+  testWidgets('behind_weeks says what moved, without guilt', (tester) async {
+    final w = _World()
+      ..repo.onPreview = () =>
+          plan(status: 'at_risk', behindWeeks: {'DSA': 1, 'Web dev': 2});
+    await _pump(tester, w);
+    await _open(tester);
+    expect(find.text('We moved your DSA plan by 1 week.'), findsOneWidget);
+    expect(find.text('We moved your Web dev plan by 2 weeks.'), findsOneWidget);
+    for (final word in ['behind', 'failed', 'should have', 'missed']) {
+      expect(find.textContaining(word), findsNothing, reason: word);
+    }
+  });
+
+  testWidgets('nothing to change: already up to date, no save button', (
+    tester,
+  ) async {
+    final w = _World()..repo.onPreview = () => plan(changes: emptyChanges);
+    await _pump(tester, w);
+    await _open(tester);
+    expect(
+      find.text('Your week is already up to date. Nothing needs to change.'),
+      findsOneWidget,
+    );
+    expect(find.text('Use this plan'), findsNothing);
+  });
+
+  testWidgets('Use this plan saves with the same request_id and refreshes', (
+    tester,
+  ) async {
+    final w = _World();
+    await _pump(tester, w);
+    await _open(tester);
+    await _tapInSheet(tester, 'Use this plan');
+
+    expect(w.repo.calls.map((c) => c.dryRun), [true, false]);
+    expect(w.repo.calls.map((c) => c.requestId).toSet(), {'req-1'});
+    expect(
+      find.text('Your week is saved. Your tasks for today are updated.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('changed while saving'), findsNothing);
+    expect(w.refreshes, 1);
+
+    await _tapInSheet(tester, 'Done');
+    expect(find.byType(PlanWeekSheet), findsNothing);
+  });
+
+  testWidgets('a saved plan that differs is shown instead of the preview', (
+    tester,
+  ) async {
+    final w = _World()
+      ..repo.onSave = () => plan(
+        saved: true,
+        dryRun: false,
+        days: {
+          '2026-12-22': [taskJson('a1', '2026-12-22', 'Graphs: BFS', 30)],
+        },
+        changes: {
+          ...emptyChanges,
+          'added': ['a1'],
+          'skipped': ['a2'],
+        },
+      );
+    await _pump(tester, w);
+    await _open(tester);
+    expect(find.text('Graphs: DFS'), findsOneWidget);
+    await _tapInSheet(tester, 'Use this plan');
+
+    expect(
+      find.text(
+        'A few things changed while saving, so this is the plan that was '
+        'saved.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Graphs: DFS'), findsNothing);
+    expect(find.text('30 min'), findsOneWidget);
+    expect(
+      find.text('• 1 task you finished while saving kept as done'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('double taps open one sheet and save once', (tester) async {
+    final w = _World();
+    await _pump(tester, w);
+    await tester.tap(find.text('Plan my week'));
+    await tester.tap(find.text('Plan my week'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.byType(PlanWeekSheet), findsOneWidget);
+    expect(w.repo.calls, hasLength(1));
+
+    w.repo.gate = Completer<void>();
+    final button = _inSheet(find.text('Use this plan'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pump();
+    // The button is now busy and cannot be tapped again.
+    expect(find.text('Use this plan'), findsNothing);
+    final filled = tester.widget<FilledButton>(
+      _inSheet(find.byType(FilledButton)),
+    );
+    expect(filled.onPressed, isNull);
+    await tester.tap(_inSheet(find.byType(FilledButton)), warnIfMissed: false);
+    w.repo.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(w.repo.calls.where((c) => !c.dryRun), hasLength(1));
+  });
+
+  for (final kind in WeekPlanErrorKind.values) {
+    testWidgets('preview error ${kind.name} has its own message and a retry', (
+      tester,
+    ) async {
+      final w = _World()..repo.onPreview = () => failWith(kind);
+      await _pump(tester, w);
+      await _open(tester);
+      expect(
+        find.text(weekPlanErrorMessage(kind, saving: false)),
+        findsOneWidget,
+      );
+      final retryLabel = kind == WeekPlanErrorKind.conflict
+          ? 'Preview again'
+          : 'Try again';
+      w.repo.onPreview = () => plan();
+      await _tapInSheet(tester, retryLabel);
+      expect(find.text('Graphs: BFS'), findsOneWidget);
+      expect(w.repo.calls.every((c) => c.dryRun), isTrue);
+    });
+
+    testWidgets('save error ${kind.name} is never shown as saved', (
+      tester,
+    ) async {
+      final w = _World()..repo.onSave = () => failWith(kind);
+      await _pump(tester, w);
+      await _open(tester);
+      await _tapInSheet(tester, 'Use this plan');
+      expect(
+        find.text(weekPlanErrorMessage(kind, saving: true)),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Your week is saved'), findsNothing);
+      expect(find.text('Graphs: BFS'), findsOneWidget); // preview stays
+      expect(w.refreshes, 0);
+    });
+  }
+
+  test('each error kind has its own message', () {
+    for (final saving in [false, true]) {
+      final all = {
+        for (final k in WeekPlanErrorKind.values)
+          weekPlanErrorMessage(k, saving: saving),
+      };
+      expect(all, hasLength(WeekPlanErrorKind.values.length));
+    }
+  });
+
+  testWidgets('409 on save offers a new preview with a new request_id', (
+    tester,
+  ) async {
+    final w = _World()
+      ..repo.onSave = () => failWith(WeekPlanErrorKind.conflict);
+    await _pump(tester, w);
+    await _open(tester);
+    await _tapInSheet(tester, 'Use this plan');
+    expect(
+      find.text(weekPlanErrorMessage(WeekPlanErrorKind.conflict, saving: true)),
+      findsOneWidget,
+    );
+    await _tapInSheet(tester, 'Preview again');
+    expect(w.repo.calls.last.dryRun, isTrue);
+    expect(w.repo.calls.last.requestId, 'req-2');
+    expect(_inSheet(find.text('Use this plan')), findsOneWidget);
+  });
+
+  testWidgets('a save the server did not make says nothing changed', (
+    tester,
+  ) async {
+    final w = _World()..repo.onSave = () => plan(saved: false, dryRun: false);
+    await _pump(tester, w);
+    await _open(tester);
+    await _tapInSheet(tester, 'Use this plan');
+    expect(find.textContaining("We couldn't save this plan"), findsOneWidget);
+    expect(find.textContaining('Your week is saved'), findsNothing);
+    expect(w.refreshes, 0);
+  });
+
+  for (final (label, scale, size) in [
+    ('phone size', 1.0, const Size(400, 800)),
+    ('360 px with large text', 2.0, const Size(360, 740)),
+  ]) {
+    testWidgets('the button stays clear of the nav dock ($label)', (
+      tester,
+    ) async {
+      final w = _World();
+      await _pump(tester, w, textScale: scale, size: size);
+      await _open(tester);
+      final button = _inSheet(find.text('Use this plan'));
+      final bottom = tester.getBottomLeft(button).dy;
+      expect(bottom, lessThanOrEqualTo(size.height - kDockInset));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  group('360 px wide with large text', () {
+    final cases = <String, WeekPlan Function()>{
+      'on_track': () => plan(),
+      'at_risk': () => plan(status: 'at_risk', behindWeeks: {'DSA': 1}),
+      'needs_hours': () => plan(
+        status: 'needs_hours',
+        days: {'2026-12-22': []},
+        changes: emptyChanges,
+      ),
+      'needs_topics': () => plan(
+        status: 'needs_topics',
+        changes: emptyChanges,
+        examsWithoutTopics: [
+          {
+            'subject': 'Principles of Programming Languages',
+            'exam_type': 'midsem',
+            'exam_date': '2027-01-05',
+          },
+        ],
+      ),
+      'infeasible': () => plan(
+        status: 'infeasible',
+        options: [
+          {'kind': 'more_minutes', 'extra_minutes_per_day': 45},
+          {
+            'kind': 'move_date',
+            'days': 3,
+            'topics': ['Dynamic programming on trees'],
+          },
+        ],
+      ),
+    };
+    for (final c in cases.entries) {
+      testWidgets(c.key, (tester) async {
+        final w = _World()..repo.onPreview = c.value;
+        await _pump(tester, w, textScale: 2, size: const Size(360, 740));
+        await _open(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.byType(PlanWeekSheet), findsOneWidget);
+      });
+    }
+
+    testWidgets('saving and an error banner', (tester) async {
+      final w = _World()
+        ..repo.onSave = () => failWith(WeekPlanErrorKind.timeout);
+      await _pump(tester, w, textScale: 2, size: const Size(360, 740));
+      await _open(tester);
+      await _tapInSheet(tester, 'Use this plan');
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text(
+          weekPlanErrorMessage(WeekPlanErrorKind.timeout, saving: true),
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+}

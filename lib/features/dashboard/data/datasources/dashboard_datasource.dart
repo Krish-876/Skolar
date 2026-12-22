@@ -29,7 +29,6 @@ abstract class DashboardDataSource {
 
   /// The signed-in student's own subjects, for the add-task picker.
   Future<List<SubjectOptionDto>> getUserSubjects();
-  Future<List<DevelopmentAxisDto>> getDevelopmentAxes();
 }
 
 /// In-memory dummy data for tests and previews. No Supabase, no HTTP.
@@ -71,6 +70,8 @@ class DashboardDummyDataSource implements DashboardDataSource {
         return DailyCompletionDto(
           date: date.toIso8601String().split('T').first,
           tasksCompleted: _last30[i],
+          // About 25 counted minutes per session, for the weekly chart.
+          focusSeconds: _last30[i] * 1500,
         );
       }),
     );
@@ -128,37 +129,4 @@ class DashboardDummyDataSource implements DashboardDataSource {
 
   @override
   Future<List<SubjectOptionDto>> getUserSubjects() async => const [];
-
-  @override
-  Future<List<DevelopmentAxisDto>> getDevelopmentAxes() async {
-    await Future.delayed(const Duration(milliseconds: 400));
-    return const [
-      DevelopmentAxisDto(
-        label: 'Technical Depth',
-        startOfSemester: 0.35,
-        now: 0.62,
-      ),
-      DevelopmentAxisDto(
-        label: 'Communication',
-        startOfSemester: 0.5,
-        now: 0.58,
-      ),
-      DevelopmentAxisDto(label: 'Leadership', startOfSemester: 0.2, now: 0.4),
-      DevelopmentAxisDto(
-        label: 'Research Aptitude',
-        startOfSemester: 0.3,
-        now: 0.45,
-      ),
-      DevelopmentAxisDto(
-        label: 'Problem Solving',
-        startOfSemester: 0.55,
-        now: 0.7,
-      ),
-      DevelopmentAxisDto(
-        label: 'Domain Breadth',
-        startOfSemester: 0.4,
-        now: 0.5,
-      ),
-    ];
-  }
 }

@@ -8,7 +8,7 @@ class DashboardSectionHeader extends ConsumerWidget {
   final bool showRefresh;
 
   /// Overrides the default search/refresh icon row entirely when set — e.g.
-  /// a "See Details" button for the radar section.
+  /// the metric picker on the weekly analysis card.
   final Widget? trailing;
 
   const DashboardSectionHeader({

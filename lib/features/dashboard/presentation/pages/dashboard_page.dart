@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
-import 'package:Skolar/features/dashboard/presentation/widgets/all_round_development_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/cg_pull_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_focus_tile.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_header.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_quick_actions.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/finished_topic_listener.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/setup_prompt_card.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/upcoming_events_card.dart';
@@ -41,14 +42,12 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   // to — instead of a reload leaving it stranded wherever it was.
   Future<void> _onRefresh() async {
     ref.invalidate(progressStatsProvider);
-    ref.invalidate(developmentAxesProvider);
     ref.invalidate(hoursPromptProvider);
     ref.invalidate(studyMinutesProvider);
     ref.invalidate(upcomingEventsProvider);
     await Future.wait([
       ref.read(dashboardPlanProvider.notifier).refresh(),
       ref.read(progressStatsProvider.future),
-      ref.read(developmentAxesProvider.future),
     ]);
     // The widget (and this State's `ref`) can be disposed while the above
     // await is pending — e.g. the user navigates away mid-refresh — so `ref`
@@ -60,6 +59,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
+    return FinishedTopicListener(child: _buildPage(context));
+  }
+
+  Widget _buildPage(BuildContext context) {
     return Stack(
       children: [
         const ColoredBox(color: AppTheme.pureBlack),
@@ -162,7 +165,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               // sits with more space below it too, so this card doesn't
               // crowd right up against it.
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: const AllRoundDevelopmentCard(),
+              child: const WeeklyAnalysisCard(),
             ),
           ),
           const SliverToBoxAdapter(

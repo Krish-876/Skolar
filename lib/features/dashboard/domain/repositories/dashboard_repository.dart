@@ -25,5 +25,4 @@ abstract class DashboardRepository {
     String? userSubjectId,
   });
   Future<Either<Failure, List<SubjectOption>>> getUserSubjects();
-  Future<Either<Failure, List<DevelopmentAxis>>> getDevelopmentAxes();
 }
