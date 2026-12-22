@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/study_setup/presentation/widgets/exam_dates.dart';
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart';
 
@@ -26,6 +27,10 @@ class _SubjectsPageState extends State<SubjectsPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Pushed from the dashboard or Profile there is a page to go back to;
+    // first-time onboarding arrives with `go`, so there is none.
+    final canReturn = GoRouter.maybeOf(context)?.canPop() ?? false;
+
     if (_showSuccess) {
       return Scaffold(
         backgroundColor: AppTheme.background,
@@ -71,6 +76,9 @@ class _SubjectsPageState extends State<SubjectsPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         automaticallyImplyLeading: false,
+        leading: canReturn
+            ? BackButton(color: Colors.white, onPressed: () => context.pop())
+            : null,
         title: Text(
           'My Subjects',
           style: GoogleFonts.googleSans(
@@ -193,9 +201,9 @@ class _SubjectsPageState extends State<SubjectsPage> {
         ),
         child: SafeArea(
           child: ChunkyButton(
-            label: 'Continue',
-            icon: Icons.arrow_forward_rounded,
-            onTap: _onNext,
+            label: canReturn ? 'Done' : 'Continue',
+            icon: canReturn ? Icons.check_rounded : Icons.arrow_forward_rounded,
+            onTap: canReturn ? () => context.pop() : _onNext,
             color: AppTheme.accentPurple,
             shadow: AppTheme.chunkyButtonShadow,
           ),
@@ -438,6 +446,10 @@ class SubjectsBody extends StatelessWidget {
                     return SubjectRow(
                       subject: s,
                       index: i,
+                      footer: ExamDatesLine(
+                        userSubjectId: s.userSubjectId,
+                        subjectName: s.name,
+                      ),
                       editMode: state.editMode,
                       marked: marked,
                       uploading: uploading,

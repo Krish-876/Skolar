@@ -1,3 +1,4 @@
+import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../dtos/onboarding_dto.dart';
 
@@ -6,12 +7,22 @@ abstract class OnboardingDataSource {
 }
 
 class OnboardingRemoteDataSource implements OnboardingDataSource {
-  final _client = Supabase.instance.client;
+  final SupabaseClient _client;
+  final String? Function()? _currentUserId;
+
+  OnboardingRemoteDataSource({
+    SupabaseClient? client,
+    String? Function()? currentUserId,
+  }) : _client = client ?? Supabase.instance.client,
+       _currentUserId = currentUserId;
 
   @override
   Future<void> save(OnboardingDto dto) async {
-    final authUser = _client.auth.currentUser;
-    if (authUser == null) throw Exception('No authenticated user');
+    final userId = _currentUserId != null
+        ? _currentUserId()
+        : _client.auth.currentUser?.id;
+    if (userId == null) throw Exception('No authenticated user');
+    final minutes = dto.minutesByWeekday;
     await _client.rpc(
       'save_onboarding_seed_context',
       params: {
@@ -20,7 +31,8 @@ class OnboardingRemoteDataSource implements OnboardingDataSource {
         'p_buffer_pref': dto.bufferPref,
         'p_prep_style': dto.prepStyle,
         'p_career_interests': dto.careerInterests,
-        'p_daily_capacity': {'hours': dto.dailyCapacity},
+        // Null leaves any saved hours untouched.
+        'p_daily_capacity': minutes == null ? null : capacityValue(minutes),
         'p_avatar_data': dto.avatarData,
         'p_full_name': dto.name,
         'p_roll_number': dto.id,
