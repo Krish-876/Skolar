@@ -8,7 +8,8 @@ leaving nothing behind after a real transaction, retries and concurrent calls.
 
 !!! DESTRUCTIVE - DISPOSABLE PROJECT ONLY !!!
 These tests use the service-role key and two real Auth accounts. They write
-institutions, campuses, study_topics, study_progress, nova_why_log,
+institutions, campuses, study_topics (up to 500 own topics for student A),
+study_progress (and so study_progress_events), student_tracks, nova_why_log,
 nova_config and tasks, and change the two accounts' campus_id.
 apply_study_plan also drops / misses the test account's other pending nova
 tasks. They are skipped unless you opt in explicitly:
@@ -347,3 +348,113 @@ def test_study_topic_rls(authenticated_clients, anon_client: Client, world: dict
     with pytest.raises(APIError) as exc_info:
         client_a.table("study_progress").insert({"user_id": user_a, "study_topic_id": topics["campus_b"]}).execute()
     assert exc_info.value.code == "42501"
+
+
+def _events(client: Client, topic_ids: list[str]) -> list[dict]:
+    return (
+        client.table("study_progress_events").select("*").in_("study_topic_id", topic_ids).order("id")
+        .execute().data
+    )
+
+
+def test_progress_events_are_logged_and_private(authenticated_clients, world: dict):
+    client_a, client_b, user_a, user_b = authenticated_clients
+    base = world["topics"]["base"]
+    progress = client_a.table("study_progress")
+    progress.insert({"user_id": user_a, "study_topic_id": base}).execute()
+    progress.update({"status": "in_progress"}).eq("study_topic_id", base).execute()
+    progress.update({"proof_note": "no status change"}).eq("study_topic_id", base).execute()
+    progress.update({"status": "skipped"}).eq("study_topic_id", base).execute()
+
+    events = _events(client_a, [base])
+    assert [(e["user_id"], e["old_status"], e["new_status"], e["counter_delta"]) for e in events] == [
+        (user_a, None, "todo", 0),
+        (user_a, "todo", "in_progress", 0),
+        (user_a, "in_progress", "skipped", 0),
+    ]
+    assert _events(client_b, [base]) == []
+    assert client_b.table("study_progress_events").select("id").eq("user_id", user_a).execute().data == []
+
+    events_a = client_a.table("study_progress_events")
+    forged = {"study_topic_id": base, "new_status": "done", "counter_delta": 99}
+    for attempt in (
+        lambda: events_a.insert({**forged, "user_id": user_a}).execute(),
+        lambda: events_a.insert({**forged, "user_id": user_b}).execute(),
+        lambda: events_a.update({"new_status": "done"}).eq("user_id", user_a).execute(),
+        lambda: events_a.delete().eq("user_id", user_a).execute(),
+        lambda: client_b.table("study_progress_events").insert({**forged, "user_id": user_a}).execute(),
+    ):
+        with pytest.raises(APIError) as exc_info:
+            attempt()
+        assert exc_info.value.code == "42501"
+    # B cannot produce A events through A's progress either.
+    client_b.table("study_progress").update({"status": "done"}).eq("user_id", user_a).execute()
+    assert _events(client_a, [base]) == events
+
+
+def test_progress_limits(authenticated_clients, service_client: Client, world: dict):
+    client_a, _b, user_a, _user_b = authenticated_clients
+    counted = service_client.table("study_topics").insert(
+        {"scope": "base", "track": world["tag"], "name": "counted", "est_minutes": 60, "counter_total": 5}
+    ).execute().data[0]["id"]
+    progress = client_a.table("study_progress")
+    progress.insert({"user_id": user_a, "study_topic_id": counted, "counter_done": 5}).execute()
+    for bad in (
+        lambda: progress.update({"counter_done": 6}).eq("study_topic_id", counted).execute(),
+        lambda: progress.insert({"user_id": user_a, "study_topic_id": world["topics"]["base"], "counter_done": 1})
+        .execute(),
+        lambda: service_client.table("study_topics").update({"counter_total": 4}).eq("id", counted).execute(),
+    ):
+        with pytest.raises(APIError) as exc_info:
+            bad()
+        assert exc_info.value.code == "SP001"
+    for row in ({"proof_url": "http://example.test"}, {"proof_note": "x" * 1001}):
+        with pytest.raises(APIError) as exc_info:
+            progress.update(row).eq("study_topic_id", counted).execute()
+        assert exc_info.value.code == "23514"
+
+
+def test_student_tracks_rls(authenticated_clients, world: dict):
+    client_a, client_b, user_a, user_b = authenticated_clients
+    tracks_a = client_a.table("student_tracks")
+    try:
+        tracks_a.insert({"user_id": user_a, "track": world["tag"], "started_on": date.today().isoformat()}).execute()
+        assert client_b.table("student_tracks").select("*").eq("track", world["tag"]).execute().data == []
+        client_b.table("student_tracks").delete().eq("track", world["tag"]).execute()
+        assert len(tracks_a.select("*").eq("track", world["tag"]).execute().data) == 1
+        with pytest.raises(APIError) as exc_info:
+            tracks_a.insert({"user_id": user_b, "track": world["tag"], "started_on": date.today().isoformat()}).execute()
+        assert exc_info.value.code == "42501"
+    finally:
+        tracks_a.delete().eq("track", world["tag"]).execute()
+
+
+def test_student_topic_limit_under_concurrent_inserts(
+    authenticated_clients, service_client: Client, world: dict
+):
+    client_a, _b, user_a, _user_b = authenticated_clients
+    own = (
+        service_client.table("study_topics").select("id", count="exact").eq("scope", "student")
+        .eq("user_id", user_a).execute().count
+    )
+    if own >= 499:
+        pytest.skip("Student A already has 499 or more own topics.")
+    # Leave exactly one free slot. Rows carry the world's track, so cleanup removes them.
+    filler = [
+        {"scope": "student", "user_id": user_a, "track": world["tag"], "name": f"fill {n}", "est_minutes": 1}
+        for n in range(499 - own)
+    ]
+    service_client.table("study_topics").insert(filler).execute()
+
+    def insert(n: int) -> str:
+        try:
+            client_a.table("study_topics").insert(
+                {"scope": "student", "user_id": user_a, "track": world["tag"], "name": f"race {n}", "est_minutes": 1}
+            ).execute()
+            return "ok"
+        except APIError as e:
+            return e.code
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(insert, range(10)))
+    assert sorted(results) == ["54000"] * 9 + ["ok"]

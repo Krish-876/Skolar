@@ -1,6 +1,9 @@
 -- ============================================================
--- Study tables, RLS and apply_study_plan
--- (20261222120000_study_topics_and_apply_study_plan.sql).
+-- Study tables, RLS, their triggers and limits, and apply_study_plan
+-- (20261222120000_study_topics_and_apply_study_plan.sql). The 500-topic
+-- limit under concurrent inserts needs real parallel sessions: see
+-- test_student_topic_limit_under_concurrent_inserts in
+-- backend/tests/test_study_plan_rpc.py.
 --
 -- HOW TO RUN (against a local/dev DB, never prod):
 --   psql "$env:SUPABASE_DB_URL" -f scripts/test_study_schema.sql
@@ -161,16 +164,155 @@ SELECT pg_temp.expect_error($$INSERT INTO public.study_resources (study_topic_id
 SELECT pg_temp.expect_error($$INSERT INTO public.study_resources (study_topic_id, title, url, kind)
     VALUES ('10000000-0000-0000-0000-000000000001', 't', 'https://example.test', 'other')$$, '23514');
 SELECT pg_temp.expect_error($$UPDATE public.study_progress SET counter_done = -1$$, '23514');
-SELECT pg_temp.expect_error($$UPDATE public.study_progress SET status = 'skipped'$$, '23514');
+SELECT pg_temp.expect_error($$UPDATE public.study_progress SET status = 'abandoned'$$, '23514');
+SAVEPOINT skipped;
+SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.study_progress SET status = 'skipped'$$) = 3, 'skipped is a status');
+ROLLBACK TO skipped;
+
+-- size limits: the limit itself passes, one more fails
+SAVEPOINT limits;
+SELECT pg_temp.expect_error(format(
+    'INSERT INTO public.study_topics (scope, track, name, est_minutes) VALUES (%L, %L, %L, %s)',
+    'base', 'study-limit', n, m), '23514')
+FROM (VALUES (repeat('n', 121), 1), ('n', 6001)) AS bad(n, m);
+INSERT INTO public.study_topics (scope, track, name, est_minutes) VALUES ('base', 'study-limit', repeat('n', 120), 6000);
+SELECT pg_temp.expect_error(format(
+    'UPDATE public.study_progress SET %I = %L WHERE study_topic_id = %L', c, v, '10000000-0000-0000-0000-000000000001'), '23514')
+FROM (VALUES
+    ('proof_note', repeat('x', 1001)),
+    ('proof_url', 'http://example.test/proof'),
+    ('proof_url', 'HTTPS://example.test/proof'),
+    ('proof_url', 'https://example.test/a b'),
+    ('proof_url', 'https://'),
+    ('proof_url', 'https://' || repeat('x', 1993))       -- 2001 characters
+) AS bad(c, v);
+SELECT pg_temp.ok(pg_temp.affected(format(
+    'UPDATE public.study_progress SET proof_note = %L, proof_url = %L WHERE study_topic_id = %L',
+    repeat('x', 1000), 'https://' || repeat('x', 1992), '10000000-0000-0000-0000-000000000001')) = 1,
+    'proof_note of 1000 and proof_url of 2000 characters are accepted');
+ROLLBACK TO limits;
+
+-- counter_done stays within counter_total (topic 9 has 5, topic 1 none)
+INSERT INTO public.study_topics (id, scope, track, name, est_minutes, counter_total)
+VALUES ('10000000-0000-0000-0000-000000000009', 'base', 'study-counter', 'counted', 60, 5);
+SAVEPOINT counter;
+SELECT pg_temp.expect_error(s, 'SP001') FROM unnest(ARRAY[
+    $$UPDATE public.study_progress SET counter_done = 1 WHERE study_topic_id = '10000000-0000-0000-0000-000000000001'$$,
+    $$INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+      VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000009', 6)$$,
+    $$INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+      VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000001', 1)$$
+]) s;
+INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000009', 5);
+SELECT pg_temp.expect_error(s, 'SP001') FROM unnest(ARRAY[
+    $$UPDATE public.study_progress SET counter_done = 6 WHERE study_topic_id = '10000000-0000-0000-0000-000000000009'$$,
+    -- moving the row to a topic without a counter keeps counter_done = 5
+    $$UPDATE public.study_progress SET study_topic_id = '10000000-0000-0000-0000-000000000003'
+      WHERE study_topic_id = '10000000-0000-0000-0000-000000000009'$$,
+    $$UPDATE public.study_topics SET counter_total = 4 WHERE id = '10000000-0000-0000-0000-000000000009'$$,
+    $$UPDATE public.study_topics SET counter_total = NULL WHERE id = '10000000-0000-0000-0000-000000000009'$$
+]) s;
+UPDATE public.study_progress SET counter_done = 3 WHERE study_topic_id = '10000000-0000-0000-0000-000000000009';
+UPDATE public.study_topics SET counter_total = 3 WHERE id = '10000000-0000-0000-0000-000000000009';
+UPDATE public.study_topics SET counter_total = 8 WHERE id = '10000000-0000-0000-0000-000000000009';
+SELECT pg_temp.ok(counter_done = 3, 'counter_total may drop to counter_done and rise again')
+FROM public.study_progress WHERE study_topic_id = '10000000-0000-0000-0000-000000000009';
+ROLLBACK TO counter;
+
+-- study_progress_events: written by the trigger, only on real changes.
+-- Fixture inserts gave B two events and A one.
+CREATE FUNCTION pg_temp.events(p_user uuid) RETURNS text LANGUAGE sql AS
+$$ SELECT coalesce(string_agg(right(study_topic_id::text, 1) || ':' || coalesce(old_status, '-') || '>'
+                              || new_status || ':' || counter_delta, ',' ORDER BY id), '')
+   FROM public.study_progress_events WHERE user_id = p_user $$;
+SELECT pg_temp.ok(pg_temp.events('bbbbbbbb-0000-0000-0000-00000000000b') = '1:->todo:0,6:->todo:0',
+                  'an insert is logged with old_status NULL: ' || pg_temp.events('bbbbbbbb-0000-0000-0000-00000000000b'));
+SAVEPOINT events;
+UPDATE public.study_progress SET status = 'in_progress' WHERE study_topic_id = '10000000-0000-0000-0000-000000000004';
+UPDATE public.study_progress SET status = 'in_progress' WHERE study_topic_id = '10000000-0000-0000-0000-000000000004';
+UPDATE public.study_progress SET proof_note = 'n', target_date = CURRENT_DATE, proof_url = 'https://x.test'
+WHERE study_topic_id = '10000000-0000-0000-0000-000000000004';
+INSERT INTO public.study_progress (user_id, study_topic_id, status, counter_done)
+VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000009', 'in_progress', 2);
+UPDATE public.study_progress SET counter_done = 5, status = 'done' WHERE study_topic_id = '10000000-0000-0000-0000-000000000009';
+UPDATE public.study_progress SET counter_done = 1 WHERE study_topic_id = '10000000-0000-0000-0000-000000000009';
+UPDATE public.study_progress SET status = 'skipped' WHERE study_topic_id = '10000000-0000-0000-0000-000000000004';
+UPDATE public.study_progress SET study_topic_id = '10000000-0000-0000-0000-000000000003'
+WHERE study_topic_id = '10000000-0000-0000-0000-000000000004';
+SELECT pg_temp.ok(pg_temp.events('aaaaaaaa-0000-0000-0000-00000000000a') =
+    '4:->todo:0,4:todo>in_progress:0,9:->in_progress:2,9:in_progress>done:3,9:done>done:-4,4:in_progress>skipped:0,3:->skipped:0',
+    'events: ' || pg_temp.events('aaaaaaaa-0000-0000-0000-00000000000a'));
+SELECT pg_temp.ok(pg_temp.events('bbbbbbbb-0000-0000-0000-00000000000b') = '1:->todo:0,6:->todo:0', 'B untouched');
+DELETE FROM public.study_progress WHERE user_id = 'aaaaaaaa-0000-0000-0000-00000000000a';
+SELECT pg_temp.ok(count(*) = 7, 'deleting progress keeps its history')
+FROM public.study_progress_events WHERE user_id = 'aaaaaaaa-0000-0000-0000-00000000000a';
+
+-- append-only for every role, the owner included; cascades still work
+SELECT pg_temp.expect_error(s, 'SP002') FROM unnest(ARRAY[
+    'UPDATE public.study_progress_events SET counter_delta = 100',
+    'DELETE FROM public.study_progress_events'
+]) s;
+DELETE FROM public.study_topics WHERE id = '10000000-0000-0000-0000-000000000009';
+SELECT pg_temp.ok(pg_temp.events('aaaaaaaa-0000-0000-0000-00000000000a') = '4:->todo:0,4:todo>in_progress:0,4:in_progress>skipped:0,3:->skipped:0',
+                  'deleting a topic cascades to its events');
+DELETE FROM public.users WHERE id = 'aaaaaaaa-0000-0000-0000-00000000000a';
+SELECT pg_temp.ok(count(*) = 0, 'deleting a user cascades to their events')
+FROM public.study_progress_events WHERE user_id = 'aaaaaaaa-0000-0000-0000-00000000000a';
+ROLLBACK TO events;
+
+SELECT pg_temp.ok(
+    has_table_privilege(r, 'public.study_progress_events', 'select') = (r <> 'anon')
+    AND NOT has_table_privilege(r, 'public.study_progress_events', 'insert, update, delete, truncate'),
+    r || ': study_progress_events is read-only')
+FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r;
+
+-- student_tracks
+SELECT pg_temp.expect_error(s, c) FROM (VALUES
+    ($$INSERT INTO public.student_tracks (user_id, track, started_on) VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', ' ', CURRENT_DATE)$$, '23514'),
+    ($$INSERT INTO public.student_tracks (user_id, track) VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', 'dsa')$$, '23502')
+) AS bad(s, c);
+INSERT INTO public.student_tracks (user_id, track, started_on)
+VALUES ('bbbbbbbb-0000-0000-0000-00000000000b', 'study-test', CURRENT_DATE - 10);
+SELECT pg_temp.expect_error($$INSERT INTO public.student_tracks (user_id, track, started_on)
+    VALUES ('bbbbbbbb-0000-0000-0000-00000000000b', 'study-test', CURRENT_DATE)$$, '23505');
+SELECT pg_temp.ok(col_description('public.study_topics'::regclass,
+    (SELECT attnum FROM pg_attribute WHERE attrelid = 'public.study_topics'::regclass AND attname = 'target_week'))
+    LIKE '%started_on%', 'target_week documents what it counts from');
+
+-- 500 student topics per user (A has topic 5); rows of one INSERT count too
+SAVEPOINT topic_limit;
+SELECT pg_temp.expect_error($$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+    SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 500) n$$, '54000');
+INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 499) n;
+SELECT pg_temp.expect_error(s, '54000') FROM unnest(ARRAY[
+    $$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+      VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'one more', 1)$$,
+    $$UPDATE public.study_topics SET user_id = 'aaaaaaaa-0000-0000-0000-00000000000a'
+      WHERE id = '10000000-0000-0000-0000-000000000006'$$,
+    $$UPDATE public.study_topics SET scope = 'student', user_id = 'aaaaaaaa-0000-0000-0000-00000000000a'
+      WHERE id = '10000000-0000-0000-0000-000000000001'$$
+]) s;
+SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.study_topics SET name = 'renamed'
+    WHERE user_id = 'aaaaaaaa-0000-0000-0000-00000000000a'$$) = 500, 'topics at the limit can still be edited');
+INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+VALUES ('student', 'bbbbbbbb-0000-0000-0000-00000000000b', 'study-many', 'B is not limited by A', 1);
+DELETE FROM public.study_topics WHERE id = (
+    SELECT id FROM public.study_topics WHERE track = 'study-many' AND user_id = 'aaaaaaaa-0000-0000-0000-00000000000a' LIMIT 1);
+INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'freed slot', 1);
+ROLLBACK TO topic_limit;
 
 -- ---- 2. schema rules ----------------------------------------------------
 SELECT pg_temp.ok(bool_and(c.relrowsecurity), 'RLS enabled on every new table')
 FROM pg_class c WHERE c.oid IN ('public.study_topics'::regclass, 'public.study_topic_prereqs'::regclass,
-                                'public.study_resources'::regclass, 'public.study_progress'::regclass);
+                                'public.study_resources'::regclass, 'public.study_progress'::regclass,
+                                'public.study_progress_events'::regclass, 'public.student_tracks'::regclass);
 
 SELECT pg_temp.ok(count(*) = 0, 'every auth.uid() in the new policies is wrapped in (select ...)')
 FROM pg_policies
-WHERE schemaname = 'public' AND tablename LIKE 'study\_%' AND tablename <> 'study_plans'
+WHERE schemaname = 'public' AND (tablename LIKE 'study\_%' OR tablename = 'student_tracks') AND tablename <> 'study_plans'
   AND (SELECT count(*) FROM regexp_matches(coalesce(qual, '') || coalesce(with_check, ''), 'uid\(\)', 'g'))
       <> (SELECT count(*) FROM regexp_matches(coalesce(qual, '') || coalesce(with_check, ''), 'SELECT (auth\.)?uid\(\)', 'g'));
 
@@ -179,7 +321,8 @@ SELECT pg_temp.ok(count(*) = 0, 'unindexed foreign key: ' || coalesce(string_agg
 FROM pg_constraint c
 WHERE c.contype = 'f'
   AND (c.conrelid IN ('public.study_topics'::regclass, 'public.study_topic_prereqs'::regclass,
-                      'public.study_resources'::regclass, 'public.study_progress'::regclass)
+                      'public.study_resources'::regclass, 'public.study_progress'::regclass,
+                      'public.study_progress_events'::regclass, 'public.student_tracks'::regclass)
        OR c.conname = 'tasks_study_topic_id_fkey')
   AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]);
 
@@ -189,6 +332,16 @@ SELECT pg_temp.ok(
 FROM (SELECT 'public.apply_study_plan(uuid,date,date,jsonb,uuid,boolean)'::regprocedure AS f) x;
 SELECT pg_temp.ok(prosecdef AND proconfig @> ARRAY['search_path=public, pg_temp'], 'definer with fixed search_path')
 FROM pg_proc WHERE proname = 'apply_study_plan';
+SELECT pg_temp.ok(count(*) = 5 AND bool_and(proconfig @> ARRAY['search_path=public, pg_temp'])
+                  AND bool_and(NOT has_function_privilege('authenticated', oid, 'execute'))
+                  AND bool_and(NOT has_function_privilege('anon', oid, 'execute')),
+                  'trigger functions: fixed search_path, not executable by clients')
+FROM pg_proc WHERE proname IN ('study_topics_enforce_student_limit', 'study_progress_check_counter',
+                               'study_topics_check_counter', 'study_progress_log_event',
+                               'study_progress_events_append_only');
+SELECT pg_temp.ok(count(*) = 1, 'study_progress_events has an index on (user_id, created_at)')
+FROM pg_index WHERE indrelid = 'public.study_progress_events'::regclass
+  AND pg_get_indexdef(indexrelid) LIKE '%USING btree (user_id, created_at)';
 
 -- ---- 3. RLS: user A (campus A) ------------------------------------------
 SET LOCAL ROLE authenticated;
@@ -251,6 +404,52 @@ SELECT pg_temp.expect_error($$UPDATE public.study_progress SET study_topic_id = 
 SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.study_progress SET status = 'done'$$) = 3, 'A updates 3 own rows');
 SELECT pg_temp.ok(pg_temp.affected($$DELETE FROM public.study_progress$$) = 3, 'A deletes only own readable rows');
 
+-- events: A reads only own rows and cannot write any, for anyone
+SELECT pg_temp.ok(count(*) = 7 AND bool_and(user_id = 'aaaaaaaa-0000-0000-0000-00000000000a'),
+                  'A reads own events only (fixture + 3 inserts + 3 updates), got ' || count(*))
+FROM public.study_progress_events;
+SELECT pg_temp.ok(count(*) = 0, 'A cannot read B events')
+FROM public.study_progress_events WHERE user_id = 'bbbbbbbb-0000-0000-0000-00000000000b';
+SELECT pg_temp.expect_error(s, '42501') FROM unnest(ARRAY[
+    $$INSERT INTO public.study_progress_events (user_id, study_topic_id, new_status, counter_delta)
+      VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000001', 'done', 0)$$,
+    $$INSERT INTO public.study_progress_events (user_id, study_topic_id, new_status, counter_delta)
+      VALUES ('bbbbbbbb-0000-0000-0000-00000000000b', '10000000-0000-0000-0000-000000000001', 'done', 0)$$,
+    $$UPDATE public.study_progress_events SET new_status = 'done'$$,
+    $$UPDATE public.study_progress_events SET user_id = 'bbbbbbbb-0000-0000-0000-00000000000b'$$,
+    $$DELETE FROM public.study_progress_events$$,
+    $$TRUNCATE public.study_progress_events$$,
+    $$SELECT public.study_progress_log_event()$$
+]) s;
+-- B's progress is out of reach, so no B event can be produced through it
+SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.study_progress SET status = 'done', counter_done = 0
+    WHERE user_id = 'bbbbbbbb-0000-0000-0000-00000000000b'$$) = 0, 'A cannot touch B progress');
+
+-- student_tracks: own rows only
+INSERT INTO public.student_tracks (user_id, track, started_on)
+VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', 'study-a', CURRENT_DATE);
+SELECT pg_temp.ok(string_agg(user_id::text, ',') = 'aaaaaaaa-0000-0000-0000-00000000000a', 'A reads own tracks only')
+FROM public.student_tracks;
+SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.student_tracks SET paused_at = now()$$) = 1, 'A pauses own track');
+SELECT pg_temp.expect_error(s, '42501') FROM unnest(ARRAY[
+    $$INSERT INTO public.student_tracks (user_id, track, started_on)
+      VALUES ('bbbbbbbb-0000-0000-0000-00000000000b', 'forged', CURRENT_DATE)$$,
+    $$UPDATE public.student_tracks SET user_id = 'bbbbbbbb-0000-0000-0000-00000000000b'$$
+]) s;
+SELECT pg_temp.ok(pg_temp.affected(format('%s user_id = %L', stmt, 'bbbbbbbb-0000-0000-0000-00000000000b')) = 0,
+                  stmt || ' must not reach B')
+FROM unnest(ARRAY[$$UPDATE public.student_tracks SET started_on = CURRENT_DATE WHERE$$,
+                  'DELETE FROM public.student_tracks WHERE']) stmt;
+SELECT pg_temp.ok(pg_temp.affected($$DELETE FROM public.student_tracks$$) = 1, 'A deletes own track');
+
+-- the 500 limit applies to students' own inserts
+SAVEPOINT a_limit;
+INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 499) n;
+SELECT pg_temp.expect_error($$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+    VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'one more', 1)$$, '54000');
+ROLLBACK TO a_limit;
+
 -- tasks stay read-only for clients, including the new columns
 SELECT pg_temp.expect_error($$UPDATE public.tasks SET origin = 'nova'$$, '42501');
 SELECT pg_temp.expect_error($$SELECT public.apply_study_plan(
@@ -264,10 +463,17 @@ SELECT pg_temp.ok(string_agg(right(id::text, 1), '' ORDER BY id) = '146', 'B rea
 FROM public.study_topics WHERE track = 'study-test';
 SELECT pg_temp.ok(string_agg(right(study_topic_id::text, 1), '' ORDER BY study_topic_id) = '16', 'B reads own progress')
 FROM public.study_progress;
+SELECT pg_temp.ok(pg_temp.events('bbbbbbbb-0000-0000-0000-00000000000b') = '1:->todo:0,6:->todo:0',
+                  'B events are exactly B''s own: ' || pg_temp.events('bbbbbbbb-0000-0000-0000-00000000000b'));
+SELECT pg_temp.ok(count(*) = 0, 'B reads no A events')
+FROM public.study_progress_events WHERE user_id <> 'bbbbbbbb-0000-0000-0000-00000000000b';
+SELECT pg_temp.ok(string_agg(track || '@' || started_on, ',') = 'study-test@' || (CURRENT_DATE - 10),
+                  'B reads own track only') FROM public.student_tracks;
 
 SET LOCAL ROLE anon;
 SELECT pg_temp.expect_error('SELECT 1 FROM public.' || t, '42501')
-FROM unnest(ARRAY['study_topics', 'study_topic_prereqs', 'study_resources', 'study_progress']) t;
+FROM unnest(ARRAY['study_topics', 'study_topic_prereqs', 'study_resources', 'study_progress',
+                  'study_progress_events', 'student_tracks']) t;
 RESET ROLE;
 
 -- ---- 5. add_task rows are 'student' -------------------------------------

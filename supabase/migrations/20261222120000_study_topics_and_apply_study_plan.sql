@@ -9,9 +9,28 @@
 --   study_topic_prereqs  SELECT when topic_id is readable. No writes.
 --   study_resources      SELECT active rows of readable topics. No writes.
 --   study_progress       SELECT/INSERT/UPDATE/DELETE: own rows, readable topics.
+--   study_progress_events  SELECT: own rows. No writes by anyone: rows come
+--                        only from the trigger on study_progress.
+--   student_tracks       SELECT/INSERT/UPDATE/DELETE: own rows.
 --
 -- tasks.origin defaults to 'student', so a task nobody labelled is never
 -- touched by apply_study_plan. Writers of Nova tasks must set origin = 'nova'.
+--
+-- Weeks of a track: a topic's target_week counts from the student's
+-- student_tracks.started_on for that topic's track. Week 1 is started_on to
+-- started_on + 6, and week n starts on started_on + 7 * (n - 1). paused_at does
+-- not shift the numbering. A topic without a track has no started_on, so its
+-- target_week has no date.
+--
+-- Error codes raised by the triggers below:
+--   SP001  study_progress.counter_done above the topic's counter_total, or
+--          above 0 when the topic has no counter (also raised when a topic's
+--          counter_total is changed below a student's counter_done)
+--   SP002  an UPDATE or DELETE on study_progress_events
+--   54000  a student already has 500 student topics
+--
+-- Size limits (CHECK, 23514): topic name 120 characters, est_minutes 6000,
+-- proof_note 1000 characters, proof_url 2000 characters and https only.
 
 -- 1. study_topics
 CREATE TABLE public.study_topics (
@@ -23,9 +42,10 @@ CREATE TABLE public.study_topics (
     custom_subject_id uuid REFERENCES public.custom_subjects(id) ON DELETE CASCADE,
     -- Groups topics that sit outside a college subject.
     track text CHECK (btrim(track) <> ''),
-    name text NOT NULL CHECK (btrim(name) <> ''),
-    est_minutes integer NOT NULL CHECK (est_minutes > 0),
+    name text NOT NULL CHECK (btrim(name) <> '' AND char_length(name) <= 120),
+    est_minutes integer NOT NULL CHECK (est_minutes > 0 AND est_minutes <= 6000),
     sort_order integer NOT NULL DEFAULT 0,
+    -- Counted from student_tracks.started_on; see the header.
     target_week integer CHECK (target_week > 0),
     exam_type text CHECK (exam_type IN ('quiz1', 'midsem', 'quiz2', 'compre')),
     counter_total integer CHECK (counter_total > 0),
@@ -54,6 +74,45 @@ CREATE INDEX idx_study_topics_active_base ON public.study_topics (sort_order)
 CREATE TRIGGER study_topics_set_updated_at
     BEFORE UPDATE ON public.study_topics
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+COMMENT ON COLUMN public.study_topics.target_week IS
+    'Week of the track, counted from student_tracks.started_on: week 1 starts on started_on, week n on started_on + 7 * (n - 1).';
+
+-- At most 500 student topics per user. The per-user advisory lock makes
+-- concurrent inserts for one user take turns, and the count runs after the
+-- lock is held, so it sees every row a previous holder committed. Rows earlier
+-- in the same multi-row INSERT are counted too. This relies on READ COMMITTED
+-- (the PostgREST default), where each statement takes a fresh snapshot.
+CREATE OR REPLACE FUNCTION public.study_topics_enforce_student_limit()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF NEW.scope <> 'student' THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND OLD.scope = 'student' AND OLD.user_id IS NOT DISTINCT FROM NEW.user_id THEN
+        RETURN NEW;
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtextextended('study_topics_student:' || NEW.user_id::text, 0));
+
+    IF (SELECT count(*) FROM public.study_topics
+        WHERE scope = 'student' AND user_id = NEW.user_id) >= 500 THEN
+        RAISE EXCEPTION 'A student can have at most 500 own study topics' USING ERRCODE = '54000';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.study_topics_enforce_student_limit() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER study_topics_student_limit
+    BEFORE INSERT OR UPDATE OF scope, user_id ON public.study_topics
+    FOR EACH ROW EXECUTE FUNCTION public.study_topics_enforce_student_limit();
 
 ALTER TABLE public.study_topics ENABLE ROW LEVEL SECURITY;
 
@@ -131,11 +190,12 @@ CREATE POLICY study_resources_select ON public.study_resources
 CREATE TABLE public.study_progress (
     user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     study_topic_id uuid NOT NULL REFERENCES public.study_topics(id) ON DELETE CASCADE,
-    status text NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'in_progress', 'done')),
+    status text NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'in_progress', 'done', 'skipped')),
+    -- At most the topic's counter_total (0 without one): see the SP001 triggers.
     counter_done integer NOT NULL DEFAULT 0 CHECK (counter_done >= 0),
     target_date date,
-    proof_url text,
-    proof_note text,
+    proof_url text CHECK (proof_url ~ '^https://[^[:space:]]+$' AND char_length(proof_url) <= 2000),
+    proof_note text CHECK (char_length(proof_note) <= 1000),
     created_at timestamptz DEFAULT now() NOT NULL,
     updated_at timestamptz DEFAULT now() NOT NULL,
     PRIMARY KEY (user_id, study_topic_id)
@@ -184,6 +244,198 @@ CREATE POLICY study_progress_delete ON public.study_progress
         user_id = (select auth.uid())
         AND EXISTS (SELECT 1 FROM public.study_topics t WHERE t.id = study_topic_id)
     );
+
+-- counter_done never exceeds the topic's counter_total (0 when it has none).
+-- The topic row is locked FOR SHARE, which waits for, and blocks, a
+-- concurrent change of counter_total, so the two checks below cannot both pass
+-- against stale values.
+CREATE OR REPLACE FUNCTION public.study_progress_check_counter()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_total integer;
+BEGIN
+    SELECT counter_total INTO v_total
+    FROM public.study_topics WHERE id = NEW.study_topic_id
+    FOR SHARE;
+
+    -- A missing topic is left to the foreign key.
+    IF FOUND AND NEW.counter_done > COALESCE(v_total, 0) THEN
+        RAISE EXCEPTION 'counter_done % is above the topic''s counter_total %', NEW.counter_done, COALESCE(v_total, 0)
+            USING ERRCODE = 'SP001';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.study_progress_check_counter() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER study_progress_check_counter
+    BEFORE INSERT OR UPDATE OF counter_done, study_topic_id ON public.study_progress
+    FOR EACH ROW EXECUTE FUNCTION public.study_progress_check_counter();
+
+-- The same rule from the topic side: counter_total cannot drop below any
+-- student's counter_done.
+CREATE OR REPLACE FUNCTION public.study_topics_check_counter()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM public.study_progress
+               WHERE study_topic_id = NEW.id AND counter_done > COALESCE(NEW.counter_total, 0)) THEN
+        RAISE EXCEPTION 'counter_total % is below a student''s counter_done', COALESCE(NEW.counter_total, 0)
+            USING ERRCODE = 'SP001';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.study_topics_check_counter() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER study_topics_check_counter
+    BEFORE UPDATE OF counter_total ON public.study_topics
+    FOR EACH ROW
+    WHEN (COALESCE(NEW.counter_total, 0) < COALESCE(OLD.counter_total, 0))
+    EXECUTE FUNCTION public.study_topics_check_counter();
+
+-- 4b. study_progress_events: append-only history of study_progress.
+--
+-- One row per INSERT of a study_progress row (old_status NULL, counter_delta =
+-- counter_done), and per UPDATE that changes status or counter_done. An UPDATE
+-- that moves a row to another topic or user is recorded like an INSERT for the
+-- new key. Deleting a study_progress row writes nothing. Rows are removed
+-- only with their user or topic (ON DELETE CASCADE).
+--
+-- No API role may INSERT, UPDATE or DELETE here, service_role included; the
+-- trigger function below is the only writer. A trigger also refuses UPDATE
+-- and DELETE outside a cascade for every role (SP002).
+CREATE TABLE public.study_progress_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    study_topic_id uuid NOT NULL REFERENCES public.study_topics(id) ON DELETE CASCADE,
+    old_status text,
+    new_status text NOT NULL,
+    counter_delta integer NOT NULL,
+    created_at timestamptz DEFAULT now() NOT NULL
+);
+
+-- user_id is covered by the first index.
+CREATE INDEX idx_study_progress_events_user_created ON public.study_progress_events (user_id, created_at);
+CREATE INDEX idx_study_progress_events_topic ON public.study_progress_events (study_topic_id);
+
+ALTER TABLE public.study_progress_events ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.study_progress_events FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.study_progress_events TO authenticated, service_role;
+
+CREATE POLICY study_progress_events_select ON public.study_progress_events
+    FOR SELECT TO authenticated
+    USING (user_id = (select auth.uid()));
+
+CREATE OR REPLACE FUNCTION public.study_progress_log_event()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_new_key boolean := TG_OP = 'INSERT'
+        OR OLD.user_id IS DISTINCT FROM NEW.user_id
+        OR OLD.study_topic_id IS DISTINCT FROM NEW.study_topic_id;
+BEGIN
+    IF NOT v_new_key
+       AND OLD.status IS NOT DISTINCT FROM NEW.status
+       AND OLD.counter_done IS NOT DISTINCT FROM NEW.counter_done THEN
+        RETURN NULL;
+    END IF;
+
+    INSERT INTO public.study_progress_events (user_id, study_topic_id, old_status, new_status, counter_delta)
+    VALUES (
+        NEW.user_id,
+        NEW.study_topic_id,
+        CASE WHEN v_new_key THEN NULL ELSE OLD.status END,
+        NEW.status,
+        NEW.counter_done - CASE WHEN v_new_key THEN 0 ELSE OLD.counter_done END
+    );
+
+    RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.study_progress_log_event() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER study_progress_log_event
+    AFTER INSERT OR UPDATE ON public.study_progress
+    FOR EACH ROW EXECUTE FUNCTION public.study_progress_log_event();
+
+-- Foreign-key cascades run inside the RI trigger, so pg_trigger_depth() is
+-- above 1 for them and exactly 1 for a statement run directly.
+CREATE OR REPLACE FUNCTION public.study_progress_events_append_only()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    IF TG_OP = 'DELETE' AND pg_trigger_depth() > 1 THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'study_progress_events is append-only' USING ERRCODE = 'SP002';
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.study_progress_events_append_only() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER study_progress_events_append_only
+    BEFORE UPDATE OR DELETE ON public.study_progress_events
+    FOR EACH ROW EXECUTE FUNCTION public.study_progress_events_append_only();
+
+-- 4c. student_tracks: when a student started (or paused) a track. target_week
+-- on that track's topics counts from started_on; see the header.
+CREATE TABLE public.student_tracks (
+    user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+    track text NOT NULL CHECK (btrim(track) <> ''),
+    started_on date NOT NULL,
+    paused_at timestamptz,
+    created_at timestamptz DEFAULT now() NOT NULL,
+    updated_at timestamptz DEFAULT now() NOT NULL,
+    PRIMARY KEY (user_id, track)
+);
+
+COMMENT ON COLUMN public.student_tracks.started_on IS
+    'First day of week 1 of this track for this student; study_topics.target_week counts from here.';
+
+CREATE TRIGGER student_tracks_set_updated_at
+    BEFORE UPDATE ON public.student_tracks
+    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+ALTER TABLE public.student_tracks ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.student_tracks FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.student_tracks TO authenticated;
+
+CREATE POLICY student_tracks_select ON public.student_tracks
+    FOR SELECT TO authenticated
+    USING (user_id = (select auth.uid()));
+
+CREATE POLICY student_tracks_insert ON public.student_tracks
+    FOR INSERT TO authenticated
+    WITH CHECK (user_id = (select auth.uid()));
+
+CREATE POLICY student_tracks_update ON public.student_tracks
+    FOR UPDATE TO authenticated
+    USING (user_id = (select auth.uid()))
+    WITH CHECK (user_id = (select auth.uid()));
+
+CREATE POLICY student_tracks_delete ON public.student_tracks
+    FOR DELETE TO authenticated
+    USING (user_id = (select auth.uid()));
 
 -- 5. tasks
 ALTER TABLE public.tasks
