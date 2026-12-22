@@ -8,6 +8,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/exam_dates.dart';
+import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.dart'
+    show MyTopicsLine;
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart';
 
@@ -446,9 +448,15 @@ class SubjectsBody extends StatelessWidget {
                     return SubjectRow(
                       subject: s,
                       index: i,
-                      footer: ExamDatesLine(
-                        userSubjectId: s.userSubjectId,
-                        subjectName: s.name,
+                      footer: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ExamDatesLine(
+                            userSubjectId: s.userSubjectId,
+                            subjectName: s.name,
+                          ),
+                          MyTopicsLine(subject: s),
+                        ],
                       ),
                       editMode: state.editMode,
                       marked: marked,

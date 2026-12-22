@@ -13,11 +13,17 @@ class FakeServer {
   final requests = <http.Request>[];
   bool offline = false;
   bool failing = false;
+
+  /// The Postgres error code sent while [failing].
+  String failCode = 'XX000';
   List<Map<String, dynamic>> configRows = [];
   List<Map<String, dynamic>> examRows = [];
 
   /// Overrides the canned GET rows when set.
   List<Object> Function(http.Request)? respond;
+
+  /// Told of every write (not a GET) that succeeds.
+  void Function(http.Request)? onWrite;
 
   /// Holds every response back until it completes.
   Future<void>? gate;
@@ -32,9 +38,10 @@ class FakeServer {
       if (r.url.path.endsWith('/user_subject_exams')) body = examRows;
       body = respond?.call(r) ?? body;
     }
+    if (!failing && r.method != 'GET') onWrite?.call(r);
     return http.Response(
       jsonEncode(
-        failing ? {'code': 'XX000', 'message': 'boom', 'details': null} : body,
+        failing ? {'code': failCode, 'message': 'boom', 'details': null} : body,
       ),
       failing ? 500 : 200,
       request: r, // postgrest reads response.request

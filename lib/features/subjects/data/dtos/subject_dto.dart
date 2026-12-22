@@ -3,6 +3,7 @@ import '../../domain/entities/subject_entity.dart';
 class SubjectDto {
   final String userSubjectId;
   final String? subjectId;
+  final String? customSubjectId;
   final String name;
   final String? shortName;
   final int? academicYear;
@@ -16,6 +17,7 @@ class SubjectDto {
   const SubjectDto({
     required this.userSubjectId,
     this.subjectId,
+    this.customSubjectId,
     required this.name,
     this.shortName,
     this.academicYear,
@@ -50,6 +52,7 @@ class SubjectDto {
     return SubjectDto(
       userSubjectId: json['id'] as String,
       subjectId: null,
+      customSubjectId: json['custom_subject_id'] as String?,
       name: customRel?['name'] as String? ?? 'Untitled',
       shortName: customRel?['course_code'] as String?,
       academicYear: null,
@@ -65,6 +68,7 @@ class SubjectDto {
   SubjectEntity toEntity() => SubjectEntity(
     userSubjectId: userSubjectId,
     subjectId: subjectId,
+    customSubjectId: customSubjectId,
     name: name,
     shortName: shortName,
     academicYear: academicYear,
