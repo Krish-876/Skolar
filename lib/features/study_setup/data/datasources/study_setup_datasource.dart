@@ -1,0 +1,145 @@
+import 'package:Skolar/shared/models/exam_type.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../../domain/entities/study_setup.dart';
+import '../../domain/entities/upcoming_event.dart';
+import '../../domain/repositories/study_setup_repository.dart' show ExamDates;
+
+const _capacityKey = 'capacity_hour_mapping';
+
+abstract class StudySetupDataSource {
+  /// Null when nobody is signed in.
+  String? get userId;
+  Future<WeekMinutes?> getStudyMinutes();
+  Future<void> saveStudyMinutes(WeekMinutes minutes);
+  Future<ExamDates> getExamDates();
+  Future<void> saveExamDate(String userSubjectId, ExamType type, DateTime date);
+  Future<void> clearExamDate(String userSubjectId, ExamType type);
+  Future<UpcomingEvents> getUpcomingExams(DateTime today);
+}
+
+class StudySetupSupabaseDataSource implements StudySetupDataSource {
+  final SupabaseClient _client;
+  final String? Function()? _currentUserId;
+
+  StudySetupSupabaseDataSource(
+    this._client, {
+    String? Function()? currentUserId,
+  }) : _currentUserId = currentUserId;
+
+  @override
+  String? get userId =>
+      _currentUserId != null ? _currentUserId() : _client.auth.currentUser?.id;
+
+  String get _signedInUserId =>
+      userId ?? (throw StateError('No authenticated user'));
+
+  @override
+  Future<WeekMinutes?> getStudyMinutes() async {
+    // RLS also exposes global rows (user_id IS NULL), so filter to our own.
+    final row = await _client
+        .from('nova_config')
+        .select('value')
+        .eq('user_id', _signedInUserId)
+        .eq('key', _capacityKey)
+        .maybeSingle();
+    return parseCapacityValue(row?['value']);
+  }
+
+  @override
+  Future<void> saveStudyMinutes(WeekMinutes minutes) async {
+    await _client.from('nova_config').upsert({
+      'user_id': _signedInUserId,
+      'key': _capacityKey,
+      'value': capacityValue(minutes),
+    }, onConflict: 'user_id,key');
+  }
+
+  @override
+  Future<ExamDates> getExamDates() async {
+    // RLS limits these rows to the student's own subjects.
+    final rows = await _client
+        .from('user_subject_exams')
+        .select('user_subject_id, exam_type, exam_date');
+    final dates = <String, Map<ExamType, DateTime>>{};
+    for (final row in rows) {
+      for (final type in examSlots) {
+        if (type.apiValue != row['exam_type']) continue;
+        (dates[row['user_subject_id'] as String] ??= {})[type] = DateTime.parse(
+          row['exam_date'] as String,
+        );
+      }
+    }
+    return dates;
+  }
+
+  @override
+  Future<void> saveExamDate(
+    String userSubjectId,
+    ExamType type,
+    DateTime date,
+  ) async {
+    await _client.from('user_subject_exams').upsert({
+      'user_subject_id': userSubjectId,
+      'exam_type': type.apiValue,
+      'exam_date': plainDate(date),
+    }, onConflict: 'user_subject_id,exam_type');
+  }
+
+  @override
+  Future<void> clearExamDate(String userSubjectId, ExamType type) async {
+    await _client
+        .from('user_subject_exams')
+        .delete()
+        .eq('user_subject_id', userSubjectId)
+        .eq('exam_type', type.apiValue);
+  }
+
+  @override
+  Future<UpcomingEvents> getUpcomingExams(DateTime today) async {
+    _signedInUserId; // signed out is an error, not "no exams"
+    // One query for every subject; RLS limits it to the student's own.
+    final rows = await _client
+        .from('user_subject_exams')
+        .select(
+          'user_subject_id, exam_type, exam_date, '
+          'user_subjects!inner(subjects(name, short_name), '
+          'custom_subjects(name, course_code))',
+        )
+        .gte('exam_date', plainDate(today))
+        .order('exam_date', ascending: true);
+
+    final events = [
+      for (final row in rows)
+        for (final type in examSlots)
+          if (type.apiValue == row['exam_type'])
+            UpcomingEvent(
+              title: _subjectShortName(row['user_subjects']),
+              subtitle: examLabel(type),
+              date: DateTime.parse(row['exam_date'] as String),
+              type: UpcomingEventType.exam,
+              sourceId: row['user_subject_id'] as String,
+            ),
+    ];
+    if (events.isNotEmpty) return (events: events, hasPast: false);
+
+    // Nothing ahead: check once whether any date was ever set.
+    final any = await _client.from('user_subject_exams').select('id').limit(1);
+    return (events: events, hasPast: any.isNotEmpty);
+  }
+
+  static String _subjectShortName(Object? userSubject) {
+    final row = userSubject as Map<String, dynamic>;
+    final catalog = row['subjects'] as Map<String, dynamic>?;
+    final custom = row['custom_subjects'] as Map<String, dynamic>?;
+    for (final name in [
+      catalog?['short_name'],
+      catalog?['name'],
+      custom?['course_code'],
+      custom?['name'],
+    ]) {
+      if (name is String && name.trim().isNotEmpty) return name.trim();
+    }
+    return 'Subject';
+  }
+}

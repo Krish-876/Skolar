@@ -1,4 +1,5 @@
 import 'package:Skolar/core/routing/app_shell.dart';
+import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.dart';
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
 import 'package:Skolar/model_viewer.dart';
 // import 'package:Skolar/place_holder.dart';
@@ -84,6 +85,7 @@ class AppRoutes {
   static const String knowledgeTree = '/knowledge-tree';
   static const String novaChat = '/nova-chat';
   static const String mathGame = '/math-game';
+  static const String studyHours = '/study-hours';
 
   /// Debug-only (registered only when kDebugMode is true).
   static const String animationPlayground = '/dev/animation-playground';
@@ -214,6 +216,10 @@ final goRouterProvider = GoRouter(
     ),
     GoRoute(path: AppRoutes.mathGame, builder: (_, _) => const MathGamePage()),
     GoRoute(path: AppRoutes.subjects, builder: (_, _) => const SubjectsPage()),
+    GoRoute(
+      path: AppRoutes.studyHours,
+      builder: (_, _) => const StudyHoursPage(),
+    ),
     GoRoute(
       path: AppRoutes.examPrediction,
       builder: (_, _) => const ExamPredictionPage(),

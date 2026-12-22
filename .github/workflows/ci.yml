@@ -214,6 +214,33 @@ jobs:
             mypy backend/nova --ignore-missing-imports
           fi
 
+  python-test:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Tests must run without secrets: live-database tests skip themselves.
+      PYTHON_DOTENV_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: 'pip'
+          cache-dependency-path: |
+            backend/requirements-test.txt
+            backend/requirements-lint.txt
+            backend/requirements-dev.txt
+            backend/nova/requirements.txt
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r backend/requirements-test.txt
+      - name: Test
+        working-directory: backend
+        run: python -m pytest
+
   branch-up-to-date:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'

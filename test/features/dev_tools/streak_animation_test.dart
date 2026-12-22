@@ -22,9 +22,7 @@ void main() {
     Future<void> pump(WidgetTester tester, {required bool revealed}) =>
         tester.pumpWidget(
           MaterialApp(
-            home: Scaffold(
-              body: StreakCounter(streak: 42, revealed: revealed),
-            ),
+            home: Scaffold(body: StreakCounter(streak: 42, revealed: revealed)),
           ),
         );
 

@@ -195,6 +195,9 @@ class SubjectRow extends StatelessWidget {
   final VoidCallback? onDelete;
   final int index;
 
+  /// Extra content under the handout chip, hidden in edit mode.
+  final Widget? footer;
+
   const SubjectRow({
     super.key,
     required this.subject,
@@ -208,6 +211,7 @@ class SubjectRow extends StatelessWidget {
     this.onUnstageHandout,
     this.onDelete,
     this.index = 0,
+    this.footer,
   });
 
   @override
@@ -317,6 +321,7 @@ class SubjectRow extends StatelessWidget {
                 onPick: onPickHandout,
                 onUnstage: onUnstageHandout,
               ),
+              if (footer != null) ...[const SizedBox(height: 8), footer!],
             ],
           ],
         ),
