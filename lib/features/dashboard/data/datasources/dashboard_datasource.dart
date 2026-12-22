@@ -60,6 +60,7 @@ class DashboardDummyDataSource implements DashboardDataSource {
     await Future.delayed(const Duration(milliseconds: 400));
     // 132.5 h this semester ≈ 477_000 s; 8 h this week ≈ 28_800 s
     return ProgressStatsDto(
+      currentStreak: 3,
       tasksCompletedThisWeek: 9,
       tasksPlannedThisWeek: 14,
       focusSecondsThisSemester: 477000,
