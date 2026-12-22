@@ -6,7 +6,7 @@ them are mounted inside each other:
 
 | Service | Location | Port (dev) | Purpose |
 |---|---|---|---|
-| Question generation / study plans (DICL pipeline) | `backend/pyq/rag/` | `8000` | Generate MCQ/open questions, upload PYQs, extract study plans |
+| Question generation / study plans (DICL pipeline) | `backend/pyq/rag/` | `8090` | Generate MCQ/open questions, upload PYQs, extract study plans |
 | Nova API (chat, facts, reasoning, proposals) | `backend/nova/` | `8080` | Everything documented in [NOVA.md](NOVA.md) |
 | Nova trigger-check | `backend/app/` | `8001` | `POST /nova/trigger/check` — see [NOVA.md](NOVA.md#nova-trigger-layer-backendapp) |
 
@@ -48,10 +48,10 @@ own service is documented in full in [NOVA.md](NOVA.md).
 ```bash
 cd backend
 pip install -r requirements.txt
-uvicorn pyq.rag.main:app --reload --port 8000
+uvicorn pyq.rag.main:app --reload --port 8090
 ```
 
-Interactive API docs at `http://localhost:8000/docs`. Running it as a module
+Interactive API docs at `http://localhost:8090/docs`. Running it as a module
 (`python -m pyq.rag.main`) instead binds `0.0.0.0` by default (see
 `backend/pyq/rag/main.py`'s own `uvicorn.run(..., host="0.0.0.0", ...)` call)
 — the `uvicorn ... --reload` form above does **not**, it defaults to
@@ -59,10 +59,10 @@ Interactive API docs at `http://localhost:8000/docs`. Running it as a module
 explicitly:
 
 ```bash
-uvicorn pyq.rag.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn pyq.rag.main:app --reload --host 0.0.0.0 --port 8090
 ```
 
-`.env` (in `backend/`, not committed) needs `SUPABASE_URL`, `SUPABASE_KEY`,
+`backend/.env` (not committed) needs `SUPABASE_URL`, `SUPABASE_KEY`,
 `GROQ_API_KEY`; optional `GROQ_API_KEY_2` for one-retry fallback. Full
 environment variable reference (including rate-limit tuning) is in
 [`backend/pyq/ONBOARDING.md` §4](backend/pyq/ONBOARDING.md).
@@ -87,11 +87,13 @@ limit can be treated as global.
 
 ### Environment variables
 
-Read from `backend/.env` (not committed); see `.env.example` at the repo root.
+Read from `backend/.env` (not committed); copy `.env.example` from the repo root
+there. Server keys live only in that file: Flutter must never package them,
+because anything inside an app build can be read by whoever has the app.
 
 | Variable | Default | Used by |
 |---|---|---|
-| `ENV` | unset | `production` turns HTTPS enforcement on (`backend/app/main.py`) |
+| `ENV` | unset | `production` turns HTTPS enforcement on (`backend/app/main.py`) and turns off `/docs`, `/redoc` and `/openapi.json` in all three services (`shared/http.py`) |
 | `REQUIRE_HTTPS` | `true` if `ENV=production`, else `false` | Overrides the above (`1/true/yes/on`) |
 | `ALLOWED_ORIGINS` | localhost dev origins | Comma-separated CORS origins (`shared/http.py`, `pyq/rag/main.py`) |
 | `MAX_UPLOAD_MB` | `25` | PYQ upload size cap; invalid/non-positive falls back to 25 |
@@ -350,7 +352,7 @@ cd backend/pyq/rag
 python evaluate.py
 ```
 
-Requires a server already running on `http://localhost:8000` (`evaluate.py`
+Requires a server already running on `http://localhost:8090` (`evaluate.py`
 talks to it over HTTP — it doesn't need to run from inside a specific venv,
 just needs `requests`, `numpy`, `sentence-transformers` importable). Spends
 real Groq tokens (10 MCQs + 5 open-ended per run) — don't run it reflexively.

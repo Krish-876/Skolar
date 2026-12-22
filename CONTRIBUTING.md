@@ -350,7 +350,7 @@ class MockTestNotifier extends Notifier<MockTestState> {
 - Write the RLS policy in the same migration/PR that creates the table — don't ship a table without one, even temporarily.
 - DTOs map Supabase JSON responses 1:1 with `@JsonSerializable`; conversion to domain entities happens via `.toDomain()`, same as any other data source.
 - Migrations live under `supabase/migrations/`, timestamped and never edited after being merged to `master` — write a new migration to fix a previous one.
-- **Merging a migration PR does NOT auto-apply it to production.** Auto-deploy requires Supabase Pro, which we don't have. There is no preview database either — CI's Supabase check only validates migration SQL syntax, it does not deploy anywhere. Whoever merges must run `supabase db push` against production immediately after merging, or note explicitly in the PR thread that it's pending. Because there's no preview environment, review migration SQL carefully before merge — the first time it runs anywhere is production.
+- **Merging a migration PR does NOT auto-apply it to production.** Auto-deploy requires Supabase Pro, which we don't have. There is no preview database either — CI's Supabase check only validates migration SQL syntax, it does not deploy anywhere. Whoever merges must run `supabase link --project-ref <project-ref>` (once per checkout, to choose the target project) and then `supabase db push` against production immediately after merging, or note explicitly in the PR thread that it's pending. Because there's no preview environment, review migration SQL carefully before merge — the first time it runs anywhere is production.
 - Before proposing a new Nova-related table or field, check it against `Spec.md` — several fields are intentionally computed live rather than stored (see spec #2).
 - Test RLS changes against a non-owner-authenticated session before merging, not just as the table owner (service role bypasses RLS and will hide bugs).
 
@@ -360,6 +360,7 @@ class MockTestNotifier extends Notifier<MockTestState> {
 
 - Never commit `.env`, API keys, or service role keys. `.env` must be in `.gitignore` from the start of any new project/module.
 - Use `.env.example` with placeholder values so teammates know what variables are required.
+- Server keys live only in `backend/.env` (copy `.env.example` there). Flutter must never package them: anything inside an app build can be read by whoever has the app. The app needs no `.env`, and CI's `asset-env-check` job fails if one is listed as an asset or ends up in the built bundle.
 - If a secret is accidentally committed: rotate the key immediately, then scrub history with `git filter-repo` — don't just delete the file in a new commit, since the secret remains in history.
 - Service role / admin Supabase keys are never used client-side, only in backend/server contexts.
 - Every push and PR is scanned by CI's `gitleaks` job against full git history (not just the diff), so a leaked secret will be caught even if it's buried a few commits back on the branch — but this is a backstop, not a substitute for the practices above.

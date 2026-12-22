@@ -210,7 +210,7 @@ flutter run
 # Python backend (local)
 cd lib/core/ai/rag_llms
 source myenv311/bin/activate
-uvicorn main:app --reload --port 8000
+uvicorn main:app --reload --port 8090
 
 # Backend is also deployed on Railway — see _kBaseUrl in mock_tests_provider.dart
 ```
