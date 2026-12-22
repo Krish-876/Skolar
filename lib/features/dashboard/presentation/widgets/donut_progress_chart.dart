@@ -64,7 +64,7 @@ class DonutProgressChart extends StatelessWidget {
     this.radius = 55,
     this.lineWidth = 10,
     this.center,
-    this.progressColor = AppTheme.accent,
+    this.progressColor = AppTheme.progressRing,
     this.innerRings = const [],
   });
 
@@ -75,7 +75,7 @@ class DonutProgressChart extends StatelessWidget {
       DonutRingData(
         percent: capped,
         progressColor: progressColor,
-        backgroundColor: AppTheme.surface.withValues(alpha: 0.4),
+        backgroundColor: AppTheme.surface,
         lineWidth: lineWidth,
       ),
       ...innerRings,

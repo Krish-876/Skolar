@@ -185,7 +185,7 @@ class _Progress extends StatelessWidget {
           LinearProgressIndicator(
             value: (completedSeconds / (target * 60)).clamp(0.0, 1.0),
             minHeight: 6,
-            color: AppTheme.accentPurple,
+            color: AppTheme.white,
             backgroundColor: AppTheme.surfaceLight,
             borderRadius: BorderRadius.circular(AppTheme.radiusSm),
           ),

@@ -102,6 +102,47 @@ void _expectNoInvitation() {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('the dashboard tile fits three ruled events', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final s = FakeServer()
+      ..examRows = [
+        _exam('2026-03-11'),
+        _exam('2026-03-20', subject: 'Operating Systems'),
+        _exam('2026-03-25', subject: 'DBMS'),
+        _exam('2026-03-28', subject: 'Maths'),
+      ];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          studySetupDataSourceProvider.overrideWithValue(s.dataSource),
+          setupClockProvider.overrideWithValue(() => _today),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            // The size it gets beside the progress card on a narrow phone.
+            body: Center(
+              child: SizedBox(
+                width: 158,
+                height: 116,
+                child: UpcomingEventsTile(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('DSA'), findsOneWidget);
+    expect(find.text('DBMS'), findsOneWidget);
+    expect(find.text('Maths'), findsNothing);
+    // Between events only, none under the heading.
+    expect(find.byType(Divider), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
   group('saved events', () {
     testWidgets('failed refresh shows them with a note; retry recovers', (
       tester,

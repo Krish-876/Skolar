@@ -138,8 +138,10 @@ class UpcomingEventsCard extends ConsumerWidget {
             ),
           ),
           if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
-          for (final event in events.take(_shownOnCard))
+          for (final (i, event) in events.take(_shownOnCard).indexed) ...[
+            if (i > 0) _ruledLine,
             _EventRow(event: event, today: today),
+          ],
           if (events.length > _shownOnCard)
             TextButton(
               onPressed: () => showModalBottomSheet<void>(
@@ -158,8 +160,54 @@ class UpcomingEventsCard extends ConsumerWidget {
   }
 }
 
-/// Half-width summary of [UpcomingEventsCard] showing the next event, shaped
-/// like the closed progress card it sits beside. Tapping it opens the full card.
+/// The faint rule between events, like the lines of a notebook.
+final _ruledLine = Divider(
+  height: 1,
+  thickness: 1,
+  color: AppTheme.white.withValues(alpha: 0.12),
+);
+
+/// One event on [UpcomingEventsTile]: its name beside its countdown.
+class _TileEventRow extends StatelessWidget {
+  final UpcomingEvent event;
+  final DateTime today;
+
+  const _TileEventRow({required this.event, required this.today});
+
+  @override
+  Widget build(BuildContext context) {
+    final days = daysUntil(event.date, today);
+    final urgent = days <= _urgentDays;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              event.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: _style(12, AppTheme.onBackground, FontWeight.w600),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _countdown(days),
+            style: _style(
+              11,
+              urgent ? AppTheme.accent : AppTheme.onBackground2,
+              urgent ? FontWeight.bold : FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Half-width summary of [UpcomingEventsCard] showing the next few events,
+/// shaped like the closed progress card it sits beside. Tapping it opens the full card.
 class UpcomingEventsTile extends ConsumerWidget {
   const UpcomingEventsTile({super.key});
 
@@ -191,7 +239,6 @@ class UpcomingEventsTile extends ConsumerWidget {
     // "no dates set".
     final String headline;
     String? detail;
-    var urgent = false;
     VoidCallback? onTap = openCard;
     if (async.isLoading && next == null) {
       headline = 'Loading…';
@@ -205,22 +252,12 @@ class UpcomingEventsTile extends ConsumerWidget {
           ? 'No exams saved'
           : 'Set exam dates';
     } else {
-      final days = daysUntil(next.date, today);
       headline = next.title;
-      detail = _countdown(days);
-      urgent = days <= _urgentDays;
     }
 
-    // Same fill, border and corners as the closed progress card.
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppTheme.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppTheme.white.withValues(alpha: 0.14),
-          width: 1.2,
-        ),
-      ),
+    return GlassCard(
+      borderRadius: 20,
+      enableBlur: false,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -229,35 +266,37 @@ class UpcomingEventsTile extends ConsumerWidget {
           child: MediaQuery.withClampedTextScaling(
             maxScaleFactor: 1.0,
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    'Upcoming events',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _style(12, AppTheme.onBackground2),
+                  // Shrinks rather than cuts off on a narrow screen.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Upcoming events',
+                      style: _style(17, AppTheme.onBackground, FontWeight.w700),
+                    ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    headline,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: _style(14, AppTheme.onBackground, FontWeight.w600),
-                  ),
-                  if (detail != null) ...[
+                  const SizedBox(height: 14),
+                  if (next != null)
+                    for (final (i, event)
+                        in events!.take(_shownOnCard).indexed) ...[
+                      if (i > 0) _ruledLine,
+                      _TileEventRow(event: event, today: today),
+                    ]
+                  else ...[
                     const SizedBox(height: 4),
                     Text(
-                      detail,
-                      maxLines: 1,
-                      style: _style(
-                        13,
-                        urgent ? AppTheme.accent : AppTheme.onBackground2,
-                        urgent ? FontWeight.bold : FontWeight.w500,
-                      ),
+                      headline,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: _style(12, AppTheme.onBackground, FontWeight.w600),
                     ),
+                    if (detail != null)
+                      Text(detail, style: _style(11, AppTheme.onBackground2)),
                   ],
                 ],
               ),
@@ -395,8 +434,10 @@ class _AllEventsSheet extends ConsumerWidget {
       children: [
         if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
         for (final event in events)
-          if (daysUntil(event.date, today) >= 0)
+          if (daysUntil(event.date, today) >= 0) ...[
             _EventRow(event: event, today: today),
+            _ruledLine,
+          ],
       ],
     );
   }

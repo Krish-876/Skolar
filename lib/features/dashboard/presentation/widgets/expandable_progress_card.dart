@@ -149,17 +149,7 @@ class ClosedProgressCard extends ConsumerWidget {
         valueListenable: expansionProgress,
         builder: (context, progress, child) =>
             Opacity(opacity: progress == 0 ? 1 : 0, child: child),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: AppTheme.white.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: AppTheme.white.withValues(alpha: 0.14),
-              width: 1.2,
-            ),
-          ),
-          child: Padding(padding: const EdgeInsets.all(1.2), child: content),
-        ),
+        child: GlassCard(borderRadius: 20, enableBlur: false, child: content),
       ),
     );
   }
@@ -671,7 +661,7 @@ class _CardSurface extends ConsumerWidget {
     // during the drag instead of a clean static-vs-moving state change.
     final isStatic = progress <= 0.0;
     final glassColor = isStatic
-        ? AppTheme.white.withValues(alpha: 0.06)
+        ? AppTheme.white.withValues(alpha: 0.03)
         : AppTheme.pureBlack;
 
     // `BackdropFilter` forces a compositing saveLayer every frame it's in
@@ -687,7 +677,7 @@ class _CardSurface extends ConsumerWidget {
         borderRadius: BorderRadius.circular(cornerRadius),
         border: isStatic
             ? Border.all(
-                color: AppTheme.white.withValues(alpha: 0.14),
+                color: AppTheme.white.withValues(alpha: 0.08),
                 width: 1.2,
               )
             : null,
