@@ -58,7 +58,9 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import random
+from concurrent.futures import ProcessPoolExecutor
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -469,7 +471,8 @@ def make_methods(legacy: bool = False) -> list[Method]:
 class Metrics:
     on_time: int = 0
     with_deadline: int = 0
-    worst_late: int = 0
+    worst_late: int = 0  # clipped at 0 (as before)
+    signed_late: int | None = None  # negative = days to spare; None = no deadlines
     overloaded: int = 0
     idle: int = 0
     changes: int = 0
@@ -523,6 +526,7 @@ def run_one(method: Method, student: Student, curriculum: Curriculum, days: int)
         if late <= 0:
             m.on_time += 1
         m.worst_late = max(m.worst_late, late)
+        m.signed_late = late if m.signed_late is None else max(m.signed_late, late)
     return m
 
 
@@ -589,64 +593,165 @@ SCENARIOS: list[tuple[str, Callable[[random.Random], Curriculum]]] = [
 ]
 
 
+CORE = ("nova_full", "template", "roll_to_today", "edf", "moore_hodgson")
+FIELDS = ("on_time", "worst_late", "signed_late", "changes")
+
+
+def run_seed(
+    seed: int,
+    days: int,
+    legacy: bool,
+    only: tuple[str, ...] | None,
+    tolerance: int | None = None,
+    nova_tolerance: int | None = None,
+):
+    """Run every scenario x student x method for one seed (executed in a worker process)."""
+    methods = [m for m in make_methods(legacy) if only is None or m.name in only]
+    if tolerance is not None:
+        methods = [NovaMethod(f"nova_tol{tolerance}", replace(DEFAULT_CONFIG, stability_tolerance_days=tolerance))] + [
+            m for m in methods if not m.name.startswith("nova")
+        ]
+    if nova_tolerance is not None:
+        methods = [
+            NovaMethod("nova_full", replace(DEFAULT_CONFIG, stability_tolerance_days=nova_tolerance))
+            if m.name == "nova_full"
+            else m
+            for m in methods
+        ]
+    rng = random.Random(1000 + seed)
+    curricula = {"random": make_curriculum(rng)}
+    students = make_students(rng, days)  # same students for every scenario
+    for sc, fn in SCENARIOS[1:]:
+        curricula[sc] = fn(random.Random(2000 + seed))
+    out: dict[tuple[str, str, str], Metrics] = {}
+    prereq: dict[str, tuple[int, int]] = {}
+    for sc, cur in curricula.items():
+        prereq[sc] = (sum(1 for t in cur.topics if t.prerequisites), len(cur.topics))
+        for stu in students:
+            for mt in methods:
+                out[(sc, stu.name, mt.name)] = run_one(mt, stu, cur, days)
+    return seed, out, prereq
+
+
+def _mean(xs: list[float]) -> float:
+    return sum(xs) / len(xs)
+
+
+def bootstrap_ci(xs: list[float], reps: int = 4000, rng_seed: int = 12345) -> tuple[float, float]:
+    """95% percentile bootstrap CI of the mean over seeds (seeded, deterministic)."""
+    r = random.Random(rng_seed)
+    n = len(xs)
+    means = sorted(sum(xs[r.randrange(n)] for _ in range(n)) / n for _ in range(reps))
+    return means[int(0.025 * reps)], means[int(0.975 * reps) - 1]
+
+
+def _value(m: Metrics, f: str) -> float:
+    v = getattr(m, f)
+    return 0.0 if v is None else float(v)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--seed-from", type=int, default=101, help="first seed (reporting set is 101-200)")
+    ap.add_argument("--seed-to", type=int, default=200)
     ap.add_argument("--days", type=int, default=42)
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--legacy", action="store_true", help="nova before the fixes (learned x 0.85 etc.)")
-    ap.add_argument("--summary", action="store_true", help="only print the ALL STUDENTS tables")
+    ap.add_argument("--all-methods", action="store_true", help="include the ablation rows")
+    ap.add_argument("--nova-tolerance", type=int, default=None, help="override stability_tolerance_days for nova_full")
+    ap.add_argument("--versus", default="edf", help="baseline for the paired differences")
+    ap.add_argument(
+        "--tolerance-sweep", type=int, nargs="*", help="calibration: run nova with these stability tolerances"
+    )
     args = ap.parse_args(argv)
 
-    methods = make_methods(args.legacy)
-    names = [mt.name for mt in methods]
-    rows: dict[tuple[str, str, str], list[Metrics]] = {}
-    student_names: list[str] = []
+    only = None if args.all_methods else CORE
+    seeds = list(range(args.seed_from, args.seed_to + 1))
+    results: dict[int, dict[tuple[str, str, str], Metrics]] = {}
     prereq_counts: dict[str, list[tuple[int, int]]] = {n: [] for n, _ in SCENARIOS}
-    for seed in range(args.seeds):
-        rng = random.Random(1000 + seed)
-        curricula = {"random": make_curriculum(rng)}
-        students = make_students(rng, args.days)  # same students for every scenario
-        for sc, fn in SCENARIOS[1:]:
-            curricula[sc] = fn(random.Random(2000 + seed))
-        student_names = [stu.name for stu in students]
-        for sc, cur in curricula.items():
-            prereq_counts[sc].append((sum(1 for t in cur.topics if t.prerequisites), len(cur.topics)))
-            for stu in students:
-                for mt in methods:
-                    rows.setdefault((sc, stu.name, mt.name), []).append(run_one(mt, stu, cur, args.days))
 
-    def avg(ms: list[Metrics], f: Callable[[Metrics], float]) -> float:
-        return sum(f(x) for x in ms) / len(ms)
+    def collect(tol: int | None) -> dict[int, dict[tuple[str, str, str], Metrics]]:
+        res: dict[int, dict[tuple[str, str, str], Metrics]] = {}
+        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+            futs = [pool.submit(run_seed, sd, args.days, args.legacy, only, tol, args.nova_tolerance) for sd in seeds]
+            for fu in futs:
+                sd, out, pre = fu.result()
+                res[sd] = out
+                if tol is None or tol == args.tolerance_sweep[0]:
+                    for sc, v in pre.items():
+                        prereq_counts[sc].append(v)
+        return res
 
-    head = f"{'student':<16}{'method':<22}{'on_time':>10}{'worst_late':>12}{'overloaded':>12}{'idle_min':>10}{'changes':>9}"
+    sweeps = args.tolerance_sweep
+    if sweeps:
+        print(f"CALIBRATION (seeds {seeds[0]}-{seeds[-1]}): stability_tolerance_days vs {args.versus}")
+        for tol in sweeps:
+            res = collect(tol)
+            line = []
+            for f in FIELDS:
+                diffs = [
+                    _mean(
+                        [
+                            _value(res[sd][(sc, stu, f"nova_tol{tol}")], f) - _value(res[sd][(sc, stu, args.versus)], f)
+                            for sc, _ in SCENARIOS
+                            for stu in {k[1] for k in res[sd]}
+                        ]
+                    )
+                    for sd in seeds
+                ]
+                line.append(f"{f} {_mean(diffs):+.3f}")
+            print(f"  tolerance={tol}: " + "  ".join(line))
+        return
+    results = collect(None)
+    students = sorted({k[1] for k in results[seeds[0]]})
+    names = sorted({k[2] for k in results[seeds[0]]}, key=lambda n: (not n.startswith("nova_full"), n))
+    scen = [n for n, _ in SCENARIOS]
 
-    def line(label: str, n: str, ms: list[Metrics]) -> str:
-        ot = f"{avg(ms, lambda x: x.on_time):.1f}/{avg(ms, lambda x: x.with_deadline):.1f}"
-        return (
-            f"{label:<16}{n:<22}{ot:>10}{avg(ms, lambda x: x.worst_late):>12.1f}"
-            f"{avg(ms, lambda x: x.overloaded):>12.1f}{avg(ms, lambda x: x.idle):>10.0f}"
-            f"{avg(ms, lambda x: x.changes):>9.1f}"
-        )
-
-    print(f"seeds={args.seeds} days={args.days}  (mean over seeds; on_time = on-time / topics with a deadline)")
+    print(f"seeds {seeds[0]}-{seeds[-1]} ({len(seeds)} seeds) days={args.days} jobs={args.jobs}")
     print("topics with prerequisites / topics, mean over seeds:")
     for sc, counts in prereq_counts.items():
-        w = sum(c[0] for c in counts) / len(counts)
-        t = sum(c[1] for c in counts) / len(counts)
-        print(f"  {sc:<11} {w:.1f} / {t:.1f}")
-    for sc, _ in SCENARIOS:
-        print(f"\n=== scenario: {sc} ===")
-        print(head)
-        print("-" * len(head))
-        for s in [] if args.summary else student_names:
-            for n in names:
-                print(line(s, n, rows[(sc, s, n)]))
-            print()
-        print(f"ALL STUDENTS, scenario {sc} (mean per student)")
+        print(f"  {sc:<11} {_mean([c[0] for c in counts]):.1f} / {_mean([c[1] for c in counts]):.1f}")
+
+    head = f"{'scenario':<12}{'method':<22}{'on_time':>10}{'worst_late':>12}{'signed':>9}{'overloaded':>12}{'idle_min':>10}{'changes':>9}"
+    for sc in [*scen, "overall"]:
+        print(f"\n=== {sc}: mean per student over {len(seeds)} seeds ===")
         print(head)
         print("-" * len(head))
         for n in names:
-            print(line("all", n, [x for s in student_names for x in rows[(sc, s, n)]]))
+            cells = [
+                results[sd][(c, stu, n)]
+                for sd in seeds
+                for c in (scen if sc == "overall" else [sc])
+                for stu in students
+            ]
+            ot = f"{_mean([x.on_time for x in cells]):.2f}/{_mean([x.with_deadline for x in cells]):.1f}"
+            print(
+                f"{sc:<12}{n:<22}{ot:>10}{_mean([x.worst_late for x in cells]):>12.2f}"
+                f"{_mean([_value(x, 'signed_late') for x in cells]):>9.2f}"
+                f"{_mean([x.overloaded for x in cells]):>12.2f}{_mean([x.idle for x in cells]):>10.0f}"
+                f"{_mean([x.changes for x in cells]):>9.1f}"
+            )
+
+    versus = args.versus
+    print(
+        f"\nPAIRED DIFFERENCE nova_full - {versus}  (mean over seeds of per-seed mean over students; 95% bootstrap CI over seeds)"
+    )
+    print("on_time: + is better for nova; worst_late / signed_late / changes: - is better for nova")
+    print(f"{'scenario':<12}" + "".join(f"{f:>30}" for f in FIELDS))
+    for sc in [*scen, "overall"]:
+        cols = []
+        for f in FIELDS:
+            diffs = []
+            for sd in seeds:
+                vals = [
+                    _value(results[sd][(c, stu, "nova_full")], f) - _value(results[sd][(c, stu, versus)], f)
+                    for c in (scen if sc == "overall" else [sc])
+                    for stu in students
+                ]
+                diffs.append(_mean(vals))
+            lo, hi = bootstrap_ci(diffs)
+            cols.append(f"{_mean(diffs):+.3f} [{lo:+.3f}, {hi:+.3f}]")
+        print(f"{sc:<12}" + "".join(f"{c:>30}" for c in cols))
 
 
 if __name__ == "__main__":
