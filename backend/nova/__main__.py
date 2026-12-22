@@ -11,7 +11,7 @@ from nova.services.clients import (
     start_facts_listener_threaded,
 )
 from nova.services.facts_state import FactsState
-from nova.services.chat_service import ask_nova, GROQ_MODEL
+from nova.services.chat_service import ask_nova, trim_history, GROQ_MODEL
 from nova.schemas.chat import ChatTurn
 logging.basicConfig(level=logging.WARNING)
 
@@ -56,5 +56,6 @@ def main() -> None:
         print(f"\n{answer}\n")
         history.append(ChatTurn(role="user", content=question))
         history.append(ChatTurn(role="assistant", content=answer))
+        history[:] = trim_history(history)
 if __name__ == "__main__":
     main()
