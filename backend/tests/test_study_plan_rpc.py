@@ -238,6 +238,40 @@ def test_failure_halfway_changes_nothing(authenticated_clients, service_client: 
         service_client.table("tasks").delete().eq("id", student_task["id"]).execute()
 
 
+def test_student_task_touched_by_nova_stays_student(authenticated_clients, service_client: Client, world: dict):
+    """why_log_id says who last changed a task, not who made it: a pending
+    student task that carries one is still the student's and survives plans."""
+    client_a = authenticated_clients[0]
+    student_task = client_a.rpc(
+        "add_task",
+        {
+            "p_title": "Mine, later adjusted by Nova",
+            "p_topic": "Mathematics",
+            "p_planned_for": (date.today() + timedelta(days=3)).isoformat(),
+            "p_timer_seconds": 1500,
+            "p_client_id": str(uuid.uuid4()),
+        },
+    ).execute().data
+    try:
+        service_client.table("tasks").update({"why_log_id": world["why"]}).eq("id", student_task["id"]).execute()
+
+        def row() -> dict:
+            return service_client.table("tasks").select("*").eq("id", student_task["id"]).execute().data[0]
+
+        before = row()
+        assert before["origin"] == "student"
+        assert before["why_log_id"] == world["why"]
+
+        _apply(service_client, world, [_item(1)])
+        _apply(service_client, world, [], p_allow_empty=True)
+        with pytest.raises(APIError) as exc_info:
+            _apply(service_client, world, [_item(2, id=student_task["id"])])
+        assert exc_info.value.code == "42501"
+        assert row() == before
+    finally:
+        service_client.table("tasks").delete().eq("id", student_task["id"]).execute()
+
+
 def test_task_completed_before_the_save_is_skipped(authenticated_clients, service_client: Client, world: dict):
     client_a = authenticated_clients[0]
     finished = _item(0)
@@ -429,32 +463,115 @@ def test_student_tracks_rls(authenticated_clients, world: dict):
         tracks_a.delete().eq("track", world["tag"]).execute()
 
 
-def test_student_topic_limit_under_concurrent_inserts(
+def _own_topic_count(service_client: Client, user_id: str) -> int:
+    return (
+        service_client.table("study_topics").select("id", count="exact").eq("scope", "student")
+        .eq("user_id", user_id).execute().count
+    )
+
+
+def test_student_topic_limit_single_multi_row_and_concurrent(
     authenticated_clients, service_client: Client, world: dict
 ):
+    """Exactly 500 own topics are allowed: a multi-row insert past it fails as a
+    whole, simultaneous single inserts fill the last slots and no more."""
     client_a, _b, user_a, _user_b = authenticated_clients
-    own = (
-        service_client.table("study_topics").select("id", count="exact").eq("scope", "student")
-        .eq("user_id", user_a).execute().count
-    )
-    if own >= 499:
-        pytest.skip("Student A already has 499 or more own topics.")
-    # Leave exactly one free slot. Rows carry the world's track, so cleanup removes them.
-    filler = [
-        {"scope": "student", "user_id": user_a, "track": world["tag"], "name": f"fill {n}", "est_minutes": 1}
-        for n in range(499 - own)
-    ]
-    service_client.table("study_topics").insert(filler).execute()
+    own = _own_topic_count(service_client, user_a)
+    if own > 497:
+        pytest.skip("Student A already has more than 497 own topics.")
+
+    def topic(name: str) -> dict:
+        # The world's track, so cleanup removes these rows.
+        return {"scope": "student", "user_id": user_a, "track": world["tag"], "name": name, "est_minutes": 1}
+
+    service_client.table("study_topics").insert([topic(f"fill {n}") for n in range(498 - own)]).execute()
+    assert _own_topic_count(service_client, user_a) == 498
+
+    with pytest.raises(APIError) as exc_info:
+        client_a.table("study_topics").insert([topic("x"), topic("y"), topic("z")]).execute()
+    assert exc_info.value.code == "54000"
+    assert _own_topic_count(service_client, user_a) == 498
 
     def insert(n: int) -> str:
         try:
-            client_a.table("study_topics").insert(
-                {"scope": "student", "user_id": user_a, "track": world["tag"], "name": f"race {n}", "est_minutes": 1}
-            ).execute()
+            client_a.table("study_topics").insert(topic(f"race {n}")).execute()
             return "ok"
         except APIError as e:
             return e.code
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         results = list(pool.map(insert, range(10)))
-    assert sorted(results) == ["54000"] * 9 + ["ok"]
+    assert sorted(results) == ["54000"] * 8 + ["ok"] * 2
+    assert _own_topic_count(service_client, user_a) == 500
+
+    for rows in ([topic("one more")], [topic("p"), topic("q")]):
+        with pytest.raises(APIError) as exc_info:
+            client_a.table("study_topics").insert(rows).execute()
+        assert exc_info.value.code == "54000"
+
+
+def test_counter_rule_on_every_scope(authenticated_clients, service_client: Client, world: dict):
+    client_a, _b, user_a, _user_b = authenticated_clients
+    tag = world["tag"]
+    campus_a = service_client.table("users").select("campus_id").eq("id", user_a).execute().data[0]["campus_id"]
+    topic_ids = [
+        service_client.table("study_topics").insert(
+            {**owner, "track": tag, "name": name, "est_minutes": 60, "counter_total": 5}
+        ).execute().data[0]["id"]
+        for name, owner in (
+            ("counted base", {"scope": "base"}),
+            ("counted college", {"scope": "college", "campus_id": campus_a}),
+            ("counted student", {"scope": "student", "user_id": user_a}),
+        )
+    ]
+    progress = client_a.table("study_progress")
+
+    def row(topic_id: str, done: int) -> dict:
+        return {"user_id": user_a, "study_topic_id": topic_id, "counter_done": done}
+
+    for topic_id in topic_ids:
+        for bad in (
+            lambda: progress.insert(row(topic_id, 6)).execute(),
+            lambda: progress.upsert(row(topic_id, 6), on_conflict="user_id,study_topic_id").execute(),
+        ):
+            with pytest.raises(APIError) as exc_info:
+                bad()
+            assert exc_info.value.code == "SP001", topic_id
+        progress.insert(row(topic_id, 5)).execute()
+        for bad in (
+            lambda: progress.update({"counter_done": 6}).eq("study_topic_id", topic_id).execute(),
+            lambda: progress.upsert(row(topic_id, 6), on_conflict="user_id,study_topic_id").execute(),
+        ):
+            with pytest.raises(APIError) as exc_info:
+                bad()
+            assert exc_info.value.code == "SP001", topic_id
+        progress.upsert(row(topic_id, 4), on_conflict="user_id,study_topic_id").execute()
+        assert progress.select("counter_done").eq("study_topic_id", topic_id).execute().data == [{"counter_done": 4}]
+
+
+def test_rls_rejects_before_the_counter_and_limit_checks(
+    authenticated_clients, service_client: Client, world: dict
+):
+    """A forbidden write is 42501, never SP001 / 54000, so it reveals neither a
+    hidden topic's counter_total nor another student's topic count."""
+    client_a, _b, user_a, user_b = authenticated_clients
+    campus_b = service_client.table("users").select("campus_id").eq("id", user_b).execute().data[0]["campus_id"]
+    hidden = service_client.table("study_topics").insert(
+        {"scope": "college", "campus_id": campus_b, "track": world["tag"], "name": "hidden counted",
+         "est_minutes": 60, "counter_total": 5}
+    ).execute().data[0]["id"]
+    for attempt in (
+        lambda: client_a.table("study_progress").insert(
+            {"user_id": user_a, "study_topic_id": hidden, "counter_done": 99}
+        ).execute(),
+        lambda: client_a.table("study_progress").upsert(
+            {"user_id": user_a, "study_topic_id": world["topics"]["student_b"], "counter_done": 1},
+            on_conflict="user_id,study_topic_id",
+        ).execute(),
+        lambda: client_a.table("study_topics").insert(
+            {"scope": "student", "user_id": user_b, "track": world["tag"], "name": "probe", "est_minutes": 1}
+        ).execute(),
+    ):
+        with pytest.raises(APIError) as exc_info:
+            attempt()
+        assert exc_info.value.code == "42501"

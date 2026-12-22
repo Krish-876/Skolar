@@ -2,7 +2,7 @@
 -- Study tables, RLS, their triggers and limits, and apply_study_plan
 -- (20261222120000_study_topics_and_apply_study_plan.sql). The 500-topic
 -- limit under concurrent inserts needs real parallel sessions: see
--- test_student_topic_limit_under_concurrent_inserts in
+-- test_student_topic_limit_single_multi_row_and_concurrent in
 -- backend/tests/test_study_plan_rpc.py.
 --
 -- HOW TO RUN (against a local/dev DB, never prod):
@@ -41,6 +41,18 @@ BEGIN
 END $$;
 
 -- Rows a statement affected.
+-- The message of the error a statement raises (rolled back like expect_error).
+CREATE FUNCTION pg_temp.error_message(p_sql text) RETURNS text
+LANGUAGE plpgsql AS $$
+BEGIN
+    BEGIN
+        EXECUTE p_sql;
+    EXCEPTION WHEN OTHERS THEN
+        RETURN SQLERRM;
+    END;
+    RAISE EXCEPTION 'expected an error, but succeeded: %', p_sql;
+END $$;
+
 CREATE FUNCTION pg_temp.affected(p_sql text) RETURNS integer
 LANGUAGE plpgsql AS $$
 DECLARE n integer;
@@ -71,12 +83,12 @@ $$ SELECT coalesce(string_agg(t.ctid::text || t::text, E'\n' ORDER BY t.id), '')
 
 CREATE FUNCTION pg_temp.seed_task(
     n integer, p_day integer, p_origin text DEFAULT 'nova', p_status text DEFAULT 'pending',
-    p_user uuid DEFAULT 'aaaaaaaa-0000-0000-0000-00000000000a'
+    p_user uuid DEFAULT 'aaaaaaaa-0000-0000-0000-00000000000a', p_why uuid DEFAULT NULL
 ) RETURNS void LANGUAGE sql AS
 $$ INSERT INTO public.tasks (id, user_id, week_start, planned_for, topic, title, timer_seconds,
-                             priority, reason, origin, status, completed_at)
+                             priority, reason, origin, status, completed_at, why_log_id)
    VALUES (pg_temp.tid(n), p_user, CURRENT_DATE + p_day, CURRENT_DATE + p_day, 'maths', 'task ' || n, 1500,
-           1, 'Planned by Nova', p_origin, p_status, CASE WHEN p_status = 'done' THEN now() END) $$;
+           1, 'Planned by Nova', p_origin, p_status, CASE WHEN p_status = 'done' THEN now() END, p_why) $$;
 
 -- ---- fixtures -----------------------------------------------------------
 INSERT INTO public.institutions (id, name, short_name)
@@ -94,7 +106,9 @@ INSERT INTO public.users (id, email, campus_id) VALUES
 
 INSERT INTO public.nova_why_log (id, user_id, entry_type, reasoning_summary) VALUES
     ('aaaaaaaa-1111-0000-0000-00000000000a', 'aaaaaaaa-0000-0000-0000-00000000000a', 'one_off_override', 'test'),
-    ('bbbbbbbb-1111-0000-0000-00000000000b', 'bbbbbbbb-0000-0000-0000-00000000000b', 'one_off_override', 'test');
+    ('bbbbbbbb-1111-0000-0000-00000000000b', 'bbbbbbbb-0000-0000-0000-00000000000b', 'one_off_override', 'test'),
+    -- an earlier Nova change to one of A's own tasks
+    ('aaaaaaaa-2222-0000-0000-00000000000a', 'aaaaaaaa-0000-0000-0000-00000000000a', 'one_off_override', 'earlier');
 
 INSERT INTO public.subjects (id, institution_id, name, academic_year)
 VALUES ('5ab00000-0000-0000-0000-000000000000', 'cccccccc-0000-0000-0000-000000000000', 'Study Test Subject', 1);
@@ -205,6 +219,9 @@ SELECT pg_temp.expect_error(s, 'SP001') FROM unnest(ARRAY[
 ]) s;
 INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
 VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000009', 5);
+SELECT pg_temp.ok(m !~ '[0-9]', 'the SP001 message carries no numbers: ' || m)
+FROM pg_temp.error_message($$UPDATE public.study_progress SET counter_done = 6
+    WHERE study_topic_id = '10000000-0000-0000-0000-000000000009'$$) m;
 SELECT pg_temp.expect_error(s, 'SP001') FROM unnest(ARRAY[
     $$UPDATE public.study_progress SET counter_done = 6 WHERE study_topic_id = '10000000-0000-0000-0000-000000000009'$$,
     -- moving the row to a topic without a counter keeps counter_done = 5
@@ -286,6 +303,9 @@ SELECT pg_temp.expect_error($$INSERT INTO public.study_topics (scope, user_id, t
     SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 500) n$$, '54000');
 INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
 SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 499) n;
+SELECT pg_temp.ok(m !~ '[0-9]', 'the 54000 message carries no numbers: ' || m)
+FROM pg_temp.error_message($$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+    VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'msg', 1)$$) m;
 SELECT pg_temp.expect_error(s, '54000') FROM unnest(ARRAY[
     $$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
       VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'one more', 1)$$,
@@ -339,6 +359,8 @@ SELECT pg_temp.ok(count(*) = 5 AND bool_and(proconfig @> ARRAY['search_path=publ
 FROM pg_proc WHERE proname IN ('study_topics_enforce_student_limit', 'study_progress_check_counter',
                                'study_topics_check_counter', 'study_progress_log_event',
                                'study_progress_events_append_only');
+SELECT pg_temp.ok(count(*) = 2 AND bool_and(prosecdef), 'the counter and limit checks stay SECURITY DEFINER')
+FROM pg_proc WHERE proname IN ('study_progress_check_counter', 'study_topics_enforce_student_limit');
 SELECT pg_temp.ok(count(*) = 1, 'study_progress_events has an index on (user_id, created_at)')
 FROM pg_index WHERE indrelid = 'public.study_progress_events'::regclass
   AND pg_get_indexdef(indexrelid) LIKE '%USING btree (user_id, created_at)';
@@ -442,13 +464,86 @@ FROM unnest(ARRAY[$$UPDATE public.student_tracks SET started_on = CURRENT_DATE W
                   'DELETE FROM public.student_tracks WHERE']) stmt;
 SELECT pg_temp.ok(pg_temp.affected($$DELETE FROM public.student_tracks$$) = 1, 'A deletes own track');
 
--- the 500 limit applies to students' own inserts
+-- counter rule as a student, on a base (9), college (c1) and own student (c2)
+-- topic, each with counter_total 5, through INSERT, UPDATE and upsert. c3 is
+-- campus B's, so unreadable to A.
+SAVEPOINT counter_rls;
+RESET ROLE;
+INSERT INTO public.study_topics (id, scope, campus_id, track, name, est_minutes, counter_total) VALUES
+    ('10000000-0000-0000-0000-0000000000c1', 'college', 'ca000000-0000-0000-0000-00000000000a', 'study-counter', 'c1', 60, 5),
+    ('10000000-0000-0000-0000-0000000000c3', 'college', 'cb000000-0000-0000-0000-00000000000b', 'study-counter', 'c3', 60, 5);
+CREATE TEMP TABLE counter_topics (id uuid);
+INSERT INTO counter_topics VALUES ('10000000-0000-0000-0000-000000000009'),
+    ('10000000-0000-0000-0000-0000000000c1'), ('10000000-0000-0000-0000-0000000000c2');
+GRANT SELECT ON counter_topics TO authenticated;
+CREATE FUNCTION pg_temp.upsert_progress(p_topic uuid, p_done integer) RETURNS text LANGUAGE sql AS
+$$ SELECT format('INSERT INTO public.study_progress (user_id, study_topic_id, counter_done) VALUES (%L, %L, %s)
+                  ON CONFLICT (user_id, study_topic_id) DO UPDATE SET counter_done = EXCLUDED.counter_done',
+                 'aaaaaaaa-0000-0000-0000-00000000000a', p_topic, p_done) $$;
+SET LOCAL ROLE authenticated;
+INSERT INTO public.study_topics (id, scope, user_id, track, name, est_minutes, counter_total)
+VALUES ('10000000-0000-0000-0000-0000000000c2', 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-counter', 'c2', 60, 5);
+SELECT pg_temp.expect_error(format(
+    'INSERT INTO public.study_progress (user_id, study_topic_id, counter_done) VALUES (%L, %L, 6)',
+    'aaaaaaaa-0000-0000-0000-00000000000a', id), 'SP001') FROM counter_topics;
+SELECT pg_temp.expect_error(pg_temp.upsert_progress(id, 6), 'SP001') FROM counter_topics;   -- upsert, insert path
+INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+SELECT 'aaaaaaaa-0000-0000-0000-00000000000a', id, 5 FROM counter_topics;
+SELECT pg_temp.expect_error(format(
+    'UPDATE public.study_progress SET counter_done = 6 WHERE study_topic_id = %L', id), 'SP001') FROM counter_topics;
+SELECT pg_temp.expect_error(pg_temp.upsert_progress(id, 6), 'SP001') FROM counter_topics;   -- upsert, update path
+SELECT pg_temp.affected(pg_temp.upsert_progress(id, 4)) FROM counter_topics;
+SELECT pg_temp.ok(count(*) = 3 AND bool_and(counter_done = 4), 'upserts within counter_total are kept')
+FROM public.study_progress WHERE study_topic_id IN (SELECT id FROM counter_topics);
+-- RLS answers first: progress on an unreadable topic is 42501, never SP001,
+-- so it says nothing about that topic's counter_total.
+SELECT pg_temp.expect_error(s, '42501') FROM unnest(ARRAY[
+    $$INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+      VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-0000000000c3', 99)$$,
+    $$INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+      VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000006', 1)$$,
+    -- A's own row on unreadable topic 4, reached through an upsert
+    $$INSERT INTO public.study_progress (user_id, study_topic_id, counter_done)
+      VALUES ('aaaaaaaa-0000-0000-0000-00000000000a', '10000000-0000-0000-0000-000000000004', 1)
+      ON CONFLICT (user_id, study_topic_id) DO UPDATE SET counter_done = 1$$,
+    $$UPDATE public.study_progress SET study_topic_id = '10000000-0000-0000-0000-0000000000c3', counter_done = 99
+      WHERE study_topic_id = '10000000-0000-0000-0000-000000000009'$$
+]) s;
+ROLLBACK TO counter_rls;
+
+-- the 500 limit applies to students' own inserts: exactly 500 is allowed,
+-- one more is not, whether it comes alone or in a multi-row INSERT
 SAVEPOINT a_limit;
 INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
-SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 499) n;
+SELECT 'student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'n' || n, 1 FROM generate_series(1, 498) n;
+SELECT pg_temp.expect_error($$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+    VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'x', 1),
+           ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'y', 1)$$, '54000');
+INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'number 500', 1);
+SELECT pg_temp.ok(count(*) = 500, 'A holds exactly 500 own topics')
+FROM public.study_topics WHERE scope = 'student' AND user_id = 'aaaaaaaa-0000-0000-0000-00000000000a';
 SELECT pg_temp.expect_error($$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
     VALUES ('student', 'aaaaaaaa-0000-0000-0000-00000000000a', 'study-many', 'one more', 1)$$, '54000');
 ROLLBACK TO a_limit;
+
+-- A topic insert for another student is 42501 even when that student is at
+-- the limit, so it cannot be used to learn their topic count.
+SAVEPOINT b_full;
+RESET ROLE;
+INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+SELECT 'student', 'bbbbbbbb-0000-0000-0000-00000000000b', 'study-many', 'n' || n, 1 FROM generate_series(1, 499) n;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.expect_error(s, '42501') FROM unnest(ARRAY[
+    $$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+      VALUES ('student', 'bbbbbbbb-0000-0000-0000-00000000000b', 'study-many', 'probe', 1)$$,
+    $$INSERT INTO public.study_topics (scope, user_id, track, name, est_minutes)
+      VALUES ('student', 'bbbbbbbb-0000-0000-0000-00000000000b', 'study-many', 'p1', 1),
+             ('student', 'bbbbbbbb-0000-0000-0000-00000000000b', 'study-many', 'p2', 1)$$,
+    $$UPDATE public.study_topics SET user_id = 'bbbbbbbb-0000-0000-0000-00000000000b'
+      WHERE id = '10000000-0000-0000-0000-000000000005'$$
+]) s;
+ROLLBACK TO b_full;
 
 -- tasks stay read-only for clients, including the new columns
 SELECT pg_temp.expect_error($$UPDATE public.tasks SET origin = 'nova'$$, '42501');
@@ -554,13 +649,20 @@ SELECT pg_temp.seed_task(n, d, o, s) FROM (VALUES
 ) AS v(n, d, o, s);
 SELECT pg_temp.seed_task(50, 2, 'nova', 'pending', 'bbbbbbbb-0000-0000-0000-00000000000b');
 SELECT pg_temp.seed_task(51, 2, 'nova', 'done', 'bbbbbbbb-0000-0000-0000-00000000000b');
+-- Pending student tasks that Nova changed once (why_log_id set): why_log_id
+-- says who last changed a task, not who made it, so they stay 'student' and
+-- apply_study_plan must leave them alone. 25 is in the plan range, 26 overdue.
+SELECT pg_temp.seed_task(n, d, 'student', 'pending', p_why => 'aaaaaaaa-2222-0000-0000-00000000000a')
+FROM (VALUES (25, 3), (26, -9)) AS v(n, d);
+CREATE TEMP TABLE student_why_before AS
+    SELECT id, t::text AS r FROM public.tasks t WHERE id IN (pg_temp.tid(25), pg_temp.tid(26));
 
 -- Collisions, each after valid work, so the failure is halfway through: a new
 -- row has been inserted and an existing one updated by the time it happens.
 CREATE TEMP TABLE before_plan AS SELECT pg_temp.snapshot() AS s;
 SELECT pg_temp.expect_error(format(
     'SELECT pg_temp.apply(jsonb_build_array(pg_temp.item(100, 1), pg_temp.item(20, 5), pg_temp.item(%s, 2)))', n), c)
-FROM (VALUES (24, '42501'), (43, '42501'), (44, '42501'), (900, '42501'), (33, '42501'), (50, '42501'),
+FROM (VALUES (24, '42501'), (25, '42501'), (43, '42501'), (44, '42501'), (900, '42501'), (33, '42501'), (50, '42501'),
              (51, '42501'), (41, 'TK002'), (42, 'TK003')) AS v(n, c);
 SELECT pg_temp.ok((SELECT s FROM before_plan) = pg_temp.snapshot(), 'a failure halfway changes nothing');
 
@@ -613,10 +715,10 @@ SELECT pg_temp.ok(priority = 3 AND reason = 'because', 'priority and reason stor
 FROM public.tasks WHERE id = pg_temp.tid(103);
 SELECT pg_temp.ok(
     string_agg(right(id::text, 3) || ':' || status, ',' ORDER BY id) =
-    '021:dropped,022:dropped,023:pending,024:pending,031:pending,032:missed,033:pending,034:done',
+    '021:dropped,022:dropped,023:pending,024:pending,025:pending,026:pending,031:pending,032:missed,033:pending,034:done',
     'unlisted tasks: ' || string_agg(right(id::text, 3) || ':' || status, ',' ORDER BY id))
 FROM public.tasks
-WHERE id IN (SELECT pg_temp.tid(n) FROM unnest(ARRAY[21, 22, 23, 24, 31, 32, 33, 34]) n);
+WHERE id IN (SELECT pg_temp.tid(n) FROM unnest(ARRAY[21, 22, 23, 24, 25, 26, 31, 32, 33, 34]) n);
 
 -- week_start: Monday rule, and the plan crosses at least one boundary
 SELECT pg_temp.ok(bool_and(week_start = date_trunc('week', planned_for)::date), 'week_start is the Monday')
@@ -644,10 +746,13 @@ SELECT pg_temp.ok(count(*) = 0, 'no future nova task left pending')
 FROM public.tasks
 WHERE user_id = 'aaaaaaaa-0000-0000-0000-00000000000a' AND origin = 'nova' AND status = 'pending'
   AND planned_for BETWEEN CURRENT_DATE + 1 AND CURRENT_DATE + 13;
-SELECT pg_temp.ok(count(*) = 8, 'today, student, other user and beyond-range rows are still pending')
+SELECT pg_temp.ok(count(*) = 10, 'today, student, other user and beyond-range rows are still pending')
 FROM public.tasks
 WHERE status = 'pending'
-  AND id IN (SELECT pg_temp.tid(n) FROM unnest(ARRAY[10, 11, 23, 24, 43, 50, 100, 900]) n);
+  AND id IN (SELECT pg_temp.tid(n) FROM unnest(ARRAY[10, 11, 23, 24, 25, 26, 43, 50, 100, 900]) n);
+SELECT pg_temp.ok(count(*) = 2, 'student tasks with a why_log_id are untouched by every plan above')
+FROM public.tasks t JOIN student_why_before b ON b.id = t.id AND b.r = t::text
+WHERE t.origin = 'student' AND t.status = 'pending' AND t.why_log_id = 'aaaaaaaa-2222-0000-0000-00000000000a';
 
 -- deleting a topic keeps the task and clears the link
 SELECT pg_temp.apply(jsonb_build_array(pg_temp.item(200, 1, '{"study_topic_id": "10000000-0000-0000-0000-000000000005"}')));

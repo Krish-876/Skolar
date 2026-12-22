@@ -15,6 +15,8 @@
 --
 -- tasks.origin defaults to 'student', so a task nobody labelled is never
 -- touched by apply_study_plan. Writers of Nova tasks must set origin = 'nova'.
+-- Tasks that exist before this migration all stay 'student', whatever their
+-- why_log_id: that column shows who last changed a task, not who created it.
 --
 -- Weeks of a track: a topic's target_week counts from the student's
 -- student_tracks.started_on for that topic's track. Week 1 is started_on to
@@ -27,7 +29,11 @@
 --          above 0 when the topic has no counter (also raised when a topic's
 --          counter_total is changed below a student's counter_done)
 --   SP002  an UPDATE or DELETE on study_progress_events
---   54000  a student already has 500 student topics
+--   54000  a student would have more than 500 student topics
+-- The SP001 (study_progress side) and 54000 checks are AFTER row triggers, so
+-- RLS WITH CHECK rejects a forbidden write (42501) before they can reveal a
+-- counter_total or another student's topic count. Their messages carry no
+-- numbers.
 --
 -- Size limits (CHECK, 23514): topic name 120 characters, est_minutes 6000,
 -- proof_note 1000 characters, proof_url 2000 characters and https only.
@@ -78,11 +84,15 @@ CREATE TRIGGER study_topics_set_updated_at
 COMMENT ON COLUMN public.study_topics.target_week IS
     'Week of the track, counted from student_tracks.started_on: week 1 starts on started_on, week n on started_on + 7 * (n - 1).';
 
--- At most 500 student topics per user. The per-user advisory lock makes
--- concurrent inserts for one user take turns, and the count runs after the
--- lock is held, so it sees every row a previous holder committed. Rows earlier
--- in the same multi-row INSERT are counted too. This relies on READ COMMITTED
--- (the PostgREST default), where each statement takes a fresh snapshot.
+-- At most 500 student topics per user. An AFTER row trigger, so RLS WITH CHECK
+-- has already accepted the row and a student cannot probe another student's
+-- count. The row itself, and every row of the same INSERT, is already in the
+-- table when this runs, so the count includes them and the limit is "more than
+-- 500". The per-user advisory lock makes concurrent inserts for one user take
+-- turns, and the count runs after the lock is held, so it sees every row a
+-- previous holder committed. This relies on READ COMMITTED (the PostgREST
+-- default), where each statement takes a fresh snapshot. SECURITY DEFINER so
+-- the count is not narrowed by the caller's RLS.
 CREATE OR REPLACE FUNCTION public.study_topics_enforce_student_limit()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -91,27 +101,27 @@ SET search_path = public, pg_temp
 AS $$
 BEGIN
     IF NEW.scope <> 'student' THEN
-        RETURN NEW;
+        RETURN NULL;
     END IF;
     IF TG_OP = 'UPDATE' AND OLD.scope = 'student' AND OLD.user_id IS NOT DISTINCT FROM NEW.user_id THEN
-        RETURN NEW;
+        RETURN NULL;
     END IF;
 
     PERFORM pg_advisory_xact_lock(hashtextextended('study_topics_student:' || NEW.user_id::text, 0));
 
     IF (SELECT count(*) FROM public.study_topics
-        WHERE scope = 'student' AND user_id = NEW.user_id) >= 500 THEN
-        RAISE EXCEPTION 'A student can have at most 500 own study topics' USING ERRCODE = '54000';
+        WHERE scope = 'student' AND user_id = NEW.user_id) > 500 THEN
+        RAISE EXCEPTION 'Too many own study topics for this student' USING ERRCODE = '54000';
     END IF;
 
-    RETURN NEW;
+    RETURN NULL;
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.study_topics_enforce_student_limit() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER study_topics_student_limit
-    BEFORE INSERT OR UPDATE OF scope, user_id ON public.study_topics
+    AFTER INSERT OR UPDATE OF scope, user_id ON public.study_topics
     FOR EACH ROW EXECUTE FUNCTION public.study_topics_enforce_student_limit();
 
 ALTER TABLE public.study_topics ENABLE ROW LEVEL SECURITY;
@@ -246,9 +256,13 @@ CREATE POLICY study_progress_delete ON public.study_progress
     );
 
 -- counter_done never exceeds the topic's counter_total (0 when it has none).
--- The topic row is locked FOR SHARE, which waits for, and blocks, a
--- concurrent change of counter_total, so the two checks below cannot both pass
--- against stale values.
+-- An AFTER row trigger, so RLS WITH CHECK rejects progress on an unreadable
+-- topic before this can say anything about its counter_total. The topic row
+-- is locked FOR SHARE, which waits for, and blocks, a concurrent change of
+-- counter_total, so the two checks below cannot both pass against stale
+-- values. It must stay SECURITY DEFINER: as the invoker, FOR SHARE would also
+-- apply the study_topics UPDATE policy, base and college topics would not be
+-- found, and the rule would be skipped for them.
 CREATE OR REPLACE FUNCTION public.study_progress_check_counter()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -264,18 +278,17 @@ BEGIN
 
     -- A missing topic is left to the foreign key.
     IF FOUND AND NEW.counter_done > COALESCE(v_total, 0) THEN
-        RAISE EXCEPTION 'counter_done % is above the topic''s counter_total %', NEW.counter_done, COALESCE(v_total, 0)
-            USING ERRCODE = 'SP001';
+        RAISE EXCEPTION 'counter_done is above the topic''s counter_total' USING ERRCODE = 'SP001';
     END IF;
 
-    RETURN NEW;
+    RETURN NULL;
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.study_progress_check_counter() FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER study_progress_check_counter
-    BEFORE INSERT OR UPDATE OF counter_done, study_topic_id ON public.study_progress
+    AFTER INSERT OR UPDATE OF counter_done, study_topic_id ON public.study_progress
     FOR EACH ROW EXECUTE FUNCTION public.study_progress_check_counter();
 
 -- The same rule from the topic side: counter_total cannot drop below any
@@ -444,7 +457,9 @@ ALTER TABLE public.tasks
 
 CREATE INDEX idx_tasks_study_topic ON public.tasks (study_topic_id);
 
-UPDATE public.tasks SET origin = 'nova' WHERE why_log_id IS NOT NULL;
+-- No backfill: every task that exists before this migration stays 'student'.
+-- why_log_id records who last changed a task, not who created it, so it cannot
+-- tell a Nova task from a student task that Nova later touched.
 
 -- 6. apply_study_plan RPC (service_role only; the backend passes p_user_id
 -- after verifying the caller).
