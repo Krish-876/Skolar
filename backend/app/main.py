@@ -10,13 +10,13 @@ from pydantic import BaseModel
 
 from app.dependencies import supabase
 from shared.auth import check_rate_limit, rate_limit, require_roles
-from shared.http import cors_kwargs, global_exception_handler
+from shared.http import cors_kwargs, docs_kwargs, global_exception_handler
 
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Skolar Backend API")
+app = FastAPI(title="Skolar Backend API", **docs_kwargs())
 app.add_exception_handler(Exception, global_exception_handler)
 
 _BYPASS_PATHS = {"/health", "/docs", "/openapi.json", "/redoc"}

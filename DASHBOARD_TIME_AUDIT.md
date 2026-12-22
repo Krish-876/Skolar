@@ -242,7 +242,7 @@ The `FILTER` on `kind` defines "timed work". Whether test, puzzle, or task time 
 | Streak | existing `test/dashboard_smoke_test.dart` or a new unit test | Pins the decided behavior for "today empty, yesterday active" |
 | Chart bucketing | unit | Month buckets follow calendar weeks/months, not 6-day chunks |
 | RLS | `backend/tests/test_rls.py` | Add `activity_log` to `USER_TABLES_TO_TEST` (PR #98 already does). Also assert the owner **cannot UPDATE or DELETE** their own rows (append-only), and that `get_activity_daily` called by student B returns none of A's rows |
-| RLS test validity | `backend/tests/test_rls.py:13-14,33-36` | The "anon" client is built from `SUPABASE_KEY`. In the local root `.env`, that is a **secret-type key** (checked by prefix only, value not printed). That would bypass RLS and make the suite vacuous (issue #62). Read a separate publishable-key env var for the anon/authenticated clients and assert its type |
+| RLS test validity | `backend/tests/test_rls.py:13-14,33-36` | The "anon" client is built from `SUPABASE_KEY`. In the local server `.env` (which belongs in `backend/.env`), that is a **secret-type key** (checked by prefix only, value not printed). That would bypass RLS and make the suite vacuous (issue #62). Read a separate publishable-key env var for the anon/authenticated clients and assert its type |
 
 ---
 

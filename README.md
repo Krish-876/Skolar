@@ -112,10 +112,14 @@ flutter run
 (see [BACKEND.md](BACKEND.md) and [NOVA.md](NOVA.md) for full detail, env
 vars, and `--host 0.0.0.0` guidance for physical-device testing):
 
+Server keys go only in `backend/.env` (copy `.env.example` there). Flutter must
+never package them: anything inside an app build can be read by whoever has the
+app.
+
 ```bash
 cd backend
 pip install -r requirements.txt          # pyq/rag pipeline
-uvicorn pyq.rag.main:app --reload --port 8000   # PYQ port TBD: code/docs say 8000, Flutter dev config says 8090
+uvicorn pyq.rag.main:app --reload --port 8090
 
 pip install -r nova/requirements.txt     # Nova API (chat, facts, reasoning, proposals)
 uvicorn nova.api.main:app --reload --port 8080
@@ -125,13 +129,12 @@ uvicorn app.main:app --reload --port 8001   # Nova trigger-check
 
 `Environment.development.apiBaseUrl` in `lib/core/config/environment.dart`
 points at `http://localhost:8080` (the Nova API) by default; `pyqApiBaseUrl`
-is `http://localhost:8090`, which does not match the PYQ service's documented
-port 8000 — **PYQ port is TBD** until one side is changed.
+is `http://localhost:8090`, the PYQ service's port.
 
 **Auth:** backend routes require a Supabase access token
 (`Authorization: Bearer <token>`), verified with `supabase.auth.get_user`.
 `/health` is the only public route (plus `/docs`, `/openapi.json`, `/redoc`
-bypass the transport gate). See [BACKEND.md](BACKEND.md#environment-variables).
+bypass the transport gate; all three are turned off when `ENV=production`). See [BACKEND.md](BACKEND.md#environment-variables).
 
 ---
 

@@ -21,7 +21,7 @@ isolation:
     RUN_NOVA_E2E=1 ./venv/Scripts/python.exe -m pytest tests/test_career_unit_ilike_regression.py -v -s
 
 Requires SUPABASE_URL, SUPABASE_KEY (service/secret key - this test uses
-auth.admin.create_user/delete_user, which the anon key can't do) in .env.
+auth.admin.create_user/delete_user, which the anon key can't do) in backend/.env.
 """
 
 import os

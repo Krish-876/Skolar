@@ -17,8 +17,8 @@ that unrelated hang. Pointing pytest directly at this file avoids it:
     cd backend
     RUN_NOVA_E2E=1 ./venv/Scripts/python.exe -m pytest tests/test_nova_proposals_e2e.py -v -s
 
-Requires SUPABASE_URL, SUPABASE_KEY, GROQ_API_KEY in .env (repo root - bare
-load_dotenv() finds it by walking up from backend/, same as test_rls.py).
+Requires SUPABASE_URL, SUPABASE_KEY, GROQ_API_KEY in backend/.env (bare
+load_dotenv() finds it by walking up from backend/tests/, same as test_rls.py).
 SUPABASE_KEY must be the service/secret key: this test uses
 supabase.auth.admin.create_user/delete_user, which the anon key can't do.
 

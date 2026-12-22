@@ -6,6 +6,7 @@ import logging
 import os
 import uuid
 
+from dotenv import dotenv_values, find_dotenv
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -41,6 +42,29 @@ def cors_kwargs() -> dict:
         "allow_methods": ["*"],
         "allow_headers": ["*"],
     }
+
+
+def _dotenv_disabled() -> bool:
+    """PYTHON_DOTENV_DISABLED, read the way python-dotenv reads it."""
+    return os.getenv("PYTHON_DOTENV_DISABLED", "").casefold() in {"1", "true", "t", "yes", "y"}
+
+
+def is_production() -> bool:
+    """True when ENV=production, from the process env or else from .env.
+
+    Reads .env without loading it into os.environ, so calling this at import
+    time changes no other setting."""
+    env = os.getenv("ENV")
+    if env is None and not _dotenv_disabled():
+        env = dotenv_values(find_dotenv()).get("ENV")
+    return (env or "").strip().lower() == "production"
+
+
+def docs_kwargs() -> dict:
+    """FastAPI kwargs that turn off /docs, /redoc and /openapi.json in production."""
+    if is_production():
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {}
 
 
 def request_id_for(request: Request | None = None) -> str:
