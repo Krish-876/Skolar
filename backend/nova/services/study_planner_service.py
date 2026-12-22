@@ -65,6 +65,8 @@ DAY_END = time(23, 0)  # no new work is planned after this local time
 MAX_DAY_MINUTES = 720  # same cap as the app's study-hours screen
 MINUTE_STEP = 15  # the app's step for study minutes
 MAX_DATE_SHIFT_DAYS = 60
+SMALL_PIECE_MINUTES = 25  # a piece under this is merged into a neighbouring piece of its topic
+MERGED_PIECE_MAX = 75  # ... as long as the merged piece is at most this long
 MAX_OPTIONAL_TRIES = 25
 MAX_PLAN_TASKS = 100  # apply_study_plan refuses more
 OVERDUE_MISSED_AFTER_DAYS = 7  # apply_study_plan marks older unlisted pending nova tasks missed
@@ -700,8 +702,128 @@ def run_planner(
     )
 
 
-def _feasible(plan: PlacementPlan) -> bool:
-    return plan.status in ("on_track", "at_risk")
+def hard_view(topics: Sequence[StudyTopic]) -> list[StudyTopic]:
+    """The topics with their soft (track week) dates taken away."""
+    return [replace(t, deadline=None) if t.deadline is not None and not t.deadline.hard else t for t in topics]
+
+
+def needed_before(topics: Sequence[StudyTopic]) -> dict[str, tuple[date, str]]:
+    """For each prerequisite: the earliest hard date among the topics that need it, directly or
+    indirectly, and the name of that topic."""
+    by_id = {t.id: t for t in topics}
+    out: dict[str, tuple[date, str]] = {}
+    for t in sorted(topics, key=lambda x: (x.sort_order, x.id)):
+        if t.deadline is None or not t.deadline.hard:
+            continue
+        mark = (t.deadline.day, t.name)
+        stack, seen = list(t.prereqs), set()
+        while stack:
+            p = stack.pop()
+            if p in seen or p not in by_id:
+                continue
+            seen.add(p)
+            if p not in out or mark[0] < out[p][0]:
+                out[p] = mark
+            stack.extend(by_id[p].prereqs)
+    return out
+
+
+def dated_prerequisites(topics: Sequence[StudyTopic]) -> list[StudyTopic]:
+    """Each prerequisite takes the earliest hard date among the topics that need it, when that is
+    earlier than its own date (or it has none). The planner orders by a topic's OWN date, so an
+    undated or later-dated prerequisite is otherwise planned after unrelated dated work."""
+    marks = needed_before(topics)
+    out = []
+    for t in topics:
+        mark = marks.get(t.id)
+        if mark is not None and (t.deadline is None or t.deadline.day > mark[0]):
+            t = replace(t, deadline=Deadline(mark[0], "needed", mark[1]))
+        out.append(t)
+    return out
+
+
+def _modified(topics: Sequence[StudyTopic], skip: Iterable[str] = (), shift: Mapping[str, int] | None = None
+              ) -> list[StudyTopic]:
+    """The topics with some left out (a left-out prerequisite counts as met) and some dates moved."""
+    skipped, shift = set(skip), shift or {}
+    out = []
+    for t in topics:
+        if t.id in skipped:
+            continue
+        n = shift.get(t.id, 0)
+        if n and t.deadline is not None:
+            t = replace(t, deadline=replace(t.deadline, day=t.deadline.day + timedelta(days=n)))
+        out.append(t)
+    return out
+
+
+def _missed(plan: PlacementPlan, topics: Sequence[StudyTopic]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(hard, soft) topics whose OWN date the scheduled plan misses, completion projected past the
+    week. One pass over the topics per plan."""
+    hard: list[str] = []
+    soft: list[str] = []
+    for t in topics:
+        if t.deadline is None:
+            continue
+        summary = plan.summaries.get(t.id)
+        if summary is None or summary.remaining_minutes == 0:
+            continue
+        if summary.completion is None or summary.completion > t.deadline.day:
+            (hard if t.deadline.hard else soft).append(t.id)
+    return tuple(hard), tuple(soft)
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    plan: PlacementPlan
+    status: str
+    hard_missed: tuple[str, ...]
+    soft_missed: tuple[str, ...]
+    variant: str  # "normal", "no_track_dates", "dated_prerequisites", "no_track_dates+dated_prerequisites"
+
+
+def evaluate(topics: Sequence[StudyTopic], setup: PlanSetup, *, stated: Mapping[int, int] | None = None) -> Evaluation:
+    """The plan to use and its status, judged on ``topics``' own dates.
+
+    When the normal plan misses a hard date (exam or own target_date), other plans are tried, and
+    one is used only if it misses fewer hard dates: without track dates (track work yields), with
+    prerequisites dated early (see :func:`dated_prerequisites`), and both. Status comes from the
+    plan used: infeasible when it misses a hard date; missing only track dates is at_risk.
+    """
+    plan = run_planner(topics, setup, stated=stated)
+    hard, soft = _missed(plan, topics)
+    variant = "normal"
+    if hard:
+        tries: list[tuple[str, list[StudyTopic]]] = []
+        no_tracks = hard_view(topics)
+        has_soft = no_tracks != list(topics)
+        if has_soft:
+            tries.append(("no_track_dates", no_tracks))
+        tries.append(("dated_prerequisites", dated_prerequisites(topics)))
+        if has_soft:
+            tries.append(("no_track_dates+dated_prerequisites", dated_prerequisites(no_tracks)))
+        for name, alt in tries:
+            if alt == list(topics):
+                continue  # nothing to change: same plan
+            alt_plan = run_planner(alt, setup, stated=stated)
+            alt_hard, alt_soft = _missed(alt_plan, topics)
+            if len(alt_hard) < len(hard):
+                plan, hard, soft, variant = alt_plan, alt_hard, alt_soft, name
+            if not hard:
+                break
+    if hard:
+        status = "infeasible"
+    elif plan.status == "infeasible":
+        status = "at_risk"  # only track dates are missed
+    else:
+        status = plan.status
+    if status == "on_track" and soft:
+        status = "at_risk"
+    return Evaluation(plan, status, hard, soft, variant)
+
+
+def _works(ev: Evaluation) -> bool:
+    return ev.status != "infeasible"
 
 
 def _smallest(lo: int, hi: int, works: Callable[[int], bool]) -> int | None:
@@ -727,8 +849,9 @@ def _smallest(lo: int, hi: int, works: Callable[[int], bool]) -> int | None:
     return lo if ok(lo) else None
 
 
-def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, plan: PlacementPlan) -> list[dict[str, Any]]:
-    """Computed ways out of an infeasible plan. Each one is proved by a fresh planner run."""
+def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, ev: Evaluation) -> list[dict[str, Any]]:
+    """Computed ways out of an infeasible plan (one that misses a hard date). Each option is proved
+    by :func:`evaluate`, the same procedure that chose the plan, so it is judged the same way."""
     names = {t.id: t.name for t in topics}
     options: list[dict[str, Any]] = []
 
@@ -743,23 +866,22 @@ def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, plan: Pla
                 for w, m in setup.stated.items()
             }
 
-        steps = _smallest(1, max_steps, lambda k: _feasible(run_planner(topics, setup, stated=more(k))))
+        steps = _smallest(1, max_steps, lambda k: _works(evaluate(topics, setup, stated=more(k))))
         if steps is not None:
             options.append({"kind": "more_minutes", "extra_minutes_per_day": steps * MINUTE_STEP})
 
     # 2. Optional topics to skip: all of them first, then put back what still fits. Every set
-    # kept below has passed a planner run.
-    # The planner orders by deadline and puts undated work last, so an optional topic with no date
-    # that nothing depends on never makes anything late: skipping it cannot help.
+    # kept below has passed. The planner orders by deadline and puts undated work last, so an
+    # optional topic with no date that nothing depends on never makes anything late.
     needed_by_others = {p for t in topics for p in t.prereqs}
     optional = [t for t in topics if t.is_optional and (t.deadline is not None or t.id in needed_by_others)]
-    if optional and _feasible(run_planner(topics, setup, skip=[t.id for t in optional])):
+    if optional and _works(evaluate(_modified(topics, skip=[t.id for t in optional]), setup)):
         skip = [t.id for t in optional]
         # Put back the ones due soonest first: skipping late-dated work is the smaller loss.
         order = sorted(optional, key=lambda t: (t.deadline.day if t.deadline else date.max, t.sort_order, t.id))
         for t in order[:MAX_OPTIONAL_TRIES]:
             trial = [x for x in skip if x != t.id]
-            if _feasible(run_planner(topics, setup, skip=trial)):
+            if _works(evaluate(_modified(topics, skip=trial), setup)):
                 skip = trial
         if skip:
             options.append(
@@ -770,27 +892,14 @@ def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, plan: Pla
                 }
             )
 
-    # 3. Move the late topics' dates by the fewest days. A late topic may take its date from a
-    # topic that depends on it, so those dates move too.
-    dependents: dict[str, list[str]] = {t.id: [] for t in topics}
-    for t in topics:
-        for p in t.prereqs:
-            dependents.setdefault(p, []).append(t.id)
-    reach: set[str] = set()
-    todo = list(plan.affected_topics)
-    while todo:
-        x = todo.pop()
-        if x not in reach:
-            reach.add(x)
-            todo.extend(dependents.get(x, []))
-    by_id = {t.id: t for t in topics}
-    movable = sorted(x for x in reach if x in by_id and by_id[x].deadline)
+    # 3. Move the missed hard dates by the fewest days (track dates are never offered).
+    movable = sorted(ev.hard_missed)
     if movable:
 
         def shifted(n: int) -> dict[str, int]:
             return dict.fromkeys(movable, n)
 
-        days = _smallest(1, MAX_DATE_SHIFT_DAYS, lambda n: _feasible(run_planner(topics, setup, shift=shifted(n))))
+        days = _smallest(1, MAX_DATE_SHIFT_DAYS, lambda n: _works(evaluate(_modified(topics, shift=shifted(n)), setup)))
         if days is not None:
             options.append(
                 {
@@ -803,54 +912,35 @@ def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, plan: Pla
     return options
 
 
-def hard_view(topics: Sequence[StudyTopic]) -> list[StudyTopic]:
-    """The topics with their soft (track week) dates taken away."""
-    return [replace(t, deadline=None) if t.deadline is not None and not t.deadline.hard else t for t in topics]
+def merge_small_pieces(pieces: Sequence[PlannedTask]) -> list[PlannedTask]:
+    """Fold a planned piece under 25 minutes into the nearest piece of the same topic on the same
+    day (the one before it, else the one after), when the result is at most 75 minutes.
 
-
-def _missed(plan: PlacementPlan, topics: Sequence[StudyTopic], *, hard: bool) -> list[str]:
-    """Topics whose own hard (or soft) date the scheduled plan misses, completion projected past the week."""
-    out = []
-    for t in topics:
-        if t.deadline is None or t.deadline.hard != hard:
-            continue
-        summary = plan.summaries.get(t.id)
-        if summary is None or summary.remaining_minutes == 0:
-            continue
-        if summary.completion is None or summary.completion > t.deadline.day:
-            out.append(t.id)
+    Fixed tasks are never touched, and minutes only move between pieces of one day, so every
+    day's total stays the same."""
+    out = list(pieces)
+    changed = True
+    while changed:
+        changed = False
+        for i, small in enumerate(out):
+            if small.fixed or small.minutes >= SMALL_PIECE_MINUTES:
+                continue
+            same = [j for j, q in enumerate(out)
+                    if j != i and not q.fixed and q.day == small.day and q.topic_id == small.topic_id]
+            near = [j for j in same if j < i][-1:] + [j for j in same if j > i][:1]
+            for j in near:
+                target = out[j]
+                if target.minutes + small.minutes <= MERGED_PIECE_MAX:
+                    reason = dict(target.reason)
+                    reason["piece_minutes"] = target.minutes + small.minutes
+                    reason["final_piece"] = bool(target.reason.get("final_piece") or small.reason.get("final_piece"))
+                    out[j] = replace(target, minutes=target.minutes + small.minutes, reason=reason)
+                    del out[i]
+                    changed = True
+                    break
+            if changed:
+                break
     return out
-
-
-def _plan_with_soft_tracks(
-    topics: Sequence[StudyTopic], setup: PlanSetup
-) -> tuple[PlacementPlan, str, PlacementPlan | None]:
-    """(plan to use, status, plan judged on hard dates only when one was made).
-
-    Track dates never make a plan infeasible on their own. When the normal plan misses a hard
-    date and a plan without track dates misses fewer, track work yields: the hard-only plan is
-    used. Status is then decided on hard dates; missing only track dates gives at_risk.
-    """
-    plan = run_planner(topics, setup)
-    has_soft = any(t.deadline is not None and not t.deadline.hard for t in topics)
-    if not has_soft:
-        return plan, plan.status, None
-    hard_plan: PlacementPlan | None = None
-    status = plan.status
-    hard_missed = _missed(plan, topics, hard=True)
-    if plan.status == "infeasible" or hard_missed:
-        hard_plan = run_planner(hard_view(topics), setup)
-        if len(_missed(hard_plan, topics, hard=True)) < len(hard_missed):
-            plan = hard_plan
-        if hard_plan.status == "infeasible":
-            status = "infeasible"
-        elif plan.status == "infeasible":
-            status = "at_risk"
-        else:
-            status = plan.status
-    if status == "on_track" and _missed(plan, topics, hard=False):
-        status = "at_risk"
-    return plan, status, hard_plan
 
 
 # --------------------------------------------------------------------------- #
@@ -858,7 +948,13 @@ def _plan_with_soft_tracks(
 # --------------------------------------------------------------------------- #
 
 
-def reason_text(topic: StudyTopic, day: date, by_id: Mapping[str, StudyTopic], plan_reason: Mapping[str, Any]) -> str:
+def reason_text(
+    topic: StudyTopic,
+    day: date,
+    by_id: Mapping[str, StudyTopic],
+    plan_reason: Mapping[str, Any],
+    needed: Mapping[str, tuple[date, str]] | None = None,
+) -> str:
     """One short plain sentence from a fixed template, relative to the task's own day, so the text of
     an unchanged task never changes from one day to the next."""
     d = topic.deadline
@@ -886,6 +982,8 @@ def reason_text(topic: StudyTopic, day: date, by_id: Mapping[str, StudyTopic], p
         if n == 0:
             return "Due today"
         return "Due tomorrow" if n == 1 else f"Due in {_days(n)}"
+    if needed and topic.id in needed:
+        return f"Needed before {needed[topic.id][1]}"
     source = plan_reason.get("deadline_from")
     if isinstance(source, str) and source in by_id and source != topic.id:
         return f"Needed before {by_id[source].name}"
@@ -1011,7 +1109,7 @@ def build_week_plan(
         fixed_rows[tid] = t
     setup = PlanSetup(today, stated, tuple(fixed), focused_today_min, minutes_left_today(local_now))
 
-    hard_plan: PlacementPlan | None = None
+    ev: Evaluation | None = None
     if not choice.topics:
         plan = None
         status = "needs_topics"
@@ -1021,10 +1119,11 @@ def build_week_plan(
                                        task.student_created, task.id, {"kind": "fixed"}))
     else:
         try:
-            plan, status, hard_plan = _plan_with_soft_tracks(choice.topics, setup)
+            ev = evaluate(choice.topics, setup)
         except PlannerValidationError:  # choose_topics cleans the data, so this is a bug, not bad input
             logger.exception("Planner rejected cleaned input")
             raise
+        plan, status = ev.plan, ev.status
         planned = list(plan.tasks)
 
     # Pieces inside the week, without the elapsed block. Fixed tasks of a day keep their saved
@@ -1039,6 +1138,8 @@ def build_week_plan(
         pieces,
         key=lambda p: (p.day, 0 if p.fixed else 1, fixed_key(p) if p.fixed else (0, "")),
     )
+    pieces = merge_small_pieces(pieces)
+    needed = needed_before(choice.topics)
     generated = [p for p in pieces if not p.fixed]
 
     # --- ids: reuse pending nova tasks of the same topic -------------------------------------
@@ -1112,7 +1213,7 @@ def build_week_plan(
             continue
         topic = by_id[p.topic_id or ""]
         tid = ids[gen_index[id(p)]]
-        reason = reason_text(topic, p.day, by_id, p.reason)
+        reason = reason_text(topic, p.day, by_id, p.reason, needed)
         item = {
             "id": tid,
             "planned_for": key,
@@ -1170,18 +1271,19 @@ def build_week_plan(
     should_save = bool(changes["added"] or changes["moved"] or changes["updated"] or changes["dropped"] or changes["missed"])
 
     options: list[dict[str, Any]] = []
-    if plan is not None and status == "infeasible":
-        # Infeasible always means a hard date is missed: the ways out are judged on hard dates only.
-        options = infeasible_options(hard_view(choice.topics), setup, hard_plan or plan)
+    if ev is not None and status == "infeasible":
+        options = infeasible_options(choice.topics, setup, ev)
 
     warnings = list(choice.warnings)
     behind = {k: v for k, v in choice.behind_weeks.items() if v}
     if behind:
         warnings.append({"code": "track_behind", "behind_weeks": behind})
-    if plan is not None and _missed(plan, choice.topics, hard=False):
+    if ev is not None and ev.soft_missed:
+        late = set(ev.soft_missed)
         warnings.append({"code": "track_dates_missed",
-                         "tracks": sorted({t.deadline.label for t in choice.topics
-                                           if t.id in _missed(plan, choice.topics, hard=False) and t.deadline})})
+                         "tracks": sorted({t.deadline.label for t in choice.topics if t.id in late and t.deadline})})
+    if ev is not None and ev.variant != "normal":
+        warnings.append({"code": "plan_variant", "variant": ev.variant})
     if plan is not None:
         warnings.extend(w for w in plan.warnings if w.get("code") != "above_usual_pace")
     if len(payload) > MAX_PLAN_TASKS:

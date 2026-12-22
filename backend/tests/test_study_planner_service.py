@@ -12,6 +12,7 @@ import time as _time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -433,17 +434,18 @@ def test_at_risk_and_infeasible_with_proven_options():
     extra_min = kinds["more_minutes"]["extra_minutes_per_day"]
     assert extra_min % 15 == 0
     more = {w: 60 + extra_min for w in range(7)}
-    assert run_planner(choice.topics, setup, stated=more).status != "infeasible"
+    ev = sps.evaluate  # options are proved the same way the plan is chosen
+    assert ev(choice.topics, setup, stated=more).status != "infeasible"
     less = {w: 60 + extra_min - 15 for w in range(7)}
-    assert run_planner(choice.topics, setup, stated=less).status == "infeasible"  # fewest
+    assert ev(choice.topics, setup, stated=less).status == "infeasible"  # fewest
 
     assert kinds["skip_optional"]["topic_ids"] == [extra["id"]]
-    assert run_planner(choice.topics, setup, skip=[extra["id"]]).status != "infeasible"
+    assert ev(sps._modified(choice.topics, skip=[extra["id"]]), setup).status != "infeasible"
 
     n = kinds["move_date"]["days"]
     shift = dict.fromkeys(kinds["move_date"]["topic_ids"], n)
-    assert run_planner(choice.topics, setup, shift=shift).status != "infeasible"
-    assert run_planner(choice.topics, setup, shift=dict.fromkeys(shift, n - 1)).status == "infeasible"
+    assert ev(sps._modified(choice.topics, shift=shift), setup).status != "infeasible"
+    assert ev(sps._modified(choice.topics, shift=dict.fromkeys(shift, n - 1)), setup).status == "infeasible"
 
 
 def test_options_that_cannot_work_are_left_out():
@@ -812,22 +814,40 @@ def test_needs_hours_saves_nothing():
     assert [e for e in db.log if e[1] != "select"] == []
 
 
-def test_five_hundred_topics_in_under_a_second():
-    prof = profile([user_subject(US1, exams={"quiz1": TODAY + timedelta(days=10),
-                                             "compre": TODAY + timedelta(days=40)})])
+def _five_hundred(est: Callable[[int], int], quiz_in: int, compre_in: int) -> list[dict]:
     topics, prev = [], None
     for i in range(500):
-        row = topic(est=30 + (i % 5) * 15, sort=i, exam="quiz1" if i % 3 == 0 else ("compre" if i % 3 == 1 else None),
+        row = topic(est=est(i), sort=i, exam="quiz1" if i % 3 == 0 else ("compre" if i % 3 == 1 else None),
                     prereqs=[prev] if (prev and i % 4 == 0) else [])
         topics.append(row)
         prev = row["id"]
-    r = raw(topics, prof=prof, config=hours(240))
+    return topics
+
+
+def test_five_hundred_topics_in_under_a_second():
+    prof = profile([user_subject(US1, exams={"quiz1": TODAY + timedelta(days=60),
+                                             "compre": TODAY + timedelta(days=120)})])
+    r = raw(_five_hundred(lambda i: 10 + (i % 5) * 5, 60, 120), prof=prof, config=hours(240))
     start = _time.perf_counter()
     week = build(r)
     elapsed = _time.perf_counter() - start
-    assert week.status in ("on_track", "at_risk", "infeasible")
+    assert week.status in ("on_track", "at_risk")
     assert week.payload
     assert elapsed < 1.0, elapsed
+
+
+def test_five_hundred_topics_infeasible_with_proved_options_in_under_three_seconds():
+    # Each option is proved by fresh planner runs (two when the normal one misses a hard date),
+    # so this path costs a few planner runs more than a plain plan.
+    prof = profile([user_subject(US1, exams={"quiz1": TODAY + timedelta(days=10),
+                                             "compre": TODAY + timedelta(days=40)})])
+    r = raw(_five_hundred(lambda i: 30 + (i % 5) * 15, 10, 40), prof=prof, config=hours(240))
+    start = _time.perf_counter()
+    week = build(r)
+    elapsed = _time.perf_counter() - start
+    assert week.status == "infeasible"
+    assert week.options  # at least one way out, each proved
+    assert elapsed < 3.0, elapsed
 
 
 # --------------------------------------------------------------------------- #
@@ -1003,3 +1023,157 @@ def test_behind_track_plus_an_impossible_exam_is_infeasible_with_hard_date_optio
     kinds = {o["kind"]: o for o in week.options}
     assert kinds["more_minutes"]["extra_minutes_per_day"] == 45  # 2 days x 105 >= 200, x 90 is not
     assert kinds["move_date"]["topic_ids"] == [exam_topic["id"]]  # only hard dates are offered
+
+
+# --------------------------------------------------------------------------- #
+# Prerequisites dated by the topics that need them
+# --------------------------------------------------------------------------- #
+
+
+def _basics_world(exam_day: date, stated: int = 60):
+    basics = topic(est=60, name="Basics", sort=1)  # undated
+    exam_topic = topic(est=60, name="ExamTopic", exam="quiz1", prereqs=[basics["id"]], sort=2)
+    other = topic(est=300, name="Other", sort=3, progress={"target_date": "2027-01-05"})
+    prof = profile([user_subject(US1, exams={"quiz1": exam_day})])
+    return basics, exam_topic, other, raw([basics, exam_topic, other], prof=prof, config=hours(stated))
+
+
+def test_undated_prerequisite_takes_the_exam_date_and_the_plan_is_on_track():
+    basics, exam_topic, other, r = _basics_world(date(2026, 12, 26))  # 60 min/day from Tue 22 Dec
+    choice = choose_topics(r, ME, TODAY)
+    setup = sps.PlanSetup(TODAY, {w: 60 for w in range(7)}, (), 0, minutes_left_today(MORNING))
+    # The normal plan does Other (dated) before Basics (undated), so ExamTopic misses its date.
+    normal = run_planner(choice.topics, setup)
+    assert sps._missed(normal, choice.topics)[0] == (exam_topic["id"],)
+
+    week = build(r)
+    assert week.status == "on_track"
+    assert {"code": "plan_variant", "variant": "dated_prerequisites"} in week.warnings
+    days = {p["study_topic_id"]: [] for p in week.payload}
+    for p in week.payload:
+        days[p["study_topic_id"]].append(p["planned_for"])
+    assert max(days[basics["id"]]) <= min(days[exam_topic["id"]])
+    assert max(days[exam_topic["id"]]) <= "2026-12-25"  # the day before the exam
+    for p in week.payload:
+        if p["study_topic_id"] == basics["id"]:
+            assert p["reason"] == "Needed before ExamTopic"
+        if p["study_topic_id"] == exam_topic["id"]:
+            n = (date(2026, 12, 26) - date.fromisoformat(p["planned_for"])).days
+            assert p["reason"] == f"DSA Quiz 1 is in {n} days"
+
+
+def test_prerequisite_dating_is_used_only_when_it_misses_fewer_hard_dates():
+    # Nothing is missed by the normal plan: it is used as it is.
+    basics, exam_topic, other, r = _basics_world(date(2026, 12, 26), stated=240)
+    assert not any(w["code"] == "plan_variant" for w in build(r).warnings)
+
+
+def test_options_are_proved_with_the_same_plan_choice():
+    # Exam on 23 Dec: Basics and ExamTopic both have to be done today (60 min): infeasible.
+    basics, exam_topic, other, r = _basics_world(date(2026, 12, 23))
+    week = build(r)
+    assert week.status == "infeasible"
+    kinds = {o["kind"]: o for o in week.options}
+    choice = choose_topics(r, ME, TODAY)
+    setup = sps.PlanSetup(TODAY, {w: 60 for w in range(7)}, (), 0, minutes_left_today(MORNING))
+    extra = kinds["more_minutes"]["extra_minutes_per_day"]
+    assert extra == 60  # 120 today fits Basics and ExamTopic, but only with Basics dated early
+    more = {w: 60 + extra for w in range(7)}
+    assert sps.evaluate(choice.topics, setup, stated=more).status != "infeasible"
+    assert sps.evaluate(choice.topics, setup, stated={w: 60 + extra - 15 for w in range(7)}).status == "infeasible"
+    # Judged on the normal plan alone, the same minutes would not have looked enough.
+    assert sps._missed(run_planner(choice.topics, setup, stated=more), choice.topics)[0]
+    moved = kinds["move_date"]
+    assert moved["topic_ids"] == [exam_topic["id"]]
+    shifted = sps._modified(choice.topics, shift=dict.fromkeys(moved["topic_ids"], moved["days"]))
+    assert sps.evaluate(shifted, setup).status != "infeasible"
+
+
+def test_missed_is_computed_once_per_plan(monkeypatch):
+    started = TODAY - timedelta(days=41)
+    prof = profile([user_subject(US1, exams={"quiz1": TODAY + timedelta(days=2)})], tracks=[_track(started)])
+    rows = [topic(subject=None, track="dsa", week=w, est=120, sort=w) for w in (3, 4, 5)]
+    rows.append(topic(exam="quiz1", est=200, sort=99))  # impossible: options are searched too
+    runs, judged = [0], [0]
+    real_run, real_missed = sps.run_planner, sps._missed
+
+    def run(*a, **k):
+        runs[0] += 1
+        return real_run(*a, **k)
+
+    def missed(*a, **k):
+        judged[0] += 1
+        return real_missed(*a, **k)
+
+    monkeypatch.setattr(sps, "run_planner", run)
+    monkeypatch.setattr(sps, "_missed", missed)
+    week = build(raw(rows, prof=prof, config=hours(60)))
+    assert week.status == "infeasible" and week.options
+    assert judged[0] == runs[0] > 1
+
+
+# --------------------------------------------------------------------------- #
+# Merging small pieces
+# --------------------------------------------------------------------------- #
+
+
+def _piece(day_offset: int, topic_id: str, minutes: int, fixed=False):
+    return sps.PlannedTask(TODAY + timedelta(days=day_offset), topic_id, "S", minutes, fixed, False,
+                           "t" if fixed else None, {"kind": "fixed" if fixed else "planned", "final_piece": False})
+
+
+def _totals(pieces) -> dict[date, int]:
+    out: dict[date, int] = {}
+    for p in pieces:
+        out[p.day] = out.get(p.day, 0) + p.minutes
+    return out
+
+
+def test_small_piece_merges_into_its_topics_neighbour():
+    a, b = "A", "B"
+    pieces = [_piece(0, a, 50), _piece(0, b, 30), _piece(0, a, 10)]
+    out = sps.merge_small_pieces(pieces)
+    assert [(p.topic_id, p.minutes) for p in out] == [(a, 60), (b, 30)]
+    assert _totals(out) == _totals(pieces)
+    assert out[0].reason["piece_minutes"] == 60
+
+
+def test_small_piece_prefers_the_piece_before_then_after_and_respects_75():
+    a, b = "A", "B"
+    # No piece before: merged into the next one of the same topic.
+    out = sps.merge_small_pieces([_piece(0, a, 10), _piece(0, b, 20), _piece(0, a, 40)])
+    assert [(p.topic_id, p.minutes) for p in out] == [(b, 20), (a, 50)]
+    # The one before would pass 75: the one after is used.
+    out = sps.merge_small_pieces([_piece(0, a, 60), _piece(0, a, 20), _piece(0, a, 30)])
+    assert [p.minutes for p in out] == [60, 50]
+    # Nothing fits: left alone.
+    out = sps.merge_small_pieces([_piece(0, a, 60), _piece(0, a, 20)])
+    assert [p.minutes for p in out] == [60, 20]
+
+
+def test_merging_never_touches_fixed_tasks_other_topics_or_other_days():
+    a = "A"
+    pieces = [_piece(0, a, 20, fixed=True), _piece(0, a, 40), _piece(1, a, 10), _piece(0, "B", 15)]
+    out = sps.merge_small_pieces(pieces)
+    assert out == pieces
+
+
+def test_merging_keeps_every_days_total_in_a_real_plan():
+    # A 60-minute topic on a 100-minute day comes out of the planner as 50 + 10.
+    rows = [topic(est=e, sort=i) for i, e in enumerate((60, 35, 70, 15, 95, 40, 20, 130, 55))]
+    r = raw(rows, config=hours({1: 45, 2: 100, 3: 100, 4: 35, 5: 60, 6: 85, 7: 30}))
+    choice = choose_topics(r, ME, TODAY)
+    setup = sps.PlanSetup(TODAY, sps._capacity(r.config, ME), (), 0, minutes_left_today(MORNING))
+    plan = run_planner(choice.topics, setup)
+    raw_pieces = [p for p in plan.tasks if p.task_id != ELAPSED_BLOCK_ID and p.day <= TODAY + timedelta(days=6)]
+    assert [p.minutes for p in raw_pieces if p.day == TODAY and p.topic_id == rows[0]["id"]] == [50, 10]
+    week = build(r)
+    today = [t for t in week.days[TODAY.isoformat()] if t["study_topic_id"] == rows[0]["id"]]
+    assert [t["minutes"] for t in today] == [60]  # merged
+    got = {date.fromisoformat(d): sum(t["minutes"] for t in items) for d, items in week.days.items() if items}
+    assert got == _totals(raw_pieces)
+    for items in week.days.values():
+        for t in items:
+            same = [x for x in items if x["study_topic_id"] == t["study_topic_id"] and x is not t]
+            if t["minutes"] < 25:
+                assert all(x["minutes"] + t["minutes"] > 75 for x in same)
