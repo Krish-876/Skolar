@@ -8,6 +8,9 @@ import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_focus_t
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_header.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_quick_actions.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
+import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
+import 'package:Skolar/features/study_setup/presentation/widgets/setup_prompt_card.dart';
+import 'package:Skolar/features/study_setup/presentation/widgets/upcoming_events_card.dart';
 
 class DashboardPage extends ConsumerStatefulWidget {
   const DashboardPage({super.key});
@@ -43,6 +46,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   Future<void> _onRefresh() async {
     ref.invalidate(progressStatsProvider);
     ref.invalidate(developmentAxesProvider);
+    ref.invalidate(hoursPromptProvider);
+    ref.invalidate(upcomingEventsProvider);
     await Future.wait([
       ref.read(dashboardPlanProvider.notifier).refresh(),
       ref.read(progressStatsProvider.future),
@@ -132,6 +137,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ),
             ),
           ),
+          const SliverToBoxAdapter(child: SetupPromptCard()),
+          const SliverToBoxAdapter(child: UpcomingEventsCard()),
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 8),

@@ -670,6 +670,34 @@ class _AccountActionsCard extends StatelessWidget {
           Divider(color: Colors.white.withValues(alpha: 0.08)),
           const SizedBox(height: 12),
 
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.schedule_rounded, color: Colors.white54),
+            title: Text(
+              'Weekly study hours',
+              style: GoogleFonts.googleSans(color: Colors.white, fontSize: 14),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: Colors.white38,
+            ),
+            onTap: () => context.push(AppRoutes.studyHours),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.event_outlined, color: Colors.white54),
+            title: Text(
+              'Subjects & exam dates',
+              style: GoogleFonts.googleSans(color: Colors.white, fontSize: 14),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: Colors.white38,
+            ),
+            onTap: () => context.push(AppRoutes.subjects),
+          ),
+          const SizedBox(height: 12),
+
           // Edit / Re-run Onboarding button
           GestureDetector(
             onTap: () => context.go(AppRoutes.onboardingProfile),

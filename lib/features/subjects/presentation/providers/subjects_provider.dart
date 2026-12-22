@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/shared/providers/global_providers.dart';
 import '../../data/datasources/subjects_datasource.dart';
 import '../../data/repository_impl/subjects_repository_impl.dart';
@@ -210,6 +211,7 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
       await ref
           .read(deleteUserSubjectUseCaseProvider)
           .call(userSubjectId: userSubjectId);
+      ref.invalidate(upcomingEventsProvider); // its exam dates went with it
       final remaining = current.subjects
           .where((s) => s.userSubjectId != userSubjectId)
           .toList();
@@ -239,6 +241,7 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
             .read(deleteUserSubjectUseCaseProvider)
             .call(userSubjectId: id);
       }
+      ref.invalidate(upcomingEventsProvider);
       final remaining = current.subjects
           .where((s) => !current.pendingDelete.contains(s.userSubjectId))
           .toList();

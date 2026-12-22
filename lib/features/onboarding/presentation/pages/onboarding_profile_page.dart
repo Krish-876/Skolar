@@ -1,16 +1,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Unified Onboarding Flow — 7 steps in a single route.
+// Unified Onboarding Flow — 9 steps in a single route.
 //
-// Step 0 : Avatar customiser → name / BITS ID
-// Step 1 : Confirm institution (auto-detected from email)
-// Step 2 : Academic details  (branch, dual-degree, year, semester)
-// Step 3 : Study capacity    (Light / Normal / Packed)
-// Step 4 : Endgame goal      (single-select)
-// Step 5 : Career interests  (multi-select)
-// Step 6 : Prep style        (single-select)
+// Step 0 : Avatar customiser
+// Step 1 : Name / BITS ID
+// Step 2 : Confirm institution (auto-detected from email)
+// Step 3 : Academic details  (branch, dual-degree, year, semester)
+// Step 4 : Study capacity    (Light / Normal / Packed)
+// Step 5 : Study minutes per weekday
+// Step 6 : Endgame goal      (single-select)
+// Step 7 : Career interests  (multi-select)
+// Step 8 : Prep style        (single-select)
 // ─────────────────────────────────────────────────────────────────────────────
 
 import 'package:avatar_maker/avatar_maker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +22,9 @@ import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/onboarding/presentation/providers/onboarding_provider.dart';
+import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
+import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
+import 'package:Skolar/features/study_setup/presentation/widgets/week_minutes_editor.dart';
 import 'package:Skolar/shared/components/framed_avatar.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,7 +37,7 @@ const _kFontFamily = 'GoogleSans';
 // Constants & Options
 // ─────────────────────────────────────────────────────────────────────────────
 
-const _kTotalSteps = 8;
+const _kTotalSteps = 9;
 
 const _kEndgameOptions = [
   'Placements / internships',
@@ -114,7 +120,7 @@ const _kCapacityOptions = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// OnboardingProfilePage — entry point, hosts the full 8-step flow
+// OnboardingProfilePage — entry point, hosts the full 9-step flow
 // ─────────────────────────────────────────────────────────────────────────────
 
 class OnboardingProfilePage extends ConsumerStatefulWidget {
@@ -154,6 +160,13 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
 
   // ── Step 4 : Study capacity ───────────────────────────────────────────────
   String? _studyCapacity;
+
+  // ── Step 5 : Minutes per weekday (null until edited or reset) ─────────────
+  Map<int, int>? _minutes;
+
+  /// Edits first, then what is already saved, then a guess from the pace.
+  Map<int, int> _minutesShown(Map<int, int>? saved) =>
+      _minutes ?? saved ?? prefillMinutes(_studyCapacity);
 
   @override
   void initState() {
@@ -228,6 +241,15 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
     }
   }
 
+  void _skip() {
+    if (_step != 5) return _advance();
+    // Skipping the hours step saves no hours at all.
+    ref.read(onboardingProvider.notifier).clearMinutesByWeekday();
+    HapticFeedback.lightImpact();
+    setState(() => _step++);
+    _playStepEntrance();
+  }
+
   void _back() {
     HapticFeedback.selectionClick();
 
@@ -258,6 +280,14 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
         if (_currentSemester != null) n.setCurrentSemester(_currentSemester!);
       case 4:
         if (_studyCapacity != null) n.setStudyCapacity(_studyCapacity!);
+      case 5:
+        // If we could not read what is saved, don't write a guess over it.
+        final saved = ref.read(studyMinutesProvider);
+        if (saved.hasError) {
+          n.clearMinutesByWeekday();
+        } else {
+          n.setMinutesByWeekday(_minutesShown(saved.valueOrNull));
+        }
     }
   }
 
@@ -280,10 +310,13 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
       case 4:
         return _studyCapacity != null;
       case 5:
-        return s.endgame != null;
+        // Wait until we know whether there are saved hours.
+        return !ref.watch(studyMinutesProvider).isLoading;
       case 6:
-        return s.careerInterests.isNotEmpty;
+        return s.endgame != null;
       case 7:
+        return s.careerInterests.isNotEmpty;
+      case 8:
         return s.prepStyle != null;
       default:
         return false;
@@ -310,10 +343,14 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
       case 4:
         return "Nova will curate your focus list based on your availability. You can change this anytime in settings.";
       case 5:
-        return "What's your endgame right now? Nova will use this to balance your academic vs career focus.";
+        return ref.watch(studyMinutesProvider).valueOrNull == null
+            ? "This is only a starting guess from your pace. Edit it to match your real week."
+            : "These are your saved hours. Change anything that no longer fits.";
       case 6:
-        return "Select all the areas that interest you — I'll weight resources accordingly.";
+        return "What's your endgame right now? Nova will use this to balance your academic vs career focus.";
       case 7:
+        return "Select all the areas that interest you — I'll weight resources accordingly.";
+      case 8:
         return "How do you usually prep for exams? This helps Nova understand your study patterns.";
       default:
         return '';
@@ -326,6 +363,7 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(studyMinutesProvider); // loaded early, kept for the whole flow
     final canAdvance = _canAdvance();
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -338,7 +376,7 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
               total: _kTotalSteps,
               fillAnim: _progressFill,
               onBack: _back,
-              onSkip: _isLoading ? () {} : _advance,
+              onSkip: _isLoading ? () {} : _skip,
             ),
             Expanded(
               child: AnimatedSwitcher(
@@ -418,10 +456,29 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
         return _CapacityStep(
           selected: _studyCapacity,
           mascotMessage: _mascotMessage(),
-          onSelect: (v) => setState(() => _studyCapacity = v),
+          onSelect: (v) => setState(() {
+            // A new pace means a new guess, but never replaces saved hours.
+            final saved = ref.read(studyMinutesProvider).valueOrNull;
+            if (v != _studyCapacity && saved == null) _minutes = null;
+            _studyCapacity = v;
+          }),
           onConfirm: _advance,
         );
       case 5:
+        final saved = ref.watch(studyMinutesProvider);
+        final suggested = prefillMinutes(_studyCapacity);
+        final shown = _minutesShown(saved.valueOrNull);
+        return _HoursStep(
+          mascotMessage: _mascotMessage(),
+          saved: saved,
+          minutes: shown,
+          onChanged: (v) => setState(() => _minutes = v),
+          onReset: mapEquals(shown, suggested)
+              ? null
+              : () => setState(() => _minutes = suggested),
+          onRetry: () => ref.invalidate(studyMinutesProvider),
+        );
+      case 6:
         return _EndgameStep(
           mascotMessage: _mascotMessage(),
           selected: ref.watch(onboardingProvider).endgame,
@@ -429,14 +486,14 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
             ref.read(onboardingProvider.notifier).setEndgame(val);
           },
         );
-      case 6:
+      case 7:
         return _InterestsStep(
           mascotMessage: _mascotMessage(),
           selected: ref.watch(onboardingProvider).careerInterests,
           onToggle: (val) =>
               ref.read(onboardingProvider.notifier).toggleCareerInterest(val),
         );
-      case 7:
+      case 8:
         return _PrepStyleStep(
           mascotMessage: _mascotMessage(),
           selected: ref.watch(onboardingProvider).prepStyle,
@@ -2046,6 +2103,61 @@ class _CapacityCard extends StatelessWidget {
 }
 
 // ── Step 5: Endgame goal (single-select) ─────────────────────────────────────
+
+class _HoursStep extends StatelessWidget {
+  final String mascotMessage;
+  final AsyncValue<Map<int, int>?> saved;
+  final Map<int, int> minutes;
+  final ValueChanged<Map<int, int>> onChanged;
+  final VoidCallback? onReset;
+  final VoidCallback onRetry;
+
+  const _HoursStep({
+    required this.mascotMessage,
+    required this.saved,
+    required this.minutes,
+    required this.onChanged,
+    required this.onReset,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 24.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 20),
+          _StepHeader(
+            illustration: const _IconIllustration(icon: Icons.schedule_rounded),
+            headline: 'Your study week',
+            body: mascotMessage,
+          ),
+          const SizedBox(height: 20),
+          if (saved.isLoading)
+            const Center(child: CircularProgressIndicator())
+          else if (saved.hasError) ...[
+            const Text(
+              'Could not check your saved hours. Continue leaves them unchanged.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppTheme.textMuted),
+            ),
+            TextButton(onPressed: onRetry, child: const Text('Retry')),
+          ] else ...[
+            WeekMinutesEditor(minutes: minutes, onChanged: onChanged),
+            if (onReset != null)
+              TextButton(
+                onPressed: onReset,
+                child: const Text('Reset to suggested hours'),
+              ),
+          ],
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+}
 
 class _EndgameStep extends StatelessWidget {
   final String mascotMessage;
