@@ -18,18 +18,6 @@ import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart
 import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_bar_chart.dart';
 
-/// Consecutive most-recent active days, most-recent day last (per
-/// [DailyCompletion]'s doc). Real, derived data — not a guess — used to give
-/// the collapsed/expanded card a second stat badge alongside hours logged.
-int _currentStreak(List<DailyCompletion> days) {
-  var streak = 0;
-  for (final d in days.reversed) {
-    if (!d.isActiveDay) break;
-    streak++;
-  }
-  return streak;
-}
-
 /// Side of the square holding the streak flame.
 const double _streakFlameSize = 68;
 
@@ -112,7 +100,7 @@ class ClosedProgressCard extends ConsumerWidget {
                 Expanded(
                   child: _StreakBadge(
                     flame: const SizedBox(height: _streakFlameSize),
-                    days: _currentStreak(stats.dailyCompletions),
+                    days: stats.currentStreak,
                   ),
                 ),
               ],
@@ -864,7 +852,7 @@ class _CardSurface extends ConsumerWidget {
                       width: lerpDouble(0, _streakFlameSize, progress),
                       height: _streakFlameSize,
                     ),
-                    days: _currentStreak(stats.dailyCompletions),
+                    days: stats.currentStreak,
                   ),
                 ),
               ),
@@ -946,7 +934,7 @@ class _CollapsedContent extends StatelessWidget {
               opacity: 0,
               child: _StreakBadge(
                 flame: const SizedBox(height: _streakFlameSize),
-                days: _currentStreak(stats.dailyCompletions),
+                days: stats.currentStreak,
               ),
             ),
           ),
@@ -1212,9 +1200,7 @@ class _ExpandedContentState extends State<_ExpandedContent> {
                                     flame: const SizedBox.square(
                                       dimension: _streakFlameSize,
                                     ),
-                                    days: _currentStreak(
-                                      stats.dailyCompletions,
-                                    ),
+                                    days: stats.currentStreak,
                                   ),
                                 ),
                               ),

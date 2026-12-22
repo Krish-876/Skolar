@@ -55,8 +55,10 @@ class ProgressStatsDto {
   final int focusSecondsThisWeek;
   final int focusSecondsToday;
   final List<DailyCompletionDto> dailyCompletions;
+  final int currentStreak;
 
   const ProgressStatsDto({
+    required this.currentStreak,
     required this.tasksCompletedThisWeek,
     required this.tasksPlannedThisWeek,
     required this.focusSecondsThisSemester,
@@ -67,6 +69,7 @@ class ProgressStatsDto {
 
   factory ProgressStatsDto.fromJson(Map<String, dynamic> json) =>
       ProgressStatsDto(
+        currentStreak: json['currentStreak'] as int,
         tasksCompletedThisWeek: json['tasksCompletedThisWeek'] as int,
         tasksPlannedThisWeek: json['tasksPlannedThisWeek'] as int,
         focusSecondsThisSemester: json['focusSecondsThisSemester'] as int,
@@ -78,6 +81,7 @@ class ProgressStatsDto {
       );
 
   Map<String, dynamic> toJson() => {
+    'currentStreak': currentStreak,
     'tasksCompletedThisWeek': tasksCompletedThisWeek,
     'tasksPlannedThisWeek': tasksPlannedThisWeek,
     'focusSecondsThisSemester': focusSecondsThisSemester,
@@ -87,6 +91,7 @@ class ProgressStatsDto {
   };
 
   ProgressStats toEntity() => ProgressStats(
+    currentStreak: currentStreak,
     tasksCompletedThisWeek: tasksCompletedThisWeek,
     tasksPlannedThisWeek: tasksPlannedThisWeek,
     focusSecondsThisSemester: focusSecondsThisSemester,

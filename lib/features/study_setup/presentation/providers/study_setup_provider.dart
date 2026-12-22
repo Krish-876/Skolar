@@ -42,14 +42,15 @@ final examDatesProvider = FutureProvider.autoDispose<ExamDates>((ref) async {
   );
 });
 
-/// [savedAt] is set when loading failed and [data] is the copy saved then.
+/// [savedAt] is set when refreshing failed and [data] is the copy saved then.
 typedef LoadedEvents = ({UpcomingEvents data, DateTime? savedAt});
 
-/// Exams from today onwards, refetched when the date changes. Falls back to
-/// the last saved copy, and fails only when there is none.
-final upcomingEventsProvider = FutureProvider.autoDispose<LoadedEvents>((
+/// Exams from today onwards, refetched when the date changes. Saved upcoming
+/// events are shown straight away while the server is asked; they are also the
+/// fallback if that fails, which is an error only when nothing was saved.
+final upcomingEventsProvider = StreamProvider.autoDispose<LoadedEvents>((
   ref,
-) async {
+) async* {
   final today = ref.watch(todayProvider);
   final clock = ref.watch(setupClockProvider);
   final dataSource = ref.watch(studySetupDataSourceProvider);
@@ -57,34 +58,45 @@ final upcomingEventsProvider = FutureProvider.autoDispose<LoadedEvents>((
   const cache = UpcomingEventsCache();
   final userId = dataSource.userId;
 
-  final result = await repository.getUpcomingExams(today);
-  return result.fold(
-    (failure) async {
-      final saved = userId == null ? null : await cache.load(userId);
-      if (saved == null) throw Exception(failure.message);
-      return (
-        data: (
+  // Set once a newer load replaces this one, so that a late response can
+  // neither be shown nor overwrite the saved copy.
+  var superseded = false;
+  ref.onDispose(() => superseded = true);
+
+  final request = repository.getUpcomingExams(today);
+  final saved = userId == null ? null : await cache.load(userId);
+  final UpcomingEvents? fallback = saved == null
+      ? null
+      : (
           events: [
             for (final e in saved.data.events)
               if (daysUntil(e.date, today) >= 0) e,
           ],
           hasPast: saved.data.hasPast,
-        ),
-        savedAt: saved.savedAt,
-      );
-    },
-    (data) async {
-      if (userId != null) {
-        await cache.save(
-          userId,
-          data,
-          clock(),
-          stillSignedIn: () => dataSource.userId == userId,
         );
-      }
-      return (data: data, savedAt: null);
-    },
-  );
+  // An empty saved list is not shown early: it may well be out of date.
+  if (fallback != null && fallback.events.isNotEmpty) {
+    yield (data: fallback, savedAt: null);
+  }
+
+  final result = await request;
+  if (superseded) return;
+  final failure = result.fold((failure) => failure, (_) => null);
+  if (failure != null) {
+    if (fallback == null) throw Exception(failure.message);
+    yield (data: fallback, savedAt: saved!.savedAt);
+    return;
+  }
+  final data = result.fold((_) => null, (data) => data)!;
+  if (userId != null) {
+    await cache.save(
+      userId,
+      data,
+      clock(),
+      stillSignedIn: () => !superseded && dataSource.userId == userId,
+    );
+  }
+  yield (data: data, savedAt: null);
 });
 
 /// Dismissing lasts until the next semester.

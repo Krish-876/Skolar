@@ -150,7 +150,10 @@ void main() {
       final s = FakeServer()..examRows = [_exam('2026-03-20')];
       await _loadThenReopenOffline(tester, s);
       expect(find.text('DSA'), findsOneWidget);
-      expect(find.text('Offline, last updated 2:00 PM'), findsOneWidget);
+      expect(
+        find.text("Couldn't refresh, last updated 2:00 PM"),
+        findsOneWidget,
+      );
       expect(find.text('Could not load your exam dates.'), findsNothing);
 
       s
@@ -159,7 +162,7 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect(find.text('in 12 days'), findsOneWidget);
-      expect(find.textContaining('Offline'), findsNothing);
+      expect(find.textContaining("Couldn't refresh"), findsNothing);
     });
 
     testWidgets('a server error does the same on pull to refresh', (
@@ -173,7 +176,7 @@ void main() {
       ).invalidate(upcomingEventsProvider);
       await _waitOutRetries(tester);
       expect(find.text('DSA'), findsOneWidget);
-      expect(find.textContaining('Offline, last updated'), findsOneWidget);
+      expect(find.textContaining("Couldn't refresh"), findsOneWidget);
     });
 
     testWidgets('passed dates are hidden, with an older timestamp', (
@@ -189,7 +192,7 @@ void main() {
       expect(find.text('OLD'), findsNothing);
       expect(find.text('DSA'), findsOneWidget);
       expect(
-        find.text('Offline, last updated 10 Mar, 2:00 PM'),
+        find.text("Couldn't refresh, last updated 10 Mar, 2:00 PM"),
         findsOneWidget,
       );
     });
@@ -214,7 +217,7 @@ void main() {
       await _pump(tester, FakeServer()..offline = true);
       await _waitOutRetries(tester);
       expect(find.text('Could not load your exam dates.'), findsOneWidget);
-      expect(find.textContaining('Offline'), findsNothing);
+      expect(find.textContaining("Couldn't refresh"), findsNothing);
       _expectNoInvitation();
     });
 
@@ -250,6 +253,83 @@ void main() {
       const UpcomingEvents empty = (events: [], hasPast: false);
       await cache.save('user-1', empty, _today, stillSignedIn: () => false);
       expect(await cache.load('user-1'), isNull);
+    });
+  });
+
+  group('background refresh', () {
+    /// Saves [_exam] for 20 March, then reopens with the server not answering.
+    Future<Completer<void>> reopenSlow(
+      WidgetTester tester,
+      FakeServer s,
+    ) async {
+      await _pump(tester, s..examRows = [_exam('2026-03-20')]);
+      await tester.pumpWidget(const SizedBox());
+      final gate = Completer<void>();
+      s.gate = gate.future;
+      await _pump(tester, s, settle: false);
+      await tester.pump();
+      await tester.pump();
+      return gate;
+    }
+
+    testWidgets('slow: saved events show at once, with no note', (
+      tester,
+    ) async {
+      final s = FakeServer();
+      final gate = await reopenSlow(tester, s);
+      expect(find.text('in 10 days'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.textContaining("Couldn't refresh"), findsNothing);
+
+      s.examRows = [_exam('2026-03-22')];
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('in 12 days'), findsOneWidget);
+      expect(find.textContaining("Couldn't refresh"), findsNothing);
+    });
+
+    testWidgets('slow then failed: the note appears only at the end', (
+      tester,
+    ) async {
+      final s = FakeServer();
+      final gate = await reopenSlow(tester, s);
+      expect(find.textContaining("Couldn't refresh"), findsNothing);
+
+      s.offline = true;
+      gate.complete();
+      await _waitOutRetries(tester);
+      expect(find.text('DSA'), findsOneWidget);
+      expect(
+        find.text("Couldn't refresh, last updated 2:00 PM"),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an older response arriving late changes nothing', (
+      tester,
+    ) async {
+      final s = FakeServer();
+      final older = await reopenSlow(tester, s);
+      final newer = Completer<void>();
+      s.gate = newer.future;
+      ProviderScope.containerOf(
+        tester.element(find.byType(UpcomingEventsCard)),
+      ).invalidate(upcomingEventsProvider);
+      await tester.pump();
+      await tester.pump();
+
+      s.examRows = [_exam('2026-03-22')];
+      newer.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('in 12 days'), findsOneWidget);
+
+      s.examRows = [_exam('2026-03-15')];
+      older.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('in 12 days'), findsOneWidget);
+      expect(find.text('in 5 days'), findsNothing);
+      final saved = await const UpcomingEventsCache().load('user-1');
+      expect(saved!.data.events.single.date, DateTime(2026, 3, 22));
     });
   });
 

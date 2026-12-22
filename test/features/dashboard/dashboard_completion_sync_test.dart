@@ -74,6 +74,7 @@ const _stats = ProgressStats(
   focusSecondsThisWeek: 0,
   focusSecondsToday: 0,
   dailyCompletions: [],
+  currentStreak: 0,
 );
 
 ({ProviderContainer container, int Function() statsBuilds}) _setup(_Server s) {
