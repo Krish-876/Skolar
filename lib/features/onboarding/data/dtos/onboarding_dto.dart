@@ -17,6 +17,7 @@ class OnboardingDto {
   final String? derailer;
   final String? bufferPref;
   final String? dailyCapacity;
+  final Map<int, int>? minutesByWeekday;
 
   const OnboardingDto({
     this.avatarData,
@@ -34,6 +35,7 @@ class OnboardingDto {
     this.derailer,
     this.bufferPref,
     this.dailyCapacity,
+    this.minutesByWeekday,
   });
 
   factory OnboardingDto.fromEntity(OnboardingEntity e) => OnboardingDto(
@@ -52,5 +54,6 @@ class OnboardingDto {
     derailer: e.derailer,
     bufferPref: e.bufferPref,
     dailyCapacity: e.dailyCapacity,
+    minutesByWeekday: e.minutesByWeekday,
   );
 }

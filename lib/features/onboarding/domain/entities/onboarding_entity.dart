@@ -17,6 +17,7 @@ class OnboardingEntity {
   final String? derailer;
   final String? bufferPref;
   final String? dailyCapacity;
+  final Map<int, int>? minutesByWeekday;
 
   const OnboardingEntity({
     this.avatarData,
@@ -34,6 +35,7 @@ class OnboardingEntity {
     this.derailer,
     this.bufferPref,
     this.dailyCapacity,
+    this.minutesByWeekday,
   });
 
   OnboardingEntity copyWith({
@@ -52,6 +54,8 @@ class OnboardingEntity {
     String? derailer,
     String? bufferPref,
     String? dailyCapacity,
+    Map<int, int>? minutesByWeekday,
+    bool clearMinutesByWeekday = false,
   }) => OnboardingEntity(
     avatarData: avatarData ?? this.avatarData,
     name: name ?? this.name,
@@ -68,6 +72,9 @@ class OnboardingEntity {
     derailer: derailer ?? this.derailer,
     bufferPref: bufferPref ?? this.bufferPref,
     dailyCapacity: dailyCapacity ?? this.dailyCapacity,
+    minutesByWeekday: clearMinutesByWeekday
+        ? null
+        : minutesByWeekday ?? this.minutesByWeekday,
   );
 
   bool get isComplete =>

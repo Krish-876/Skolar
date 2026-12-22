@@ -1,0 +1,291 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/theme/app_theme.dart';
+
+import '../../domain/entities/study_setup.dart';
+import '../../domain/entities/upcoming_event.dart';
+import '../providers/study_setup_provider.dart';
+import 'exam_dates.dart';
+
+const _shownOnCard = 3;
+const _urgentDays = 3;
+
+TextStyle _style(double size, Color color, [FontWeight? weight]) => TextStyle(
+  fontFamily: 'GoogleSans',
+  fontSize: size,
+  color: color,
+  fontWeight: weight,
+);
+
+String _countdown(int days) => switch (days) {
+  0 => 'Today',
+  1 => 'Tomorrow',
+  _ => 'in $days days',
+};
+
+/// The permanent dashboard card for what is coming up.
+class UpcomingEventsCard extends ConsumerWidget {
+  const UpcomingEventsCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(upcomingEventsProvider);
+    final today = ref.watch(todayProvider);
+    // Guards against yesterday's list while the new day is still loading.
+    final savedAt = async.valueOrNull?.savedAt;
+    final events = async.valueOrNull?.data.events
+        .where((e) => daysUntil(e.date, today) >= 0)
+        .toList();
+
+    // Loading and errors come first: neither may look like "no dates set".
+    if (async.isLoading && (events == null || events.isEmpty)) {
+      return const _CardShell(
+        child: Padding(
+          padding: EdgeInsets.all(18),
+          child: Center(
+            child: SizedBox.square(
+              dimension: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        ),
+      );
+    }
+    if ((async.hasError && !async.isLoading) || events == null) {
+      return _CardShell(
+        child: ListTile(
+          title: Text(
+            'Could not load your exam dates.',
+            style: _style(13, AppTheme.onBackground),
+          ),
+          trailing: TextButton(
+            onPressed: () => ref.invalidate(upcomingEventsProvider),
+            child: const Text('Retry'),
+          ),
+        ),
+      );
+    }
+    // Saved data can be out of date, so never invite the student to add
+    // dates on the strength of it.
+    if (events.isEmpty && savedAt != null) {
+      return _CardShell(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              child: Text(
+                'No upcoming exams saved.',
+                style: _style(13, AppTheme.onBackground),
+              ),
+            ),
+            _OfflineNote(savedAt: savedAt, today: today),
+          ],
+        ),
+      );
+    }
+    if (events.isEmpty) {
+      // A non-empty list filtered to nothing means they have all just passed.
+      final data = async.requireValue.data;
+      final hasPast = data.hasPast || data.events.isNotEmpty;
+      return _CardShell(
+        child: ListTile(
+          leading: const Icon(
+            Icons.event_outlined,
+            color: AppTheme.accentPurple,
+          ),
+          title: Text(
+            hasPast ? 'Add your next exam date' : 'Set exam dates',
+            style: _style(15, AppTheme.onBackground, FontWeight.w600),
+          ),
+          subtitle: Text(
+            'See how many days you have left to prepare.',
+            style: _style(12, AppTheme.onBackground2),
+          ),
+          onTap: () => context.push(AppRoutes.subjects),
+        ),
+      );
+    }
+
+    return _CardShell(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 6, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Upcoming events',
+                    style: _style(15, AppTheme.onBackground, FontWeight.w600),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Add exam date',
+                  icon: const Icon(
+                    Icons.add_rounded,
+                    color: AppTheme.accentPurple,
+                  ),
+                  onPressed: () => context.push(AppRoutes.subjects),
+                ),
+              ],
+            ),
+          ),
+          if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
+          for (final event in events.take(_shownOnCard))
+            _EventRow(event: event, today: today),
+          if (events.length > _shownOnCard)
+            TextButton(
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                backgroundColor: AppTheme.surface,
+                builder: (_) => const _AllEventsSheet(),
+              ),
+              child: const Text('View all'),
+            ),
+          const SizedBox(height: 6),
+        ],
+      ),
+    );
+  }
+}
+
+class _OfflineNote extends ConsumerWidget {
+  final DateTime savedAt;
+  final DateTime today;
+
+  const _OfflineNote({required this.savedAt, required this.today});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final time = DateFormat(
+      daysUntil(savedAt, today) == 0 ? 'h:mm a' : 'd MMM, h:mm a',
+    ).format(savedAt);
+    return Padding(
+      padding: const EdgeInsets.only(left: 18, right: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Offline, last updated $time',
+              style: _style(12, AppTheme.onBackground2),
+            ),
+          ),
+          TextButton(
+            onPressed: () => ref.invalidate(upcomingEventsProvider),
+            child: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Same surface, radius and border as the other dashboard tiles.
+class _CardShell extends StatelessWidget {
+  final Widget child;
+  const _CardShell({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Material(
+        color: AppTheme.surface,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _EventRow extends StatelessWidget {
+  final UpcomingEvent event;
+  final DateTime today;
+
+  const _EventRow({required this.event, required this.today});
+
+  @override
+  Widget build(BuildContext context) {
+    final days = daysUntil(event.date, today);
+    final urgent = days <= _urgentDays;
+
+    return InkWell(
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppTheme.surface,
+        builder: (_) => ExamDatesSheet(
+          userSubjectId: event.sourceId,
+          subjectName: event.title,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    event.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _style(14, AppTheme.onBackground, FontWeight.w600),
+                  ),
+                  Text(
+                    '${event.subtitle} · ${DateFormat('EEE, d MMM').format(event.date)}',
+                    style: _style(12, AppTheme.onBackground2),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              _countdown(days),
+              style: _style(
+                13,
+                urgent ? AppTheme.accent : AppTheme.onBackground2,
+                urgent ? FontWeight.bold : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AllEventsSheet extends ConsumerWidget {
+  const _AllEventsSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(upcomingEventsProvider);
+    final today = ref.watch(todayProvider);
+    final events = async.valueOrNull?.data.events ?? const <UpcomingEvent>[];
+    final savedAt = async.valueOrNull?.savedAt;
+
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      children: [
+        if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
+        for (final event in events)
+          if (daysUntil(event.date, today) >= 0)
+            _EventRow(event: event, today: today),
+      ],
+    );
+  }
+}

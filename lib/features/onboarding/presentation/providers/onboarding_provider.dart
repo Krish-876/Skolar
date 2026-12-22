@@ -3,6 +3,7 @@ import 'package:Skolar/features/onboarding/data/datasources/onboarding_datasourc
 import 'package:Skolar/features/onboarding/data/repository_impl/onboarding_repository_impl.dart';
 import 'package:Skolar/features/onboarding/domain/entities/onboarding_entity.dart';
 import 'package:Skolar/features/onboarding/domain/usecases/onboarding_usecases.dart';
+import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/shared/providers/global_providers.dart';
 
 final _onboardingDataSourceProvider = Provider<OnboardingDataSource>(
@@ -41,6 +42,11 @@ class OnboardingNotifier extends Notifier<OnboardingEntity> {
   void setDailyCapacity(String value) =>
       state = state.copyWith(dailyCapacity: value);
 
+  void setMinutesByWeekday(Map<int, int> value) =>
+      state = state.copyWith(minutesByWeekday: value);
+  void clearMinutesByWeekday() =>
+      state = state.copyWith(clearMinutesByWeekday: true);
+
   void toggleCareerInterest(String interest) {
     final current = List<String>.from(state.careerInterests);
     if (current.contains(interest)) {
@@ -55,6 +61,7 @@ class OnboardingNotifier extends Notifier<OnboardingEntity> {
     await ref.read(saveOnboardingUseCaseProvider).call(state);
     // Refresh userProvider so dashboard reads real data immediately
     await ref.read(userProvider.notifier).refresh();
+    ref.invalidate(hoursPromptProvider);
   }
 }
 

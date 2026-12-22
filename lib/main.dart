@@ -1,5 +1,6 @@
 import 'package:Skolar/core/loading/loading_overlay.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/features/study_setup/data/datasources/upcoming_events_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +25,8 @@ void main() async {
       authFlowType: AuthFlowType.pkce,
     ),
   );
+
+  clearSavedEventsOnSignOut(Supabase.instance.client.auth.onAuthStateChange);
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
