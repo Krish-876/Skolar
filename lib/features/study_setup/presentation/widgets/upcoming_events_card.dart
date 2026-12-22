@@ -325,7 +325,7 @@ class _OfflineNote extends ConsumerWidget {
         children: [
           Expanded(
             child: Text(
-              'Offline, last updated $time',
+              "Couldn't refresh, last updated $time",
               style: _style(12, AppTheme.onBackground2),
             ),
           ),

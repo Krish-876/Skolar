@@ -51,7 +51,11 @@ class ProgressStats {
   /// both via a Map lookup with a default of zero.
   final List<DailyCompletion> dailyCompletions;
 
+  /// Days in the current streak, worked out by the data layer.
+  final int currentStreak;
+
   const ProgressStats({
+    required this.currentStreak,
     required this.tasksCompletedThisWeek,
     required this.tasksPlannedThisWeek,
     required this.focusSecondsThisSemester,

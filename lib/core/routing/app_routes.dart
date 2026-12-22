@@ -1,4 +1,5 @@
 import 'package:Skolar/core/routing/app_shell.dart';
+import 'package:Skolar/core/widgets/error_view.dart';
 import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.dart';
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
 import 'package:Skolar/model_viewer.dart';
@@ -123,6 +124,11 @@ final goRouterProvider = GoRouter(
     return null;
   },
   observers: [routeObserver],
+  errorBuilder: (_, _) => const ErrorView(
+    code: '404',
+    title: 'Page not found',
+    message: "The page you're looking for doesn't exist.",
+  ),
   routes: [
     // Developer Menu preserved for testing
     GoRoute(path: '/', builder: (_, _) => const _DevMenu()),
