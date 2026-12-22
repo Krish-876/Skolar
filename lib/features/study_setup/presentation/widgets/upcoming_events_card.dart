@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/core/widgets/glass_background.dart';
 
 import '../../domain/entities/study_setup.dart';
 import '../../domain/entities/upcoming_event.dart';
@@ -187,7 +188,7 @@ class _OfflineNote extends ConsumerWidget {
   }
 }
 
-/// Same surface, radius and border as the other dashboard tiles.
+/// Same background as the All-Round Development card.
 class _CardShell extends StatelessWidget {
   final Widget child;
   const _CardShell({required this.child});
@@ -196,14 +197,13 @@ class _CardShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Material(
-        color: AppTheme.surface,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-        child: child,
+      // The page behind is plain black, so a blur would cost frames and
+      // change nothing.
+      child: GlassCard(
+        borderRadius: 24,
+        enableBlur: false,
+        // Lets tap ripples paint above the card's tint.
+        child: Material(type: MaterialType.transparency, child: child),
       ),
     );
   }

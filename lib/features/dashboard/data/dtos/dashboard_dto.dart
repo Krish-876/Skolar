@@ -53,6 +53,7 @@ class ProgressStatsDto {
   final int tasksPlannedThisWeek;
   final int focusSecondsThisSemester;
   final int focusSecondsThisWeek;
+  final int focusSecondsToday;
   final List<DailyCompletionDto> dailyCompletions;
 
   const ProgressStatsDto({
@@ -60,6 +61,7 @@ class ProgressStatsDto {
     required this.tasksPlannedThisWeek,
     required this.focusSecondsThisSemester,
     required this.focusSecondsThisWeek,
+    required this.focusSecondsToday,
     required this.dailyCompletions,
   });
 
@@ -69,6 +71,7 @@ class ProgressStatsDto {
         tasksPlannedThisWeek: json['tasksPlannedThisWeek'] as int,
         focusSecondsThisSemester: json['focusSecondsThisSemester'] as int,
         focusSecondsThisWeek: json['focusSecondsThisWeek'] as int,
+        focusSecondsToday: json['focusSecondsToday'] as int,
         dailyCompletions: (json['dailyCompletions'] as List)
             .map((e) => DailyCompletionDto.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -79,6 +82,7 @@ class ProgressStatsDto {
     'tasksPlannedThisWeek': tasksPlannedThisWeek,
     'focusSecondsThisSemester': focusSecondsThisSemester,
     'focusSecondsThisWeek': focusSecondsThisWeek,
+    'focusSecondsToday': focusSecondsToday,
     'dailyCompletions': dailyCompletions.map((e) => e.toJson()).toList(),
   };
 
@@ -87,6 +91,7 @@ class ProgressStatsDto {
     tasksPlannedThisWeek: tasksPlannedThisWeek,
     focusSecondsThisSemester: focusSecondsThisSemester,
     focusSecondsThisWeek: focusSecondsThisWeek,
+    focusSecondsToday: focusSecondsToday,
     dailyCompletions: dailyCompletions.map((e) => e.toEntity()).toList(),
   );
 }

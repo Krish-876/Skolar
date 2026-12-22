@@ -72,6 +72,7 @@ const _stats = ProgressStats(
   tasksPlannedThisWeek: 1,
   focusSecondsThisSemester: 0,
   focusSecondsThisWeek: 0,
+  focusSecondsToday: 0,
   dailyCompletions: [],
 );
 
