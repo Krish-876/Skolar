@@ -1,8 +1,13 @@
 """Seeded simulation comparing the placement planner with simpler schedulers.
 
 Usage (from backend/):
-    python -m nova.evals.simulate_planner
-    python -m nova.evals.simulate_planner --seeds 3 --days 42
+    python -m nova.evals.simulate_planner                      # seeds 101-200, all cores
+    python -m nova.evals.simulate_planner --seed-from 201 --seed-to 400 --only edf effective_edf \\
+        --candidate effective_edf --versus edf                  # the pre-registered test
+
+Seed policy: constants are chosen on seeds 1-100, results are reported on 101-200, and
+the one pre-registered comparison (effective_edf vs edf) used fresh seeds 201-400.
+Paired differences use per-seed means over students and a seeded 95% bootstrap CI over seeds.
 
 Everything is deterministic for a given seed.  Every method gets the same
 curriculum, the same stated weekday minutes and the very same student: the
@@ -11,12 +16,14 @@ per (seed, student) and replayed identically for every method.
 
 Methods
 -------
-nova            placement_planner.plan_placement, re-planned every morning.
+nova            placement_planner.plan_placement (own-deadline EDF), re-planned every morning.
 template        template order, prerequisites respected, re-planned every morning.
 roll_to_today   template-order weekly plan; every missed piece is moved to today.
 edf             earliest *own* deadline, prerequisites respected, re-planned daily.
 moore_hodgson   Moore-Hodgson (fewest late topics) in capacity-minute space,
                 adapted so removing a topic also removes its dependents.
+effective_edf   earliest *effective* deadline (own or earliest dependent's); a baseline
+                only -- the planner-based version failed its pre-registered test.
 
 Fairness / how each method's daily capacity is computed
 --------------------------------------------------------
@@ -30,9 +37,8 @@ student uses the timer, counters always).  What differs is how they size a day:
 * nova: capacity = the stated minutes at 100% (``schedule_capacity="stated"``),
   the same hours as the baselines.  Its learned estimate (stated shrunk towards
   observed) only feeds status/warnings, which the simulation does not score.
-  Nova still differs from the baselines in learned *pace*, session pockets,
-  the subject limit, prerequisite-inherited deadlines and plan stability.
-  ``--legacy`` runs the original rule 4 (learned x 0.85, no pockets/stability);
+  Nova still differs from the baselines in learned *pace*, session pockets and
+  the subject limit.  ``--legacy`` runs the original rule 4 (learned x 0.85, no pockets);
   ``nova_learned_schedule`` / ``nova_buffer_85`` are the ablation rows for it.
 
 Student-created tasks are not simulated.
@@ -318,6 +324,31 @@ def rank_edf(topics: list[Topic]) -> dict[str, int]:
     return {t.id: i for i, t in enumerate(ordered)}
 
 
+def rank_effective_edf(topics: list[Topic]) -> dict[str, int]:
+    """Earliest *effective* deadline (own or earliest dependent's), prerequisites respected.
+
+    Baseline only.  A planner-based version of this ordering was tested on seeds 201-400
+    (see placement_planner rule 5) and rejected by a pre-registered decision rule.
+    """
+    by_id = {t.id: t for t in topics}
+    dep = depth_of(topics)
+    eff: dict[str, date | None] = {}
+
+    def effective(tid: str) -> date | None:
+        if tid not in eff:
+            best = by_id[tid].deadline
+            for t in topics:
+                if tid in t.prerequisites:
+                    d = effective(t.id)
+                    if d is not None and (best is None or d < best):
+                        best = d
+            eff[tid] = best
+        return eff[tid]
+
+    ordered = sorted(topics, key=lambda t: (effective(t.id) or date.max, dep[t.id], t.template_order, t.id))
+    return {t.id: i for i, t in enumerate(ordered)}
+
+
 def rank_moore_hodgson(topics: list[Topic], today: date, stated: dict[int, int]) -> dict[str, int]:
     """Moore-Hodgson over cumulative capacity minutes, removing dependents with a removed topic."""
     by_id = {t.id: t for t in topics}
@@ -392,7 +423,6 @@ LEGACY_CONFIG = PlannerConfig(
     schedule_capacity="learned",
     schedule_fraction=0.85,
     pocket_sessions=False,
-    stable_replan=False,
     finished_all_censors=False,
 )
 
@@ -405,7 +435,7 @@ class NovaMethod(Method):
     def plan(self, view, today, stated, pending, hist):  # type: ignore[no-untyped-def]
         existing = [ExistingTask(f"p{i}", tid, d, m) for i, (tid, d, m) in enumerate(pending)]
         result = plan_placement(PlannerInput(view, today, stated, existing, hist), self.config)
-        return [(x.topic_id, x.day, x.minutes) for x in result.tasks if not x.fixed and x.topic_id]  # type: ignore[misc]
+        return [(x.topic_id, x.day, x.minutes) for x in result.tasks if not x.student_created and x.topic_id]  # type: ignore[misc]
 
 
 class RankedMethod(Method):
@@ -449,7 +479,6 @@ def make_methods(legacy: bool = False) -> list[Method]:
     ]
     if not legacy:
         nova += [
-            NovaMethod("nova_no_stability", replace(base, stable_replan=False)),
             NovaMethod("nova_no_pocket", replace(base, pocket_sessions=False)),
         ]
     return [
@@ -458,6 +487,7 @@ def make_methods(legacy: bool = False) -> list[Method]:
         RollToToday(),
         RankedMethod("edf", lambda v, t, s: rank_edf(v)),
         RankedMethod("moore_hodgson", rank_moore_hodgson),
+        RankedMethod("effective_edf", lambda v, t, s: rank_effective_edf(v)),
         *nova[1:],
     ]
 
@@ -593,7 +623,7 @@ SCENARIOS: list[tuple[str, Callable[[random.Random], Curriculum]]] = [
 ]
 
 
-CORE = ("nova_full", "template", "roll_to_today", "edf", "moore_hodgson")
+CORE = ("nova_full", "template", "roll_to_today", "edf", "moore_hodgson", "effective_edf")
 FIELDS = ("on_time", "worst_late", "signed_late", "changes")
 
 
@@ -602,22 +632,9 @@ def run_seed(
     days: int,
     legacy: bool,
     only: tuple[str, ...] | None,
-    tolerance: int | None = None,
-    nova_tolerance: int | None = None,
 ):
     """Run every scenario x student x method for one seed (executed in a worker process)."""
     methods = [m for m in make_methods(legacy) if only is None or m.name in only]
-    if tolerance is not None:
-        methods = [NovaMethod(f"nova_tol{tolerance}", replace(DEFAULT_CONFIG, stability_tolerance_days=tolerance))] + [
-            m for m in methods if not m.name.startswith("nova")
-        ]
-    if nova_tolerance is not None:
-        methods = [
-            NovaMethod("nova_full", replace(DEFAULT_CONFIG, stability_tolerance_days=nova_tolerance))
-            if m.name == "nova_full"
-            else m
-            for m in methods
-        ]
     rng = random.Random(1000 + seed)
     curricula = {"random": make_curriculum(rng)}
     students = make_students(rng, days)  # same students for every scenario
@@ -658,53 +675,29 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--legacy", action="store_true", help="nova before the fixes (learned x 0.85 etc.)")
     ap.add_argument("--all-methods", action="store_true", help="include the ablation rows")
-    ap.add_argument("--nova-tolerance", type=int, default=None, help="override stability_tolerance_days for nova_full")
     ap.add_argument("--versus", default="edf", help="baseline for the paired differences")
-    ap.add_argument(
-        "--tolerance-sweep", type=int, nargs="*", help="calibration: run nova with these stability tolerances"
-    )
+    ap.add_argument("--candidate", default="nova_full", help="method compared with --versus")
+    ap.add_argument("--only", nargs="*", help="restrict to these method names")
     args = ap.parse_args(argv)
 
-    only = None if args.all_methods else CORE
+    only = tuple(args.only) if args.only else (None if args.all_methods else CORE)
     seeds = list(range(args.seed_from, args.seed_to + 1))
-    results: dict[int, dict[tuple[str, str, str], Metrics]] = {}
     prereq_counts: dict[str, list[tuple[int, int]]] = {n: [] for n, _ in SCENARIOS}
 
-    def collect(tol: int | None) -> dict[int, dict[tuple[str, str, str], Metrics]]:
+    def collect() -> dict[int, dict[tuple[str, str, str], Metrics]]:
         res: dict[int, dict[tuple[str, str, str], Metrics]] = {}
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-            futs = [pool.submit(run_seed, sd, args.days, args.legacy, only, tol, args.nova_tolerance) for sd in seeds]
+            futs = [pool.submit(run_seed, sd, args.days, args.legacy, only) for sd in seeds]
             for fu in futs:
                 sd, out, pre = fu.result()
                 res[sd] = out
-                if tol is None or tol == args.tolerance_sweep[0]:
-                    for sc, v in pre.items():
-                        prereq_counts[sc].append(v)
+                for sc, v in pre.items():
+                    prereq_counts[sc].append(v)
         return res
 
-    sweeps = args.tolerance_sweep
-    if sweeps:
-        print(f"CALIBRATION (seeds {seeds[0]}-{seeds[-1]}): stability_tolerance_days vs {args.versus}")
-        for tol in sweeps:
-            res = collect(tol)
-            line = []
-            for f in FIELDS:
-                diffs = [
-                    _mean(
-                        [
-                            _value(res[sd][(sc, stu, f"nova_tol{tol}")], f) - _value(res[sd][(sc, stu, args.versus)], f)
-                            for sc, _ in SCENARIOS
-                            for stu in {k[1] for k in res[sd]}
-                        ]
-                    )
-                    for sd in seeds
-                ]
-                line.append(f"{f} {_mean(diffs):+.3f}")
-            print(f"  tolerance={tol}: " + "  ".join(line))
-        return
-    results = collect(None)
+    results = collect()
     students = sorted({k[1] for k in results[seeds[0]]})
-    names = sorted({k[2] for k in results[seeds[0]]}, key=lambda n: (not n.startswith("nova_full"), n))
+    names = sorted({k[2] for k in results[seeds[0]]}, key=lambda n: (n != args.candidate, n))
     scen = [n for n, _ in SCENARIOS]
 
     print(f"seeds {seeds[0]}-{seeds[-1]} ({len(seeds)} seeds) days={args.days} jobs={args.jobs}")
@@ -734,7 +727,7 @@ def main(argv: list[str] | None = None) -> None:
 
     versus = args.versus
     print(
-        f"\nPAIRED DIFFERENCE nova_full - {versus}  (mean over seeds of per-seed mean over students; 95% bootstrap CI over seeds)"
+        f"\nPAIRED DIFFERENCE {args.candidate} - {versus}  (mean over seeds of per-seed mean over students; 95% bootstrap CI over seeds)"
     )
     print("on_time: + is better for nova; worst_late / signed_late / changes: - is better for nova")
     print(f"{'scenario':<12}" + "".join(f"{f:>30}" for f in FIELDS))
@@ -744,7 +737,7 @@ def main(argv: list[str] | None = None) -> None:
             diffs = []
             for sd in seeds:
                 vals = [
-                    _value(results[sd][(c, stu, "nova_full")], f) - _value(results[sd][(c, stu, versus)], f)
+                    _value(results[sd][(c, stu, args.candidate)], f) - _value(results[sd][(c, stu, versus)], f)
                     for c in (scen if sc == "overall" else [sc])
                     for stu in students
                 ]

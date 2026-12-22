@@ -45,9 +45,25 @@ RULES (numbers refer to the specification)
    ``DayHistory.finished_all_planned`` therefore only matters for the learned
    estimate (status/warnings), no longer for what gets scheduled; it stays so the
    estimate never drops because a student finished everything they were given.
-5. Effective deadline = earliest of own and all dependents' deadlines.  The
-   day loop is "earliest effective calendar date first", ties by prerequisite
-   depth then template order; topics without a deadline come last.
+5. Scheduling method: plain earliest-deadline-first on each topic's OWN deadline
+   (calendar date), ties by prerequisite depth then template order; topics
+   without a deadline come last; a topic is only available once its
+   prerequisites are complete.  This is the only scheduling method here.
+   DELIBERATE CHANGE from "earliest *effective* deadline": a pre-registered test
+   on simulation seeds 201-400 (pure effective-deadline ordering vs plain EDF,
+   decision rule fixed in advance) failed (overall on-time -0.396 topics, 95% CI
+   [-0.414, -0.379]), so own-deadline EDF was kept.  The effective deadline
+   (earliest of own and all dependents' deadlines) is still computed, but only
+   for reasons, slack, lateness and status -- not for ordering.  Known
+   limitation: a prerequisite without a deadline of its own is scheduled after
+   deadline-bearing topics even if a dependent's deadline needs it.  CALLERS
+   SHOULD GIVE EVERY TOPIC A TARGET DATE NO LATER THAN ITS DEPENDENTS' DATES.
+   The planner does not change its order for inconsistent dates; it warns:
+   ``prerequisite_missing_deadline`` (a topic with no deadline is needed, directly
+   or indirectly, by one that has a deadline) and ``prerequisite_deadline_too_late``
+   (its deadline is after a dependent's).  Each warning carries ``prerequisite``
+   and ``dependent`` topic ids plus both deadlines; only topics with work left
+   are checked, and the dependent reported is the one with the earliest deadline.
 6. Slack is computed in cumulative study minutes (never date arithmetic):
    deadline day -> cumulative net capacity from today to the end of that day,
    then latest-finish is propagated backwards through prerequisites in
@@ -69,7 +85,8 @@ RULES (numbers refer to the specification)
     on_track = all deadlines met at 85% capacity; at_risk = met at 100% but
     not at 85%; infeasible = missed even at 100%.
 11. :func:`replan_missed` keeps *today's* pending tasks fixed and re-plans the
-    rest with identical rules, reporting ``tasks_moved``.
+    rest with identical rules, reporting ``tasks_moved``.  Existing Nova tasks
+    are otherwise re-planned from scratch (there is no stability/repair logic).
 12. Every task carries a machine-readable ``reason`` dict.
 
 Known approximation: the 100% status run ignores the subject limit, and
@@ -83,7 +100,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 
@@ -107,9 +124,6 @@ class PlannerConfig:
     learn_capacity: bool = True  # False: capacity = stated minutes (ablation)
     learn_pace: bool = True  # False: pace fixed at 1.0 (ablation)
     pocket_sessions: bool = True  # fill a 10-24 minute pocket with a shorter session instead of idling
-    stable_replan: bool = True  # build the "repaired existing plan" candidate
-    use_moore_hodgson: bool = True  # build the Moore-Hodgson candidate
-    stability_tolerance_days: int = 1  # repaired plan wins if within this many days of the best
     finished_all_censors: bool = True  # a day with every planned task finished only ever raises capacity
     subject_cap: float | None = 0.6  # None disables the soft subject limit
     pace_min: float = 0.5
@@ -227,11 +241,8 @@ class PlacementPlan:
     summaries: dict[str, TopicSummary]
     tasks_moved: int
     dropped_task_ids: tuple[str, ...]
-    locked_count: int = 0  # existing Nova tasks kept in place by the repaired candidate
     missed_deadlines: int = 0  # topics finishing after their effective deadline in the scheduled plan
     worst_lateness_days: int | None = None  # signed: negative = days to spare; None = no deadlines
-    chosen_candidate: str = "edf"  # edf | moore_hodgson | repaired
-    candidates: tuple[dict[str, Any], ...] = ()  # (name, missed, worst_lateness_days, changes) of each candidate
 
     def generated(self) -> list[PlannedTask]:
         return [t for t in self.tasks if not t.fixed]
@@ -526,79 +537,16 @@ NO_DEADLINES = -(10**6)  # signed worst lateness of a plan with no deadline-bear
 
 
 def edf_order(info: Mapping[str, _Info]) -> list[str]:
-    """Earliest effective deadline, then prerequisite depth, then template order."""
-    return sorted(info, key=lambda t: (info[t].eff or date.max, info[t].depth, info[t].order, t))
-
-
-def mh_order(info: Mapping[str, _Info], days: Sequence[_Day]) -> list[str]:
-    """Moore-Hodgson (fewest late topics) in capacity-minute space, adapted for prerequisites.
-
-    Topics are taken in EDF order; whenever the running work exceeds the cumulative
-    capacity at some topic's effective deadline, the topic with the largest total work
-    (itself plus its selected dependents) in the violating prefix is moved to the late
-    set together with all its selected dependents.  Topics behind a late prerequisite
-    are late too.  Result: on-time set in EDF order, then the late set in EDF order.
-    """
-    base = edf_order(info)
-    cum: list[int] = []
-    total = 0
-    for d in days:
-        total += d.avail
-        cum.append(total)
-    start = days[0].day
-
-    def cap_at(dl: date | None) -> float:
-        if dl is None:
-            return math.inf
-        k = (dl - start).days
-        return 0.0 if k < 0 else float(cum[min(k, len(cum) - 1)])
-
-    gen = {t: info[t].gen for t in info}
-    jobs = [t for t in base if gen[t] > 0]
-    selected: list[str] = []
-    late: list[str] = []
-
-    def descendants(root: str) -> set[str]:
-        out = {root}
-        grew = True
-        while grew:
-            grew = False
-            for u in selected:
-                if u not in out and any(p in out for p in info[u].prereqs):
-                    out.add(u)
-                    grew = True
-        return out
-
-    for t in jobs:
-        if any(p in late for p in info[t].prereqs):
-            late.append(t)
-            continue
-        selected.append(t)
-        while True:
-            running, violator = 0, None
-            for u in selected:
-                running += gen[u]
-                if running > cap_at(info[u].eff):
-                    violator = u
-                    break
-            if violator is None:
-                break
-            pool = selected[: selected.index(violator) + 1]
-            victim = max(pool, key=lambda u: (sum(gen[x] for x in descendants(u)), u))
-            gone = descendants(victim)
-            selected = [u for u in selected if u not in gone]
-            late.extend(sorted(gone, key=base.index))
-    late_sorted = sorted(late, key=base.index)
-    rest = [t for t in base if gen[t] <= 0]
-    return selected + late_sorted + rest
+    """Own deadline, then prerequisite depth, then template order (no deadline: last)."""
+    return sorted(info, key=lambda t: (info[t].own or date.max, info[t].depth, info[t].order, t))
 
 
 class _Ctx:
-    def __init__(self, cfg: PlannerConfig, info: dict[str, _Info], days: list[_Day], order: list[str] | None = None):
+    def __init__(self, cfg: PlannerConfig, info: dict[str, _Info], days: list[_Day]):
         self.cfg = cfg
         self.info = info
         self.days = days
-        self.order = order or edf_order(info)
+        self.order = edf_order(info)
 
     def initial_state(self) -> _State:
         st = _State()
@@ -766,116 +714,15 @@ def _build_days(
 def plan_placement(
     inp: PlannerInput, config: PlannerConfig | None = None, *, _fix_today: bool = False
 ) -> PlacementPlan:
-    """Plan the horizon from three candidates built with the same hours.
+    """Plan the horizon with earliest-deadline-first (the only scheduling method).
 
-    * ``edf``: earliest effective deadline first.
-    * ``moore_hodgson``: Moore-Hodgson adapted for prerequisites (fewest late topics).
-    * ``repaired``: the existing pending plan kept as it is and repaired with the fewest
-      moves (today is never moved).
-
-    Choice: fewest missed deadlines, then lowest *signed* worst lateness (days to spare
-    beat exactly-on-time), then fewest changes.  Stability: the repaired plan is preferred
-    when it misses no more deadlines than the best plan and its signed worst lateness is
-    within ``stability_tolerance_days`` of it.
+    Existing non-student pending tasks are re-planned from scratch; ``tasks_moved``
+    counts those whose (topic, day, minutes) was not reproduced.  ``_fix_today`` is
+    used by :func:`replan_missed`.
     """
     cfg = config or DEFAULT_CONFIG
     validate(inp)
-    names = ["edf"] + (["moore_hodgson"] if cfg.use_moore_hodgson else [])
-    results: dict[str, tuple[tuple[int, int, int], int, frozenset[str] | None]] = {}
-    for name in names:
-        _, metric, moved = _plan_once(inp, cfg, _fix_today, None, name, light=True)
-        results[name] = (metric, moved, None)
-
-    def key(name: str) -> tuple[int, int, int, int]:
-        metric, moved, _ = results[name]
-        return (metric[0], metric[1], moved, ["edf", "moore_hodgson", "repaired"].index(name))
-
-    if cfg.stable_replan:
-        pending = [
-            t
-            for t in inp.existing_tasks
-            if not (t.student_created or t.topic_id is None or (_fix_today and t.planned_for == inp.today))
-            and t.planned_for >= inp.today
-        ]
-        if pending:
-            best = min(names, key=key)
-            repaired = _repair(inp, cfg, _fix_today, pending, results[best][0])
-            results["repaired"] = repaired
-    best = min(results, key=key)
-    chosen = best
-    if "repaired" in results:
-        rm = results["repaired"][0]
-        bm = results[best][0]
-        if rm[0] <= bm[0] and rm[1] <= bm[1] + cfg.stability_tolerance_days:
-            chosen = "repaired"
-    lock_ids = results[chosen][2]
-    order_name = chosen if chosen != "repaired" else "edf"
-    plan, _, _ = _plan_once(inp, cfg, _fix_today, lock_ids, order_name, light=False)
-    assert plan is not None
-    summary = tuple(
-        {
-            "name": n,
-            "missed_deadlines": results[n][0][0],
-            "worst_lateness_days": None if results[n][0][1] == NO_DEADLINES else results[n][0][1],
-            "changes": results[n][1],
-        }
-        for n in ("edf", "moore_hodgson", "repaired")
-        if n in results
-    )
-    return replace(plan, chosen_candidate=chosen, candidates=summary)
-
-
-def _repair(
-    inp: PlannerInput,
-    cfg: PlannerConfig,
-    fix_today: bool,
-    pending: Sequence[ExistingTask],
-    target: tuple[int, int, int],
-) -> tuple[tuple[int, int, int], int, frozenset[str]]:
-    """Keep every pending task, then unlock the fewest (never today's) to match the target.
-
-    Greedy: while the plan is worse than ``target`` (more misses, or signed worst
-    lateness more than the tolerance above it), unlock the single future task whose
-    release improves (missed, signed worst lateness) the most.
-    """
-    today = inp.today
-    locks = {t.id for t in pending}
-    pinned = {t.id for t in pending if t.planned_for == today}
-    by_id = {t.id: t for t in pending}
-
-    def light(ids: set[str]) -> tuple[tuple[int, int, int], int]:
-        _, metric, moved = _plan_once(inp, cfg, fix_today, frozenset(ids), "edf", light=True)
-        return metric, moved
-
-    metric, moved = light(locks)
-
-    def acceptable(m: tuple[int, int, int]) -> bool:
-        return m[0] <= target[0] and m[1] <= target[1] + cfg.stability_tolerance_days
-
-    while not acceptable(metric):
-        movable = sorted((i for i in locks if i not in pinned), key=lambda i: (by_id[i].planned_for, i))
-        if not movable:
-            break
-        scored = []
-        for i in movable:
-            m, mv = light(locks - {i})
-            scored.append(((m[0], m[1], mv, by_id[i].planned_for.toordinal() * -1, i), i, m, mv))
-        _, pick, metric, moved = min(scored, key=lambda x: x[0])
-        locks.discard(pick)
-    return metric, moved, frozenset(locks)
-
-
-def _plan_once(
-    inp: PlannerInput,
-    cfg: PlannerConfig,
-    fix_today: bool,
-    lock_ids: frozenset[str] | None,
-    order_name: str,
-    light: bool = False,
-) -> tuple[PlacementPlan | None, tuple[int, int, int], int]:
-    """One planning pass.  ``lock_ids``: existing Nova tasks to keep exactly as they are
-    (as far as they still serve remaining work).  ``order_name``: edf | moore_hodgson.
-    ``light`` stops after the scheduling run and returns (None, metric, tasks moved)."""
+    fix_today = _fix_today
     today = inp.today
     topics = {t.id: t for t in inp.topics}
     active = {t.id: t for t in inp.topics if t.in_syllabus}
@@ -899,23 +746,7 @@ def _plan_once(
 
     remaining = {t: remaining_minutes(topic, pace, cfg) for t, topic in active.items()}
 
-    # Locked = existing Nova tasks kept as they are, as far as they still serve remaining work.
-    locked: list[ExistingTask] = []
-    if lock_ids:
-        covered: Counter[str] = Counter()
-        for task in hard_fixed:
-            if task.topic_id in active and task.planned_for >= today:
-                covered[task.topic_id] += task.minutes
-        for task in sorted(free_tasks, key=lambda x: (x.planned_for, x.id)):
-            tid = task.topic_id
-            if task.id not in lock_ids or tid not in active or task.planned_for < today:
-                continue
-            if covered[tid] >= remaining[tid]:
-                continue  # topic already covered: this task is surplus
-            covered[tid] += task.minutes
-            locked.append(task)
-    fixed_tasks = hard_fixed + locked
-    locked_ids = {t.id for t in locked}
+    fixed_tasks = hard_fixed
 
     # --- remaining work ---------------------------------------------------
     fixed_cover: dict[str, int] = {}
@@ -975,8 +806,7 @@ def _plan_once(
     subject_of = {t: topic.subject for t, topic in topics.items()}
 
     days85 = _build_days(cfg, today, n, cap_sched, cfg.schedule_fraction, fixed_by_day, subject_of)
-    order = mh_order(info, days85) if order_name == "moore_hodgson" else None
-    ctx = _Ctx(cfg, info, days85, order)
+    ctx = _Ctx(cfg, info, days85)
     st = ctx.initial_state()
     ctx.run(st, True, True)
     metric_sched = ctx.metric(st)
@@ -985,8 +815,6 @@ def _plan_once(
     sig_new: Counter[tuple[str | None, date, int]] = Counter(
         (t, days85[di].day, size) for di, t, size, _ in st.pieces if days85[di].in_horizon
     )
-    for task in locked:
-        sig_new[(task.topic_id, task.planned_for, task.minutes)] += 1
     moved = 0
     dropped: list[str] = []
     for task in sorted(free_tasks, key=lambda x: x.id):
@@ -997,8 +825,6 @@ def _plan_once(
         moved += 1
         if task.topic_id not in info or info[task.topic_id].gen == 0:
             dropped.append(task.id)
-    if light:
-        return None, metric_sched, moved
 
     # Status only: the buffer fraction never caps scheduled minutes.
     ctx_status = _Ctx(cfg, info, _build_days(cfg, today, n, cap, cfg.status_fraction, fixed_by_day, subject_of))
@@ -1086,7 +912,7 @@ def _plan_once(
         tid = task.topic_id
         if tid is not None and tid in info:
             r = reason_for(tid, task.minutes, None)
-            r["kind"] = "kept" if task.id in locked_ids else "fixed"
+            r["kind"] = "fixed"
         else:
             r = {
                 "kind": "fixed",
@@ -1103,7 +929,7 @@ def _plan_once(
                 tid,
                 subject_of.get(tid) if tid else None,
                 task.minutes,
-                task.id not in locked_ids,
+                True,
                 task.student_created,
                 task.id,
                 r,
@@ -1149,6 +975,44 @@ def _plan_once(
                 }
             )
 
+    # Date-consistency warnings: they never change the order above.
+    def all_dependents(t: str) -> set[str]:
+        out: set[str] = set()
+        todo = list(info[t].dependents)
+        while todo:
+            u = todo.pop()
+            if u not in out:
+                out.add(u)
+                todo.extend(info[u].dependents)
+        return out
+
+    for t in sorted(info, key=lambda x: (info[x].order, x)):
+        if info[t].remaining <= 0:
+            continue
+        timed = sorted(
+            (u for u in all_dependents(t) if info[u].own is not None and info[u].remaining > 0),
+            key=lambda u: (info[u].own, u),  # type: ignore[arg-type, return-value]
+        )
+        if not timed:
+            continue
+        mine, first = info[t].own, timed[0]
+        code = None
+        if mine is None:
+            code = "prerequisite_missing_deadline"
+        elif mine > info[first].own:  # type: ignore[operator]
+            code = "prerequisite_deadline_too_late"
+        if code:
+            dep_deadline = info[first].own
+            warnings.append(
+                {
+                    "code": code,
+                    "prerequisite": t,
+                    "dependent": first,
+                    "prerequisite_deadline": mine.isoformat() if mine else None,
+                    "dependent_deadline": dep_deadline.isoformat() if dep_deadline else None,
+                }
+            )
+
     plan = PlacementPlan(
         tasks=tuple(out),
         status=status,
@@ -1169,11 +1033,10 @@ def _plan_once(
         summaries=summaries,
         tasks_moved=moved,
         dropped_task_ids=tuple(dropped),
-        locked_count=len(locked),
         missed_deadlines=metric_sched[0],
         worst_lateness_days=None if metric_sched[1] == NO_DEADLINES else metric_sched[1],
     )
-    return plan, metric_sched, moved
+    return plan
 
 
 def replan_missed(inp: PlannerInput, config: PlannerConfig | None = None) -> PlacementPlan:

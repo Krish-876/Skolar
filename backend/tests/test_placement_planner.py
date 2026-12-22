@@ -236,40 +236,6 @@ def test_pocket_is_filled_with_a_shorter_session_instead_of_idling():
     assert off.idle_minutes == 10
 
 
-def test_existing_tasks_today_and_tomorrow_are_kept_unless_that_causes_a_miss():
-    topics = [T("a", 200, order=0), T("b", 100, order=1)]
-    keep = [ExistingTask("n1", "b", d(0), 50), ExistingTask("n2", "b", d(1), 50)]
-    p = plan_placement(PlannerInput(topics, MON, stated(100), tuple(keep)))
-    assert {(t.topic_id, t.day, t.minutes) for t in p.generated() if t.topic_id == "b"} == {
-        ("b", d(0), 50),
-        ("b", d(1), 50),
-    }
-    assert p.tasks_moved == 0 and p.locked_count == 2
-    # Now a's deadline needs all of day 0: keeping n1 would make a late, so n1 moves.
-    tight = [T("a", 100, dl=0, order=0), T("b", 100, order=1)]
-    q = plan_placement(PlannerInput(tight, MON, stated(100), (ExistingTask("n1", "b", d(0), 50),)))
-    assert q.status == "on_track" or q.summaries["a"].lateness_days == 0
-    assert q.summaries["a"].lateness_days == 0
-    assert q.tasks_moved == 1
-
-
-def test_later_tasks_only_move_when_that_reduces_lateness():
-    # a needs 500 minutes by day 4 (exactly days 0-4).  A kept task on day 4 would make it late.
-    topics = [T("a", 500, dl=4, order=0), T("b", 50, order=1)]
-    p = plan_placement(PlannerInput(topics, MON, stated(100), (ExistingTask("n", "b", d(4), 50),)))
-    assert p.summaries["a"].lateness_days == 0
-    assert p.tasks_moved == 1
-    # Without a lateness reason the same far-future task stays put.
-    relaxed = [T("a", 300, dl=4, order=0), T("b", 50, order=1)]
-    q = plan_placement(PlannerInput(relaxed, MON, stated(100), (ExistingTask("n", "b", d(4), 50),)))
-    assert q.tasks_moved == 0
-    assert ("b", d(4), 50) in {(t.topic_id, t.day, t.minutes) for t in q.generated()}
-    off = plan_placement(
-        PlannerInput(relaxed, MON, stated(100), (ExistingTask("n", "b", d(4), 50),)), PlannerConfig(stable_replan=False)
-    )
-    assert off.tasks_moved == 1
-
-
 # ---------------------------------------------------------------- rule 5 ----
 
 
@@ -284,7 +250,7 @@ def test_effective_deadline_is_min_over_dependents():
     assert first.reason["deadline_from"] == "b"
 
 
-def test_scheduled_by_effective_deadline_then_depth_then_template():
+def test_scheduled_by_own_deadline_then_depth_then_template():
     topics = [
         T("late", 50, dl=5, order=0),
         T("early", 50, dl=1, order=1),
@@ -436,11 +402,9 @@ def test_stale_student_task_is_kept_but_not_counted():
 
 def test_existing_nova_tasks_are_replanned_not_fixed():
     old = ExistingTask("n1", "a", d(3), 50)
-    p = run([T("a", 100)], 1000, tasks=[old], cfg=PlannerConfig(stable_replan=False))
+    p = run([T("a", 100)], 1000, tasks=[old])
     assert all(not t.fixed for t in p.tasks)
-    assert p.tasks_moved == 1
-    kept = run([T("a", 100)], 1000, tasks=[old])  # stability keeps it: nothing is gained by moving
-    assert all(not t.fixed for t in kept.tasks) and kept.tasks_moved == 0
+    assert p.tasks_moved == 1  # re-planned from scratch: it now sits on day 0
 
 
 # --------------------------------------------------------------- rule 10 ----
@@ -592,12 +556,18 @@ def _brute_best_lateness(sizes, pre, deadlines, caps):
 
 
 def _random_small_case(seed):
+    """Small random case.  Deadlines are consistent (a prerequisite never has a later or
+    missing deadline when its dependent has one), the regime where plain EDF is optimal."""
     rng = random.Random(seed)
     n = rng.randint(2, 5)
     ids = [f"t{i}" for i in range(n)]
     sizes = {t: rng.choice([25, 50, 75, 100, 150]) for t in ids}
     pre = {t: tuple(p for p in ids[:i] if rng.random() < 0.35) for i, t in enumerate(ids)}
     deadlines = {t: (rng.randint(0, 6) if rng.random() < 0.8 else None) for t in ids}
+    for t in reversed(ids):  # push each dependent's deadline down to its prerequisites
+        for p in pre[t]:
+            if deadlines[t] is not None and (deadlines[p] is None or deadlines[p] > deadlines[t]):
+                deadlines[p] = deadlines[t]
     caps = [rng.choice([25, 50, 75, 100]) for _ in range(7)]
     # Shuffle template order so it carries no hidden information.
     order = list(range(n))
@@ -607,31 +577,6 @@ def _random_small_case(seed):
         for i, t in enumerate(ids)
     ]
     return topics, sizes, pre, deadlines, caps
-
-
-@pytest.mark.parametrize("seed", range(120))
-def test_edf_candidate_signed_worst_lateness_is_optimal_vs_brute_force(seed):
-    topics, sizes, pre, deadlines, caps = _random_small_case(seed)
-    cfg = PlannerConfig(subject_cap=None, max_projection_days=60, use_moore_hodgson=False)
-    plan = plan_placement(PlannerInput(topics, MON, {w: caps[w] for w in range(7)}), cfg)
-    assert not plan.unscheduled_minutes
-    best = _brute_best_lateness(sizes, pre, deadlines, caps)
-    assert plan.chosen_candidate == "edf"
-    assert plan.worst_lateness_days == best  # signed, None when there is no deadline
-    if best is not None:
-        achieved = max([0] + [x.lateness_days for x in plan.summaries.values()])
-        assert achieved == max(0, best)
-
-
-@pytest.mark.parametrize("seed", range(120))
-def test_chosen_plan_never_misses_more_deadlines_than_edf(seed):
-    topics, _, _, _, caps = _random_small_case(seed)
-    cfg = PlannerConfig(subject_cap=None, max_projection_days=60)
-    plan = plan_placement(PlannerInput(topics, MON, {w: caps[w] for w in range(7)}), cfg)
-    by_name = {c["name"]: c for c in plan.candidates}
-    assert plan.missed_deadlines <= by_name["edf"]["missed_deadlines"]
-    best = min((c["missed_deadlines"], c["worst_lateness_days"] or -(10**6)) for c in plan.candidates)
-    assert (plan.missed_deadlines, plan.worst_lateness_days or -(10**6)) == best
 
 
 def test_fixed_and_excluded_do_not_break_validation_of_unrelated_cases():
@@ -696,69 +641,90 @@ def test_signed_worst_lateness_negative_means_days_to_spare():
     assert run([T("a", 100)], 100).worst_lateness_days is None  # no deadline at all
 
 
-def test_more_spare_days_scores_better_when_candidates_tie_on_misses():
-    # Two existing placements for the same work: day 1 (4 spare days) vs day 3 (2 spare days).
-    # Kept on day 1 the repaired plan is within 1 day of the fresh plan (5 spare); on day 3 it is not.
-    topics = [T("a", 100, dl=5)]
-    near = plan_placement(PlannerInput(topics, MON, stated(100), (ExistingTask("n", "a", d(1), 100),)))
-    far = plan_placement(PlannerInput(topics, MON, stated(100), (ExistingTask("n", "a", d(3), 100),)))
-    assert near.worst_lateness_days == -4 and near.chosen_candidate == "repaired" and near.tasks_moved == 0
-    assert far.worst_lateness_days == -5 and far.tasks_moved == 1  # 5 spare days beat 2: it moves
+@pytest.mark.parametrize("seed", range(120))
+def test_edf_signed_worst_lateness_is_optimal_vs_brute_force(seed):
+    topics, sizes, pre, deadlines, caps = _random_small_case(seed)
+    cfg = PlannerConfig(subject_cap=None, max_projection_days=60)
+    plan = plan_placement(PlannerInput(topics, MON, {w: caps[w] for w in range(7)}), cfg)
+    assert not plan.unscheduled_minutes
+    best = _brute_best_lateness(sizes, pre, deadlines, caps)
+    assert plan.worst_lateness_days == best  # signed, None when there is no deadline
+    if best is not None:
+        achieved = max([0] + [x.lateness_days for x in plan.summaries.values()])
+        assert achieved == max(0, best)
 
 
-def test_moore_hodgson_candidate_wins_on_fewer_missed_deadlines():
-    # 300 + 100 + 100 due by day 2 (300 minutes of capacity): EDF finishes the big one and misses
-    # two; Moore-Hodgson sacrifices the big one and misses only it.
-    topics = [T("big", 300, dl=2, order=0), T("s1", 100, dl=2, order=1), T("s2", 100, dl=2, order=2)]
+def test_known_limitation_prerequisite_without_own_deadline_is_scheduled_late():
+    # Own-deadline EDF: the root has no deadline of its own, so the filler with one goes first
+    # and the root's dependent misses a deadline it could have met.  Documented trade-off.
+    topics = [
+        T("root", 100, order=0),
+        T("child", 100, pre=("root",), dl=1, order=1),
+        T("filler", 100, dl=5, order=2),
+    ]
     p = run(topics, 100)
-    by = {c["name"]: c for c in p.candidates}
-    assert by["edf"]["missed_deadlines"] == 2 and by["moore_hodgson"]["missed_deadlines"] == 1
-    assert p.chosen_candidate == "moore_hodgson" and p.missed_deadlines == 1
-    off = run(topics, 100, cfg=PlannerConfig(use_moore_hodgson=False))
-    assert off.chosen_candidate == "edf" and off.missed_deadlines == 2
+    assert [t.topic_id for t in p.generated()][0] == "filler"
+    assert p.missed_deadlines >= 1 and p.summaries["child"].lateness_days >= 1
+    assert p.summaries["root"].effective_deadline == d(1)  # still reported for reasons/slack/status
 
 
-def test_candidate_order_is_fewest_misses_then_signed_worst_then_changes():
-    topics = [T("a", 100, dl=3, order=0), T("b", 100, dl=3, order=1)]
-    p = run(topics, 100)
-    # No misses, identical orders: ties resolve to the first candidate (edf), changes equal.
-    assert p.chosen_candidate == "edf"
-    assert [c["name"] for c in p.candidates] == ["edf", "moore_hodgson"]
-    for c in p.candidates:
-        assert c["missed_deadlines"] == 0 and c["worst_lateness_days"] == -2
+# ------------------------------------------------------ date-consistency warnings ----
 
 
-def test_changes_break_ties_between_equal_candidates():
-    topics = [T("a", 100, dl=3, order=0), T("b", 100, dl=9, order=1)]
-    kept = (ExistingTask("n1", "a", d(0), 50), ExistingTask("n2", "a", d(0), 50))
-    p = plan_placement(PlannerInput(topics, MON, stated(100), kept))
-    assert p.tasks_moved == 0  # same plan, nothing reshuffled
+def _date_warnings(plan):
+    return [w for w in plan.warnings if w["code"].startswith("prerequisite_")]
 
 
-def test_repaired_plan_keeps_todays_tasks_and_moves_the_minimum():
-    topics = [T("a", 500, dl=4, order=0), T("b", 50, order=1), T("c", 50, order=2)]
-    existing = (
-        ExistingTask("far", "b", d(4), 50),  # collides with a's deadline: must move
-        ExistingTask("ok", "c", d(6), 50),  # harmless: must stay
-    )
-    p = plan_placement(PlannerInput(topics, MON, stated(100), existing))
-    assert p.summaries["a"].lateness_days == 0 and p.missed_deadlines == 0
-    assert p.tasks_moved == 1 and p.locked_count == 1
-    assert ("c", d(6), 50) in {(t.topic_id, t.day, t.minutes) for t in p.generated()}
-    assert ("b", d(4), 50) not in {(t.topic_id, t.day, t.minutes) for t in p.generated()}
+def test_warns_when_a_needed_prerequisite_has_no_deadline():
+    topics = [T("root", 50, order=0), T("mid", 50, pre=("root",), order=1), T("leaf", 50, pre=("mid",), dl=3, order=2)]
+    w = _date_warnings(run(topics, 100))
+    assert [(x["code"], x["prerequisite"], x["dependent"]) for x in w] == [
+        ("prerequisite_missing_deadline", "root", "leaf"),  # indirect: root -> mid -> leaf
+        ("prerequisite_missing_deadline", "mid", "leaf"),
+    ]
+    assert w[0]["prerequisite_deadline"] is None and w[0]["dependent_deadline"] == d(3).isoformat()
 
 
-def test_today_stays_fixed_in_the_repaired_plan_but_a_fresh_plan_may_avoid_a_miss():
-    topics = [T("a", 100, dl=0, order=0), T("b", 100, order=1)]
-    p = plan_placement(PlannerInput(topics, MON, stated(100), (ExistingTask("n1", "b", d(0), 50),)))
-    by = {c["name"]: c for c in p.candidates}
-    assert by["repaired"]["missed_deadlines"] == 1  # today's task is pinned and blocks a
-    assert p.chosen_candidate != "repaired" and p.missed_deadlines == 0 and p.tasks_moved == 1
+def test_warns_when_a_prerequisite_deadline_is_after_its_dependent():
+    topics = [T("a", 50, dl=5, order=0), T("b", 50, pre=("a",), dl=2, order=1)]
+    w = _date_warnings(run(topics, 100))
+    assert w == [
+        {
+            "code": "prerequisite_deadline_too_late",
+            "prerequisite": "a",
+            "dependent": "b",
+            "prerequisite_deadline": d(5).isoformat(),
+            "dependent_deadline": d(2).isoformat(),
+        }
+    ]
 
 
-def test_stability_tolerance_is_a_config_constant():
-    topics = [T("a", 100, dl=5)]
-    ex = (ExistingTask("n", "a", d(3), 100),)  # 2 spare days vs 5 for a fresh plan
-    strict = plan_placement(PlannerInput(topics, MON, stated(100), ex))
-    loose = plan_placement(PlannerInput(topics, MON, stated(100), ex), PlannerConfig(stability_tolerance_days=3))
-    assert strict.tasks_moved == 1 and loose.tasks_moved == 0 and loose.chosen_candidate == "repaired"
+def test_reports_the_dependent_with_the_earliest_deadline():
+    topics = [
+        T("r", 50, dl=9, order=0),
+        T("x", 50, pre=("r",), dl=6, order=1),
+        T("y", 50, pre=("r",), dl=3, order=2),
+    ]
+    assert [w["dependent"] for w in _date_warnings(run(topics, 100))] == ["y"]
+
+
+def test_no_date_warnings_when_dates_are_consistent():
+    topics = [
+        T("a", 50, dl=2, order=0),
+        T("b", 50, pre=("a",), dl=2, order=1),  # same day is consistent
+        T("c", 50, pre=("b",), dl=5, order=2),
+        T("free", 50, order=3),  # no deadline and nobody with a deadline depends on it
+        T("tail", 50, order=4),
+        T("tail2", 50, pre=("tail",), order=5),  # chain with no deadlines anywhere
+    ]
+    assert _date_warnings(run(topics, 100)) == []
+
+
+def test_date_warnings_ignore_finished_work_and_never_change_the_order():
+    done = [T("a", 50, status="done", order=0), T("b", 50, pre=("a",), dl=1, order=1)]
+    assert _date_warnings(run(done, 100)) == []
+    bad = [T("root", 100, order=0), T("child", 100, pre=("root",), dl=1, order=1), T("f", 100, dl=5, order=2)]
+    consistent = [replace(t, deadline=d(1)) if t.id == "root" else t for t in bad]
+    assert _date_warnings(run(bad, 100)) and not _date_warnings(run(consistent, 100))
+    # Same own-deadline EDF order is used either way for topics that have deadlines.
+    assert [t.topic_id for t in run(bad, 100).generated()][0] == "f"
