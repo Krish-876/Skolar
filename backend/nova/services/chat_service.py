@@ -21,6 +21,7 @@ CEREBRAS_MODEL = "gpt-oss-120b"
 CEREBRAS_CONTEXT_CAP = 8192
 GROQ_TPM_CAP = 8000
 MAX_INPUT_CHARS = GROQ_TPM_CAP * 4
+HISTORY_TOKEN_BUDGET = 2000  # caps the chat history sent to the model and kept in memory
 
 
 def advisor_prompt_enabled() -> bool:
@@ -121,6 +122,23 @@ since nothing is written until they explicitly confirm.
 
 def _estimate_tokens(messages: list[dict]) -> int:
     return sum(len(m.get("content", "")) for m in messages) // 4
+
+
+def trim_history(history: list[ChatTurn]) -> list[ChatTurn]:
+    """The most recent whole question-and-answer pairs that fit HISTORY_TOKEN_BUDGET."""
+    kept: list[ChatTurn] = []
+    end = len(history)
+    while end >= 2:
+        question, answer = history[end - 2], history[end - 1]
+        if question.role != "user" or answer.role != "assistant":
+            end -= 1  # unpaired turn - never send half an exchange
+            continue
+        pairs = [question, answer, *kept]
+        if _estimate_tokens([{"content": t.content} for t in pairs]) > HISTORY_TOKEN_BUDGET:
+            break
+        kept = pairs
+        end -= 2
+    return kept
 
 
 def _shadow_eval_cerebras(cerebras, messages: list[dict]) -> None:
@@ -322,7 +340,7 @@ def ask_nova(
         _facts_message(full_snapshot),
         *[
             {"role": turn.role, "content": sanitize_for_external(turn.content)}
-            for turn in history
+            for turn in trim_history(history)
         ],
         {"role": "user", "content": sanitize_for_external(question)},
     ]
