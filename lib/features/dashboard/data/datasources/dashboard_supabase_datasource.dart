@@ -2,17 +2,22 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/utils/semester_utils.dart';
 import '../../../../core/utils/week_utils.dart';
+import '../../../study_setup/data/datasources/study_setup_datasource.dart';
+import '../../../study_setup/domain/entities/study_setup.dart';
 import '../dtos/dashboard_dto.dart';
+import '../streak.dart';
 import 'dashboard_datasource.dart';
 
 /// Live Supabase implementation of [DashboardDataSource].
 ///
 /// Calls the `get_activity_daily` RPC (SECURITY INVOKER, auth.uid() scoped)
-/// over the union of semester, week, and heatmap ranges, then aggregates in Dart:
+/// once, over the last 365 days up to the end of the semester or week, then
+/// aggregates in Dart:
 ///
 /// - semester total  = sum of counted_focus_seconds within the active semester
 /// - this week total = sum of counted_focus_seconds within the calendar week
 /// - heatmap data    = 30-day daily completions array with session counts
+/// - current streak  = counted back over every loaded day
 ///
 /// Plan and task completion read the `tasks` table (RLS: SELECT own rows only)
 /// and write through the `complete_task` RPC. Development axes still delegate
@@ -28,7 +33,19 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
   /// Cached in memory; call [invalidateConfigCache] to refresh.
   int? _cachedWeekStartDay;
 
-  DashboardSupabaseDataSource(this._client);
+  final DateTime Function() _now;
+
+  DashboardSupabaseDataSource(this._client, {DateTime Function()? now})
+    : _now = now ?? DateTime.now;
+
+  /// Null when never set or not loadable: the streak then has no rest days.
+  Future<WeekMinutes?> _studyMinutes() async {
+    try {
+      return await StudySetupSupabaseDataSource(_client).getStudyMinutes();
+    } catch (_) {
+      return null;
+    }
+  }
 
   void invalidateConfigCache() {
     _cachedWeekStartDay = null;
@@ -79,7 +96,7 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   @override
   Future<ProgressStatsDto> getProgressStats() async {
-    final today = DateTime.now();
+    final today = _now();
     final todayLocal = DateTime(today.year, today.month, today.day);
 
     final (semStart, semEnd) = semesterRangeFromTerms(now: todayLocal);
@@ -92,18 +109,15 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       weekStart.day + 6,
     );
 
-    // 30-day heatmap rolling window
-    final heatmapStart = DateTime(
-      todayLocal.year,
-      todayLocal.month,
-      todayLocal.day - 29,
-    );
     final heatmapEnd = todayLocal;
 
-    // Union range for RPC call
-    DateTime queryStart = semStart;
-    if (weekStart.isBefore(queryStart)) queryStart = weekStart;
-    if (heatmapStart.isBefore(queryStart)) queryStart = heatmapStart;
+    // One RPC call. The last 365 days, for the streak, also cover the
+    // semester, week and heatmap starts.
+    final queryStart = DateTime(
+      todayLocal.year,
+      todayLocal.month,
+      todayLocal.day - 364,
+    );
 
     DateTime queryEnd = semEnd;
     if (weekEnd.isAfter(queryEnd)) queryEnd = weekEnd;
@@ -160,7 +174,19 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       );
     });
 
+    // Over every loaded day, not only the heatmap's 30.
+    final streak = currentStreak(
+      activeDays: {
+        for (final r in daily)
+          if (r.sessions > 0) DateTime.parse(r.day),
+      },
+      today: todayLocal,
+      from: queryStart,
+      weekMinutes: await _studyMinutes(),
+    );
+
     return ProgressStatsDto(
+      currentStreak: streak,
       tasksCompletedThisWeek: weekTaskCounts.completed,
       tasksPlannedThisWeek: weekTaskCounts.planned,
       focusSecondsThisSemester: semesterSeconds,

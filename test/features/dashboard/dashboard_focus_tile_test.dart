@@ -39,6 +39,7 @@ class _Source extends DashboardDummyDataSource {
       focusSecondsThisWeek: seconds,
       focusSecondsToday: seconds,
       dailyCompletions: const [],
+      currentStreak: 0,
     );
   }
 }
