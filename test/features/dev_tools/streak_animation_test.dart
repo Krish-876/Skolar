@@ -113,11 +113,15 @@ void main() {
       await pump(tester, showDevTools: false);
       expect(find.text('Subjects'), findsOneWidget);
       expect(find.text('Animation test'), findsNothing);
+      expect(find.text('404 test'), findsNothing);
     });
 
-    testWidgets('is shown last when dev tools are enabled', (tester) async {
+    testWidgets('is shown after the other cards when dev tools are enabled', (
+      tester,
+    ) async {
       await pump(tester, showDevTools: true);
       expect(find.text('Animation test'), findsOneWidget);
+      expect(find.text('404 test'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Animation test')).dx,
         greaterThan(tester.getTopLeft(find.text('Subjects')).dx),

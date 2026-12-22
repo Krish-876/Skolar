@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
 
@@ -152,6 +153,117 @@ class UpcomingEventsCard extends ConsumerWidget {
             ),
           const SizedBox(height: 6),
         ],
+      ),
+    );
+  }
+}
+
+/// Half-width summary of [UpcomingEventsCard] showing the next event, shaped
+/// like the closed progress card it sits beside. Tapping it opens the full card.
+class UpcomingEventsTile extends ConsumerWidget {
+  const UpcomingEventsTile({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(upcomingEventsProvider);
+    final today = ref.watch(todayProvider);
+    final events = async.valueOrNull?.data.events
+        .where((e) => daysUntil(e.date, today) >= 0)
+        .toList();
+    final next = events == null || events.isEmpty ? null : events.first;
+
+    void openCard() => showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      // The dock is drawn over the sheet, so keep the card clear of it.
+      builder: (sheetContext) => SingleChildScrollView(
+        padding: EdgeInsets.only(
+          top: 8,
+          bottom: kDockInset + MediaQuery.viewPaddingOf(sheetContext).bottom,
+        ),
+        child: const UpcomingEventsCard(),
+      ),
+    );
+
+    // Same order as the full card: loading and errors must not look like
+    // "no dates set".
+    final String headline;
+    String? detail;
+    var urgent = false;
+    VoidCallback? onTap = openCard;
+    if (async.isLoading && next == null) {
+      headline = 'Loading…';
+      onTap = null;
+    } else if ((async.hasError && !async.isLoading) || events == null) {
+      headline = 'Could not load';
+      detail = 'Tap to retry';
+      onTap = () => ref.invalidate(upcomingEventsProvider);
+    } else if (next == null) {
+      headline = async.valueOrNull?.savedAt != null
+          ? 'No exams saved'
+          : 'Set exam dates';
+    } else {
+      final days = daysUntil(next.date, today);
+      headline = next.title;
+      detail = _countdown(days);
+      urgent = days <= _urgentDays;
+    }
+
+    // Same fill, border and corners as the closed progress card.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.white.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: AppTheme.white.withValues(alpha: 0.14),
+          width: 1.2,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.0,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    'Upcoming events',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _style(12, AppTheme.onBackground2),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    headline,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: _style(14, AppTheme.onBackground, FontWeight.w600),
+                  ),
+                  if (detail != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      detail,
+                      maxLines: 1,
+                      style: _style(
+                        13,
+                        urgent ? AppTheme.accent : AppTheme.onBackground2,
+                        urgent ? FontWeight.bold : FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

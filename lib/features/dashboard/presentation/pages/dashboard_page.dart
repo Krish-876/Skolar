@@ -21,15 +21,11 @@ class DashboardPage extends ConsumerStatefulWidget {
 
 class _DashboardPageState extends ConsumerState<DashboardPage> {
   final _cardAnchorKey = GlobalKey();
+  final _cardKey = GlobalKey<ExpandableProgressCardState>();
   final _expansionProgress = ValueNotifier<double>(0);
   final _scrollController = ScrollController();
 
-  // Matches the collapsed card's actual content height: 20px padding (top
-  // + bottom, see `_CollapsedContent`) around its tallest element, the ring
-  // at its collapsed diameter (radius 38 * 2 = 76) — 20 + 76 + 20 = 116.
-  // This box is a fixed-size overlay (`Positioned.fromRect`), not something
-  // that sizes to its own content, so a taller-than-necessary value here
-  // left visible dead space at the bottom of the card.
+  // 20px padding above and below the 76px ring.
   static const double _collapsedCardHeight = 116;
 
   @override
@@ -77,7 +73,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 child: Opacity(
                   opacity: (1 - progress * 1.6).clamp(0.0, 1.0),
                   child: Transform.translate(
-                    offset: Offset(0, -16 * progress),
+                    offset: Offset(0, -kPageShiftWhileExpanding * progress),
                     child: child,
                   ),
                 ),
@@ -87,9 +83,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           ),
         ),
         ExpandableProgressCard(
+          key: _cardKey,
           anchorKey: _cardAnchorKey,
           expansionProgress: _expansionProgress,
-          scrollController: _scrollController,
         ),
       ],
     );
@@ -121,20 +117,28 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         ),
         slivers: [
           const SliverToBoxAdapter(child: DashboardHeader()),
-          // Anchor placeholder for the collapsed card's overlay geometry —
-          // lives in the scrollable content so it scrolls away with the rest
-          // of the page instead of leaving the overlay stuck in place. Extra
-          // top padding (was 8) gives it a bit more breathing room below the
-          // streak strip now that the date row (see `streak_strip.dart`)
-          // makes that section taller — without it the card sat too close
-          // underneath.
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: SizedBox(
-                key: _cardAnchorKey,
-                width: double.infinity,
                 height: _collapsedCardHeight,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ClosedProgressCard(
+                        key: _cardAnchorKey,
+                        expansionProgress: _expansionProgress,
+                        onDragStart: () => _cardKey.currentState?.startDrag(),
+                        onDragUpdate: (d) =>
+                            _cardKey.currentState?.dragUpdate(d),
+                        onDragEnd: (d) => _cardKey.currentState?.dragEnd(d),
+                        onTap: () => _cardKey.currentState?.open(),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(child: UpcomingEventsTile()),
+                  ],
+                ),
               ),
             ),
           ),
@@ -151,7 +155,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               child: const CgPullCard(),
             ),
           ),
-          const SliverToBoxAdapter(child: UpcomingEventsCard()),
           SliverToBoxAdapter(
             child: Padding(
               // Top padding (was 0) matches the same breathing-room bump

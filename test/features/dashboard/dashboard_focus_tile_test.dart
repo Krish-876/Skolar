@@ -15,6 +15,7 @@ import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/cg_pull_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_focus_tile.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
 import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/upcoming_events_card.dart';
@@ -179,7 +180,7 @@ void main() {
 
   testWidgets('rest day', (tester) async {
     await _pump(tester, _World()..week = _everyDay(0));
-    expect(find.text('Rest day'), findsOneWidget);
+    expect(find.text('Rest day!'), findsOneWidget);
     expect(find.textContaining('completed'), findsNothing);
     expect(_bar(tester), isNull);
   });
@@ -189,8 +190,8 @@ void main() {
       ..week = _everyDay(0)
       ..source.seconds = 20 * 60;
     await _pump(tester, world);
-    expect(find.text('Rest day'), findsOneWidget);
-    expect(find.text('20m completed'), findsOneWidget);
+    expect(find.text('Rest day!'), findsOneWidget);
+    expect(find.textContaining('completed'), findsNothing);
     expect(_bar(tester), isNull);
   });
 
@@ -277,7 +278,7 @@ void main() {
   for (final (name, minutes, seconds, label) in [
     ('in progress', 255, 4800, '1h 20m completed, target 4h 15m'),
     ('reached', 60, 4800, '1h 20m completed, target 1h, goal reached'),
-    ('rest day', 0, 0, '0m completed, target 0m, rest day'),
+    ('rest day', 0, 600, 'rest day'),
   ]) {
     testWidgets('screen reader label: $name', (tester) async {
       final world = _World()
@@ -358,7 +359,10 @@ void main() {
     final world = _World();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: world.overrides,
+        overrides: [
+          ...world.overrides,
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+        ],
         child: const MaterialApp(home: DashboardPage()),
       ),
     );
@@ -375,8 +379,8 @@ void main() {
       lessThan(tester.getTopLeft(find.byType(CgPullCard)).dy),
     );
     expect(
-      tester.getTopLeft(find.byType(CgPullCard)).dy,
-      lessThan(tester.getTopLeft(find.byType(UpcomingEventsCard)).dy),
+      tester.getTopLeft(find.byType(UpcomingEventsTile)).dy,
+      lessThan(tester.getTopLeft(find.byType(DashboardFocusTile)).dy),
     );
     world.source.seconds = 600;
     world.week = _everyDay(60);

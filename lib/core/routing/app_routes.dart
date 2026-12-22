@@ -3,6 +3,7 @@ import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
 import 'package:Skolar/model_viewer.dart';
 // import 'package:Skolar/place_holder.dart';
+import 'package:Skolar/features/dev_tools/presentation/not_found_animation_page.dart';
 import 'package:Skolar/features/dev_tools/presentation/streak_animation_page.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -89,6 +90,9 @@ class AppRoutes {
 
   /// Debug-only (registered only when kDebugMode is true).
   static const String animationPlayground = '/dev/animation-playground';
+
+  /// Debug-only, like [animationPlayground].
+  static const String notFoundAnimation = '/dev/404-animation';
 }
 
 final goRouterProvider = GoRouter(
@@ -236,11 +240,16 @@ final goRouterProvider = GoRouter(
     ),
 
     // Developer-only tools: never registered in profile/release builds.
-    if (kDebugMode)
+    if (kDebugMode) ...[
       GoRoute(
         path: AppRoutes.animationPlayground,
         builder: (_, _) => const StreakAnimationPage(),
       ),
+      GoRoute(
+        path: AppRoutes.notFoundAnimation,
+        builder: (_, _) => const NotFoundAnimationPage(),
+      ),
+    ],
 
     // Unimplemented skeleton routes (preserved untouched)
     GoRoute(

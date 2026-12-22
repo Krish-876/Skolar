@@ -15,6 +15,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/mock_tests/presentation/providers/mock_tests_provider.dart';
+import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
+import 'package:Skolar/core/widgets/error_view.dart';
 
 Color _marksColor(int marks) {
   if (marks <= 3) return const Color(0xFF4CAF50);
@@ -232,10 +234,11 @@ class _MockTestPageState extends ConsumerState<MockTestPage> {
     final mockState = ref.watch(mockTestProvider);
     if (mockState.isLoading) return const TestLoadingPage();
     if (mockState.error != null) {
-      return _ErrorScreen(
+      return _errorScreen(
         error: mockState.error!,
+        title: 'Could not generate test',
         onRetry: _start,
-        onBack: () => ref.read(mockTestProvider.notifier).reset(),
+        onGoBack: () => ref.read(mockTestProvider.notifier).reset(),
       );
     }
     if (mockState.hasQuestions) {
@@ -248,10 +251,10 @@ class _MockTestPageState extends ConsumerState<MockTestPage> {
 
     return subjectsAsync.when(
       loading: () => const TestLoadingPage(),
-      error: (e, _) => _ErrorScreen(
-        error: 'Could not load your subjects.\n$e',
+      error: (e, _) => _errorScreen(
+        error: '$e',
+        title: 'Could not load your subjects',
         onRetry: () => ref.invalidate(subjectsProvider),
-        onBack: () => Navigator.maybePop(context),
       ),
       data: (subjectsState) {
         // Dedup by name, preserve original order.
@@ -796,88 +799,27 @@ class _ExamTypeGrid extends StatelessWidget {
 
 // ── Error screen ──────────────────────────────────────────────────────────────
 
-class _ErrorScreen extends StatelessWidget {
-  final String error;
-  final VoidCallback onRetry;
-  final VoidCallback onBack;
-  const _ErrorScreen({
-    required this.error,
-    required this.onRetry,
-    required this.onBack,
-  });
+/// Height of the shell's floating nav dock, which covers the bottom of the tab.
+const double _dockInset = 88;
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  color: AppTheme.wishlist.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: AppTheme.wishlist.withValues(alpha: 0.4),
-                    width: 1.5,
-                  ),
-                ),
-                child: const Icon(
-                  Icons.wifi_off_rounded,
-                  color: AppTheme.wishlist,
-                  size: 32,
-                ),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Could not generate test',
-                style: TextStyle(
-                  fontFamily: 'GoogleSans',
-                  color: AppTheme.onBackground,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                error,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: 'GoogleSans',
-                  color: AppTheme.onBackground2,
-                  fontSize: 13,
-                ),
-              ),
-              const SizedBox(height: 32),
-              _StartButton(
-                label: 'Retry',
-                icon: Icons.refresh_rounded,
-                onTap: onRetry,
-              ),
-              const SizedBox(height: 16),
-              TextButton(
-                onPressed: onBack,
-                child: const Text(
-                  'Change subject',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.onBackground2,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+/// The shared error page, worded for why the request failed.
+ErrorView _errorScreen({
+  required String error,
+  required String title,
+  required VoidCallback onRetry,
+  VoidCallback? onGoBack,
+}) {
+  final signedOut = error.contains('${const PleaseSignInAgainException()}');
+  return ErrorView(
+    code: signedOut ? '401' : '503',
+    title: title,
+    message: signedOut
+        ? '${const PleaseSignInAgainException()}'
+        : "The server isn't available right now. Please try again later.",
+    onRetry: onRetry,
+    onGoBack: onGoBack,
+    bottomInset: _dockInset,
+  );
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
