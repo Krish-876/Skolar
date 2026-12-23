@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -138,14 +139,7 @@ class _NovaChatInputDockState extends State<NovaChatInputDock> {
                       if (widget.isThinking) {
                         return const Padding(
                           padding: EdgeInsets.all(8),
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AppTheme.accentPurple,
-                            ),
-                          ),
+                          child: AppLoader(size: 20),
                         );
                       }
 

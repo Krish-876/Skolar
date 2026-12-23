@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/routing/app_shell.dart' show kDockInset;
 import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
@@ -102,7 +103,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Planning your week…'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(AppLoader), findsOneWidget);
     w.repo.gate!.complete();
     await tester.pumpAndSettle();
     expect(find.text('Planning your week…'), findsNothing);

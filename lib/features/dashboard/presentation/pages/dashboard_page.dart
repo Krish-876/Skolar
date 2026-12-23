@@ -71,16 +71,43 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           body: SafeArea(
             child: ValueListenableBuilder<double>(
               valueListenable: _expansionProgress,
-              builder: (context, progress, child) => IgnorePointer(
-                ignoring: progress > 0.05,
-                child: Opacity(
-                  opacity: (1 - progress * 1.6).clamp(0.0, 1.0),
-                  child: Transform.translate(
-                    offset: Offset(0, -kPageShiftWhileExpanding * progress),
-                    child: child,
+              builder: (context, progress, child) {
+                final opacity = (1 - progress * 1.6).clamp(0.0, 1.0);
+                return IgnorePointer(
+                  ignoring: progress > 0.05,
+                  // Fully faded behind the open card: its animations pause.
+                  child: TickerMode(
+                    enabled: opacity > 0,
+                    // Only ever 0 or 1, neither of which needs an offscreen
+                    // layer. The fade between them is a black cover on top
+                    // of the page instead: over this plain black background
+                    // that gives exactly the same pixels as fading the page,
+                    // without drawing the whole page offscreen every frame.
+                    child: Opacity(
+                      opacity: opacity > 0 ? 1 : 0,
+                      child: Transform.translate(
+                        offset: Offset(0, -kPageShiftWhileExpanding * progress),
+                        child: Stack(
+                          fit: StackFit.passthrough,
+                          children: [
+                            child!,
+                            if (opacity > 0 && opacity < 1)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: ColoredBox(
+                                    color: AppTheme.pureBlack.withValues(
+                                      alpha: 1 - opacity,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
               child: _buildScaffoldContent(context),
             ),
           ),
@@ -118,10 +145,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
+        // Each card gets its own layer. Unlike a ListView's items, a
+        // SliverToBoxAdapter's child has none, so without this every visible
+        // card was drawn again on every frame of a scroll. With it, scrolling
+        // only moves layers that are already drawn.
         slivers: [
-          const SliverToBoxAdapter(child: DashboardHeader()),
-          SliverToBoxAdapter(
-            child: Padding(
+          for (final card in <Widget>[
+            const DashboardHeader(),
+            Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: SizedBox(
                 height: _collapsedCardHeight,
@@ -144,22 +175,16 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 ),
               ),
             ),
-          ),
-          const SliverToBoxAdapter(child: SetupPromptCard()),
-          const SliverToBoxAdapter(
-            child: Padding(
+            const SetupPromptCard(),
+            const Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: DashboardFocusTile(),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
+            Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: const CgPullCard(),
             ),
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
+            Padding(
               // Top padding (was 0) matches the same breathing-room bump
               // just given to the anchor above it — the collapsed card now
               // sits with more space below it too, so this card doesn't
@@ -167,13 +192,12 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: const WeeklyAnalysisCard(),
             ),
-          ),
-          const SliverToBoxAdapter(
-            child: Padding(
+            const Padding(
               padding: EdgeInsets.only(top: 8, bottom: 8),
               child: DashboardQuickActions(),
             ),
-          ),
+          ])
+            SliverToBoxAdapter(child: RepaintBoundary(child: card)),
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
         ],
       ),

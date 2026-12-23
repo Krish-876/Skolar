@@ -150,6 +150,10 @@ void main() {
     final s = FakeServer()..offline = true;
     TopicsTable(s, [topicRow('a', 'DFA')]);
     await _open(tester, s);
+    // The client retries a dropped connection a few times, with waits in
+    // between, before it gives up. Let those waits pass.
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
 
     expect(find.text('Could not load your topics'), findsOneWidget);
     expect(find.textContaining('Check your connection'), findsOneWidget);

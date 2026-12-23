@@ -115,11 +115,12 @@ class _WeeklyBarChartState extends State<WeeklyBarChart> {
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      // Glassmorphic card — same blurred, whitish-translucent-edge treatment
-      // as the "All-Round Development" card elsewhere on this dashboard
-      // (see `GlassCard`), replacing the previous flat surface gradient.
+      // Same tint and edge as the dashboard's other cards (see `GlassCard`).
+      // No blur: it sits on the open card's opaque black surface, so a blur
+      // would change nothing.
       child: GlassCard(
         borderRadius: 20,
+        enableBlur: false,
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(

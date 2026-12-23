@@ -1,3 +1,4 @@
+import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/shared/providers/global_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import '../providers/feed_provider.dart';
 import '../providers/feed_sort_option.dart';
 import '../widgets/feed_post_card.dart';
 import '../widgets/feed_sort_sheet.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 
 class FeedPage extends ConsumerWidget {
   const FeedPage({super.key});
@@ -16,6 +18,11 @@ class FeedPage extends ConsumerWidget {
     final feedAsync = ref.watch(feedProvider);
     final sortOption = ref.watch(feedSortProvider);
     final sorted = ref.watch(sortedFeedProvider);
+    // Until the first posts arrive, only the loading animation: the top and
+    // sort bars come with them. Pulling to refresh keeps the page up.
+    if (feedAsync.isFirstLoad) {
+      return const LoadingScreen(message: 'Loading questions...');
+    }
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -300,26 +307,7 @@ class _LoadingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          CircularProgressIndicator(
-            color: AppTheme.accentPurple,
-            strokeWidth: 2.5,
-          ),
-          SizedBox(height: 16),
-          Text(
-            'Loading questions...',
-            style: TextStyle(
-              fontFamily: 'GoogleSans',
-              color: AppTheme.onBackground2,
-              fontSize: 13,
-            ),
-          ),
-        ],
-      ),
-    );
+    return const FullPageLoader(message: 'Loading questions...');
   }
 }
 

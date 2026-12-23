@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
@@ -571,14 +572,7 @@ class _ChunkyButtonState extends State<_ChunkyButton> {
         ),
         alignment: Alignment.center,
         child: widget.isLoading
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: AppTheme.onPrimary,
-                ),
-              )
+            ? const AppLoader(size: 22)
             : Text(
                 widget.label,
                 style: const TextStyle(

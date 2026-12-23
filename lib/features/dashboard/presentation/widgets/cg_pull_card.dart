@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:dotlottie_loader/dotlottie_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,18 +5,31 @@ import 'package:go_router/go_router.dart';
 import 'package:lottie/lottie.dart' as lottie;
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/core/widgets/pause_when_hidden.dart';
 
 /// A motivational card sitting between the collapsible progress card
 /// and the "All-Round Development" radar chart. Tapping it expands via
 /// Hero animation into the mental math game screen.
-class CgPullCard extends StatefulWidget {
+///
+/// Its looping animation pauses while the card can't be seen: scrolled out of
+/// sight, in the background or on another tab.
+class CgPullCard extends StatelessWidget {
   const CgPullCard({super.key});
 
+  // Above the card's State, so it also pauses the State's own controller.
   @override
-  State<CgPullCard> createState() => _CgPullCardState();
+  Widget build(BuildContext context) =>
+      const PauseWhenHidden(child: _CgPullCardBody());
 }
 
-class _CgPullCardState extends State<CgPullCard>
+class _CgPullCardBody extends StatefulWidget {
+  const _CgPullCardBody();
+
+  @override
+  State<_CgPullCardBody> createState() => _CgPullCardState();
+}
+
+class _CgPullCardState extends State<_CgPullCardBody>
     with SingleTickerProviderStateMixin {
   static const double _height = 165;
   late final AnimationController _controller;
@@ -66,25 +77,28 @@ class _CgPullCardState extends State<CgPullCard>
                   borderRadius: BorderRadius.circular(20),
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: AppTheme.white.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: AppTheme.white.withValues(alpha: 0.22),
-                        width: 1.2,
-                      ),
+                // No blur: the page behind is plain black, so a blur would
+                // change nothing and cost a pass every frame.
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppTheme.white.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: AppTheme.white.withValues(alpha: 0.22),
+                      width: 1.2,
                     ),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: 44,
-                          bottom: 0,
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 44,
+                        bottom: 0,
+                        // Its own layer, so each animation frame repaints
+                        // only the animation, not the card's text and border.
+                        child: RepaintBoundary(
                           child: DotLottieLoader.fromAsset(
                             'assets/animations/CG_pull_bg.lottie',
                             frameBuilder: (context, dotlottie) {
@@ -94,6 +108,12 @@ class _CgPullCardState extends State<CgPullCard>
                               return lottie.Lottie.memory(
                                 dotlottie.animations.values.first,
                                 controller: _animation,
+                                // Authored at 100 fps, so it redraws on every
+                                // screen refresh. It loops over the same
+                                // frames, so keep each one's drawing commands
+                                // after the first pass instead of building
+                                // them again in Dart each time. Same pixels.
+                                renderCache: lottie.RenderCache.drawingCommands,
                                 onLoaded: (composition) {
                                   final totalMs =
                                       composition.duration.inMilliseconds;
@@ -143,25 +163,25 @@ class _CgPullCardState extends State<CgPullCard>
                                 const SizedBox.shrink(),
                           ),
                         ),
-                        Positioned(
-                          left: 16,
-                          right: 16,
-                          top: 14,
-                          child: Text(
-                            'CG pull karna bhai utoooo',
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  fontFamily: 'GoogleSans',
-                                  color: AppTheme.textPrimary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
+                      ),
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        top: 14,
+                        child: Text(
+                          'CG pull karna bhai utoooo',
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                fontFamily: 'GoogleSans',
+                                color: AppTheme.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),

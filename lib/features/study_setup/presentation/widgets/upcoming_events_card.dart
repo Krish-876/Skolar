@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -47,12 +48,7 @@ class UpcomingEventsCard extends ConsumerWidget {
       return const _CardShell(
         child: Padding(
           padding: EdgeInsets.all(18),
-          child: Center(
-            child: SizedBox.square(
-              dimension: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-          ),
+          child: Center(child: AppLoader(size: 22)),
         ),
       );
     }
