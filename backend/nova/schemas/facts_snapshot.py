@@ -34,6 +34,9 @@ class FactsSnapshot(BaseModel):
     open_tasks: list[dict] = Field(default_factory=list)
     # Planned study minutes per weekday, {"mon": 120, ..., "sun": 0}; {} when not set.
     study_minutes_by_weekday: dict[str, int] = Field(default_factory=dict)
+    # The student's own level per track: {"os": "learning", ...}, levels not_started | learning |
+    # comfortable. A track that is absent is UNKNOWN; {} when nothing is saved (or the read failed).
+    knowledge_levels: dict[str, str] = Field(default_factory=dict)
 
     def row_count(self) -> int:
         return sum(

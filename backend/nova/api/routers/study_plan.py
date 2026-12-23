@@ -68,6 +68,14 @@ class WeekPlanResponse(BaseModel):
     options: list[dict[str, Any]]
     warnings: list[dict[str, Any]]
     minutes_short: int
+    knowledge_gaps: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description=(
+            "Per track with interview topics held back or missing foundations: track, level ('unknown' "
+            "without a saved level), held_topics, missing_foundations and foundation_minutes (sum of the "
+            "known estimates). Empty when no interview-stage topic is involved."
+        ),
+    )
     saved: bool
     dry_run: bool
     why_log_id: str | None = None

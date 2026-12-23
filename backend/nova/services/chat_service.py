@@ -12,6 +12,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
+from nova.services.knowledge_words import levels_in_plain_words
 from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
@@ -157,7 +158,7 @@ def _shadow_eval_cerebras(cerebras, messages: list[dict]) -> None:
 
 
 def _facts_message(full_snapshot: dict) -> dict:
-    safe_snapshot = sanitize_for_external(full_snapshot)
+    safe_snapshot = sanitize_for_external(levels_in_plain_words(full_snapshot))
     return {
         "role": "system",
         "content": (

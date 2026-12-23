@@ -1,0 +1,1218 @@
+{
+ "chain_exam_and_progress": {
+  "behind_weeks": {
+   "dsa": 0
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+    "43dc894c-7e87-5437-823f-ac19170144ad",
+    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
+    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+    "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+    "a6b95b31-313f-51f2-8b04-38eac75e0338",
+    "b1648789-81d0-5dbb-b933-69e37e8754b7",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 45,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 25,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 40,
+     "reason": "DSA Midsem is in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "minutes": 30,
+     "reason": "OS Compre is in 19 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090003",
+     "subject": "Subject OS",
+     "title": "Topic 0003"
+    }
+   ],
+   "2026-12-24": [
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+     "minutes": 50,
+     "reason": "OS Compre is in 18 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090003",
+     "subject": "Subject OS",
+     "title": "Topic 0003"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
+     "minutes": 45,
+     "reason": "OS Compre is in 18 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090003",
+     "subject": "Subject OS",
+     "title": "Topic 0003"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
+     "minutes": 25,
+     "reason": "OS Compre is in 18 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090003",
+     "subject": "Subject OS",
+     "title": "Topic 0003"
+    }
+   ],
+   "2026-12-25": [
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+     "minutes": 45,
+     "reason": "No set date: steady progress",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090005",
+     "subject": "Subject OS",
+     "title": "Topic 0005"
+    }
+   ],
+   "2026-12-26": [],
+   "2026-12-27": [],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [],
+  "minutes_short": 0,
+  "options": [],
+  "status": "on_track",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": []
+ },
+ "everything": {
+  "behind_weeks": {
+   "dsa": 3
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "43dc894c-7e87-5437-823f-ac19170144ad",
+    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+    "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [
+    "00000000-0000-4000-8000-000000095005"
+   ],
+   "moved": [
+    {
+     "from": "2026-12-24",
+     "id": "00000000-0000-4000-8000-000000095002",
+     "to": "2026-12-25"
+    }
+   ],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": true,
+     "id": "00000000-0000-4000-8000-000000095001",
+     "minutes": 40,
+     "reason": "Old reason",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Old"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": true,
+     "id": "00000000-0000-4000-8000-000000095004",
+     "minutes": 45,
+     "reason": "Your own task",
+     "source": "student",
+     "study_topic_id": null,
+     "subject": "Subject DSA",
+     "title": "Old"
+    }
+   ],
+   "2026-12-24": [
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 70,
+     "reason": "DSA Midsem is in 3 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090021",
+     "subject": "Subject DSA",
+     "title": "Topic 0021"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 3 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    }
+   ],
+   "2026-12-25": [
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "00000000-0000-4000-8000-000000095002",
+     "minutes": 35,
+     "reason": "DSA Midsem is in 2 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
+     "minutes": 25,
+     "reason": "DSA Midsem is in 2 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    }
+   ],
+   "2026-12-26": [
+    {
+     "day": "2026-12-26",
+     "fixed": false,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 30,
+     "reason": "DSA Midsem is tomorrow",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    }
+   ],
+   "2026-12-27": [],
+   "2026-12-28": [
+    {
+     "day": "2026-12-28",
+     "fixed": false,
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due today",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090010",
+     "subject": "dsa",
+     "title": "Topic 0010"
+    },
+    {
+     "day": "2026-12-28",
+     "fixed": false,
+     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+     "minutes": 40,
+     "reason": "Catching up on dsa: due today",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090010",
+     "subject": "dsa",
+     "title": "Topic 0010"
+    }
+   ]
+  },
+  "exams_without_topics": [],
+  "minutes_short": 10,
+  "options": [],
+  "status": "at_risk",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": [
+   {
+    "code": "prerequisite_cycle_ignored",
+    "topics": [
+     "00000000-0000-4000-8000-000000090030",
+     "00000000-0000-4000-8000-000000090031"
+    ]
+   },
+   {
+    "behind_weeks": {
+     "dsa": 3
+    },
+    "code": "track_behind"
+   },
+   {
+    "code": "track_dates_missed",
+    "tracks": [
+     "dsa"
+    ]
+   }
+  ]
+ },
+ "fixed_tasks_reuse_and_activity": {
+  "behind_weeks": {
+   "dsa": 3
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+    "25775203-029f-5ad9-abee-107e72e088e1",
+    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
+    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+    "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+    "a6b95b31-313f-51f2-8b04-38eac75e0338",
+    "b1648789-81d0-5dbb-b933-69e37e8754b7",
+    "baab52c2-4772-5b2f-9792-59b1dee33ede",
+    "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [
+    "00000000-0000-4000-8000-000000095005"
+   ],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": [
+    "00000000-0000-4000-8000-000000095002"
+   ]
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": true,
+     "id": "00000000-0000-4000-8000-000000095001",
+     "minutes": 40,
+     "reason": "Old reason",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Old"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": true,
+     "id": "00000000-0000-4000-8000-000000095004",
+     "minutes": 45,
+     "reason": "Your own task",
+     "source": "student",
+     "study_topic_id": null,
+     "subject": "Subject DSA",
+     "title": "Old"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 25,
+     "reason": "DSA Midsem is in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    }
+   ],
+   "2026-12-24": [
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "00000000-0000-4000-8000-000000095002",
+     "minutes": 15,
+     "reason": "DSA Midsem is in 3 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090010",
+     "subject": "dsa",
+     "title": "Topic 0010"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090010",
+     "subject": "dsa",
+     "title": "Topic 0010"
+    }
+   ],
+   "2026-12-25": [
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due in 10 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090011",
+     "subject": "dsa",
+     "title": "Topic 0011"
+    },
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
+     "minutes": 30,
+     "reason": "Catching up on dsa: due in 10 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090011",
+     "subject": "dsa",
+     "title": "Topic 0011"
+    },
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
+     "minutes": 40,
+     "reason": "OS Compre is in 17 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090003",
+     "subject": "Subject OS",
+     "title": "Topic 0003"
+    }
+   ],
+   "2026-12-26": [
+    {
+     "day": "2026-12-26",
+     "fixed": false,
+     "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+     "minutes": 70,
+     "reason": "OS Compre is in 16 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090003",
+     "subject": "Subject OS",
+     "title": "Topic 0003"
+    },
+    {
+     "day": "2026-12-26",
+     "fixed": false,
+     "id": "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due in 30 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090012",
+     "subject": "dsa",
+     "title": "Topic 0012"
+    }
+   ],
+   "2026-12-27": [
+    {
+     "day": "2026-12-27",
+     "fixed": false,
+     "id": "25775203-029f-5ad9-abee-107e72e088e1",
+     "minutes": 10,
+     "reason": "Catching up on dsa: due in 29 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090012",
+     "subject": "dsa",
+     "title": "Topic 0012"
+    },
+    {
+     "day": "2026-12-27",
+     "fixed": false,
+     "id": "baab52c2-4772-5b2f-9792-59b1dee33ede",
+     "minutes": 45,
+     "reason": "No set date: steady progress",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090005",
+     "subject": "Subject OS",
+     "title": "Topic 0005"
+    }
+   ],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [],
+  "minutes_short": 0,
+  "options": [],
+  "status": "on_track",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": [
+   {
+    "behind_weeks": {
+     "dsa": 3
+    },
+    "code": "track_behind"
+   }
+  ]
+ },
+ "infeasible_with_options": {
+  "behind_weeks": {
+   "dsa": 0
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+    "25775203-029f-5ad9-abee-107e72e088e1",
+    "43dc894c-7e87-5437-823f-ac19170144ad",
+    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
+    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+    "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+    "a6b95b31-313f-51f2-8b04-38eac75e0338",
+    "b1648789-81d0-5dbb-b933-69e37e8754b7",
+    "baab52c2-4772-5b2f-9792-59b1dee33ede",
+    "cd4d1828-e390-504d-a55a-a0d370f45d3d",
+    "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 35,
+     "reason": "Due in 2 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 25,
+     "reason": "Due in 2 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 35,
+     "reason": "Due tomorrow",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
+     "minutes": 25,
+     "reason": "Due tomorrow",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ],
+   "2026-12-24": [
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 35,
+     "reason": "Due today",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "minutes": 25,
+     "reason": "Due today",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ],
+   "2026-12-25": [
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+     "minutes": 35,
+     "reason": "Was due 1 day ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-25",
+     "fixed": false,
+     "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
+     "minutes": 25,
+     "reason": "Was due 1 day ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ],
+   "2026-12-26": [
+    {
+     "day": "2026-12-26",
+     "fixed": false,
+     "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
+     "minutes": 35,
+     "reason": "Was due 2 days ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-26",
+     "fixed": false,
+     "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+     "minutes": 25,
+     "reason": "Was due 2 days ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ],
+   "2026-12-27": [
+    {
+     "day": "2026-12-27",
+     "fixed": false,
+     "id": "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+     "minutes": 35,
+     "reason": "Was due 3 days ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-27",
+     "fixed": false,
+     "id": "25775203-029f-5ad9-abee-107e72e088e1",
+     "minutes": 25,
+     "reason": "Was due 3 days ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ],
+   "2026-12-28": [
+    {
+     "day": "2026-12-28",
+     "fixed": false,
+     "id": "baab52c2-4772-5b2f-9792-59b1dee33ede",
+     "minutes": 35,
+     "reason": "Was due 4 days ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    },
+    {
+     "day": "2026-12-28",
+     "fixed": false,
+     "id": "cd4d1828-e390-504d-a55a-a0d370f45d3d",
+     "minutes": 25,
+     "reason": "Was due 4 days ago",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090040",
+     "subject": "Subject DSA",
+     "title": "Topic 0040"
+    }
+   ]
+  },
+  "exams_without_topics": [
+   {
+    "exam_date": "2027-01-11",
+    "exam_type": "compre",
+    "subject": "Subject OS",
+    "user_subject_id": "00000000-0000-4000-8000-000000000032"
+   }
+  ],
+  "minutes_short": 3420,
+  "options": [
+   {
+    "extra_minutes_per_day": 660,
+    "kind": "more_minutes"
+   },
+   {
+    "days": 55,
+    "kind": "move_date",
+    "topic_ids": [
+     "00000000-0000-4000-8000-000000090040",
+     "00000000-0000-4000-8000-000000090041",
+     "00000000-0000-4000-8000-000000090042",
+     "00000000-0000-4000-8000-000000090043",
+     "00000000-0000-4000-8000-000000090044",
+     "00000000-0000-4000-8000-000000090045"
+    ],
+    "topics": [
+     "Topic 0040",
+     "Topic 0041",
+     "Topic 0042",
+     "Topic 0043",
+     "Topic 0044",
+     "Topic 0045"
+    ]
+   }
+  ],
+  "status": "infeasible",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": []
+ },
+ "needs_hours": {
+  "behind_weeks": {
+   "dsa": 0
+  },
+  "changes": {
+   "added": [],
+   "dropped": [],
+   "missed": [],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [],
+   "2026-12-23": [],
+   "2026-12-24": [],
+   "2026-12-25": [],
+   "2026-12-26": [],
+   "2026-12-27": [],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [],
+  "minutes_short": 0,
+  "options": [],
+  "status": "needs_hours",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": []
+ },
+ "needs_topics": {
+  "behind_weeks": {
+   "dsa": 0
+  },
+  "changes": {
+   "added": [],
+   "dropped": [
+    "00000000-0000-4000-8000-000000095002"
+   ],
+   "missed": [
+    "00000000-0000-4000-8000-000000095005"
+   ],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": true,
+     "id": "00000000-0000-4000-8000-000000095001",
+     "minutes": 40,
+     "reason": "Old reason",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Old"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": true,
+     "id": "00000000-0000-4000-8000-000000095004",
+     "minutes": 45,
+     "reason": "Your own task",
+     "source": "student",
+     "study_topic_id": null,
+     "subject": "Subject DSA",
+     "title": "Old"
+    }
+   ],
+   "2026-12-24": [],
+   "2026-12-25": [],
+   "2026-12-26": [],
+   "2026-12-27": [],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [
+   {
+    "exam_date": "2026-12-27",
+    "exam_type": "midsem",
+    "subject": "Subject DSA",
+    "user_subject_id": "00000000-0000-4000-8000-000000000031"
+   },
+   {
+    "exam_date": "2027-01-11",
+    "exam_type": "compre",
+    "subject": "Subject OS",
+    "user_subject_id": "00000000-0000-4000-8000-000000000032"
+   }
+  ],
+  "minutes_short": 0,
+  "options": [],
+  "status": "needs_topics",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": []
+ },
+ "prerequisite_cycle": {
+  "behind_weeks": {
+   "dsa": 0
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 40,
+     "reason": "Unlocks Topic 0032",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090030",
+     "subject": "Subject DSA",
+     "title": "Topic 0030"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 40,
+     "reason": "No set date: steady progress",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090031",
+     "subject": "Subject DSA",
+     "title": "Topic 0031"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 40,
+     "reason": "No set date: steady progress",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090032",
+     "subject": "Subject DSA",
+     "title": "Topic 0032"
+    }
+   ],
+   "2026-12-23": [],
+   "2026-12-24": [],
+   "2026-12-25": [],
+   "2026-12-26": [],
+   "2026-12-27": [],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [
+   {
+    "exam_date": "2026-12-27",
+    "exam_type": "midsem",
+    "subject": "Subject DSA",
+    "user_subject_id": "00000000-0000-4000-8000-000000000031"
+   },
+   {
+    "exam_date": "2027-01-11",
+    "exam_type": "compre",
+    "subject": "Subject OS",
+    "user_subject_id": "00000000-0000-4000-8000-000000000032"
+   }
+  ],
+  "minutes_short": 0,
+  "options": [],
+  "status": "on_track",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": [
+   {
+    "code": "prerequisite_cycle_ignored",
+    "topics": [
+     "00000000-0000-4000-8000-000000090030",
+     "00000000-0000-4000-8000-000000090031"
+    ]
+   }
+  ]
+ },
+ "tracks_active_paused_missing": {
+  "behind_weeks": {
+   "dsa": 3
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "43dc894c-7e87-5437-823f-ac19170144ad",
+    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
+    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due in 6 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090010",
+     "subject": "dsa",
+     "title": "Topic 0010"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 50,
+     "reason": "Catching up on dsa: due in 6 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090010",
+     "subject": "dsa",
+     "title": "Topic 0010"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 20,
+     "reason": "Catching up on dsa: due in 13 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090011",
+     "subject": "dsa",
+     "title": "Topic 0011"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
+     "minutes": 60,
+     "reason": "Catching up on dsa: due in 12 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090011",
+     "subject": "dsa",
+     "title": "Topic 0011"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 35,
+     "reason": "Catching up on dsa: due in 33 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090012",
+     "subject": "dsa",
+     "title": "Topic 0012"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "minutes": 25,
+     "reason": "Catching up on dsa: due in 33 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090012",
+     "subject": "dsa",
+     "title": "Topic 0012"
+    }
+   ],
+   "2026-12-24": [],
+   "2026-12-25": [],
+   "2026-12-26": [],
+   "2026-12-27": [],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [
+   {
+    "exam_date": "2026-12-27",
+    "exam_type": "midsem",
+    "subject": "Subject DSA",
+    "user_subject_id": "00000000-0000-4000-8000-000000000031"
+   },
+   {
+    "exam_date": "2027-01-11",
+    "exam_type": "compre",
+    "subject": "Subject OS",
+    "user_subject_id": "00000000-0000-4000-8000-000000000032"
+   }
+  ],
+  "minutes_short": 0,
+  "options": [],
+  "status": "on_track",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": [
+   {
+    "behind_weeks": {
+     "dsa": 3
+    },
+    "code": "track_behind"
+   }
+  ]
+ },
+ "unreadable_and_not_enrolled_prereqs": {
+  "behind_weeks": {
+   "dsa": 0
+  },
+  "changes": {
+   "added": [
+    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+    "43dc894c-7e87-5437-823f-ac19170144ad",
+    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
+    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+    "e46e0883-4ee0-5585-8cb8-d41983744f40"
+   ],
+   "dropped": [],
+   "missed": [],
+   "moved": [],
+   "skipped": [],
+   "unchanged": 0,
+   "updated": []
+  },
+  "days": {
+   "2026-12-22": [
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 70,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090021",
+     "subject": "Subject DSA",
+     "title": "Topic 0021"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    }
+   ],
+   "2026-12-23": [
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 70,
+     "reason": "DSA Midsem is in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    },
+    {
+     "day": "2026-12-23",
+     "fixed": false,
+     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
+     "minutes": 50,
+     "reason": "DSA Midsem is in 4 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    }
+   ],
+   "2026-12-24": [
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 40,
+     "reason": "DSA Midsem is in 3 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "minutes": 40,
+     "reason": "No set date: steady progress",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090024",
+     "subject": "Subject DSA",
+     "title": "Topic 0024"
+    }
+   ],
+   "2026-12-25": [],
+   "2026-12-26": [],
+   "2026-12-27": [],
+   "2026-12-28": []
+  },
+  "exams_without_topics": [
+   {
+    "exam_date": "2027-01-11",
+    "exam_type": "compre",
+    "subject": "Subject OS",
+    "user_subject_id": "00000000-0000-4000-8000-000000000032"
+   }
+  ],
+  "minutes_short": 0,
+  "options": [],
+  "status": "on_track",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": []
+ }
+}
