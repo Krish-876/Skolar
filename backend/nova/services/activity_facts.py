@@ -6,11 +6,14 @@ numeric/label facts without exposing raw IDs or free text from other users.
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 from nova.services.week_utils import week_start_for
 from supabase import Client
+
+logger = logging.getLogger(__name__)
 
 _MAX_TOPICS = 10
 _MAX_TOPIC_LEN = 60
@@ -167,6 +170,7 @@ def fetch_activity_rows(
             or [],
         )
     except Exception:
+        logger.warning("Could not fetch tasks for activity facts.", exc_info=True)
         tasks_rows = []
 
     try:
@@ -183,6 +187,7 @@ def fetch_activity_rows(
             or [],
         )
     except Exception:
+        logger.warning("Could not fetch activity_log for activity facts.", exc_info=True)
         activity_rows = []
 
     return tasks_rows, activity_rows

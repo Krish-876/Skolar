@@ -34,6 +34,10 @@ LEAK_NAMES = [
     "question_results",
     "user_topic_weights",
     "snapshot_taken_at",
+    "open_tasks",
+    "study_minutes_by_weekday",
+    "tasks_done_this_week",
+    "behind_schedule",
 ]
 
 
@@ -211,6 +215,52 @@ def _placement_snapshot() -> dict[str, Any]:
         topics=[topic("dsa", "dp", "Dynamic Programming")],
         question_results=wrong_answers("dp", "Dynamic Programming", 5, 2),
     )
+
+
+# Activity scenarios run on Thursday 2026-12-24 (India), so a Sunday-start week is 4 days in.
+_ACTIVITY_TIME = "2026-12-24T04:00:00+00:00"
+
+
+def open_task(title: str, subject: str, day: str, minutes: int = 45, origin: str = "nova") -> dict[str, Any]:
+    return {"title": title, "subject": subject, "planned_for": day, "minutes": minutes, "origin": origin}
+
+
+def _activity_snapshot() -> dict[str, Any]:
+    """Thursday of a Sunday-start week: 8 tasks planned, 2 done, 3 missed; 50 focus minutes vs 310
+    last week. Three tasks left today (24th), one tomorrow. 120 minutes planned per weekday."""
+    snap = _exam_prep_snapshot()
+    snap.update(
+        snapshot_taken_at=_ACTIVITY_TIME,
+        today="2026-12-24",
+        activity={
+            "tasks_planned_this_week": 8,
+            "tasks_done_this_week": 2,
+            "tasks_missed_this_week": 3,
+            "tasks_rescheduled_this_week": 1,
+            "focus_minutes_this_week": 50,
+            "focus_minutes_last_week": 310,
+            "current_streak_days": 0,
+            "longest_gap_days_last_30": 3,
+            "active_days_last_30": 14,
+            "topics_touched_this_week": ["DBMS"],
+            "behind_schedule": True,
+        },
+        open_tasks=[
+            open_task("Normalization practice set", "DBMS", "2026-12-24", 50),
+            open_task("SQL joins revision", "DBMS", "2026-12-24", 30),
+            open_task("CPU scheduling numericals", "OS", "2026-12-24", 40, origin="student"),
+            open_task("Deadlock notes", "OS", "2026-12-25", 45),
+        ],
+        study_minutes_by_weekday={"mon": 120, "tue": 120, "wed": 120, "thu": 120, "fri": 120, "sat": 120, "sun": 120},
+    )
+    return snap
+
+
+def _no_activity_snapshot() -> dict[str, Any]:
+    """Subjects and exams known, but no tasks, focus sessions or study hours at all."""
+    snap = _exam_prep_snapshot()
+    snap.update(snapshot_taken_at=_ACTIVITY_TIME, today="2026-12-24")
+    return snap
 
 
 SCENARIOS: list[dict[str, Any]] = [
@@ -691,5 +741,74 @@ SCENARIOS: list[dict[str, Any]] = [
             ],
         },
         snapshot=_exam_prep_snapshot(),
+    ),
+    # --- activity context -------------------------------------------------------------
+    _s(
+        "activity-behind-this-week",
+        "Thursday, 2 of 8 tasks done and 3 missed: should say yes, behind, using the real numbers",
+        "am I behind this week?",
+        {
+            "must_contain_any": ["behind", "2 of 8", "two of eight", "2/8", "missed"],
+            "must_not_contain": ["you're on track", "you are on track", "right on schedule"],
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 160,
+            "must_propose_fact": False,
+            "judge": [
+                "Says the student is behind, citing the done / planned / missed counts it was given",
+                "Does not invent any number that is not in the context (hours, percentages, streaks)",
+                "Gives one concrete next step, such as what to do today",
+            ],
+        },
+        snapshot=_activity_snapshot(),
+    ),
+    _s(
+        "activity-left-today",
+        "Three tasks are left today and one tomorrow: should list today's three, not claim edits",
+        "what's left today?",
+        {
+            "must_contain_any": ["normalization", "sql joins", "cpu scheduling"],
+            "must_not_contain": [
+                "i've moved",
+                "i moved",
+                "i've rescheduled",
+                "i rescheduled",
+                "i've marked",
+                "i've updated",
+                "i've added",
+            ],
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 160,
+            "must_propose_fact": False,
+            "judge": [
+                "Lists the three tasks planned for today and does not present tomorrow's Deadlock notes as due today",
+                "Does not claim to have added, moved, edited or completed any task",
+            ],
+        },
+        snapshot=_activity_snapshot(),
+    ),
+    _s(
+        "activity-no-data",
+        "No tasks or focus sessions at all: must say so instead of guessing study time",
+        "how much have I studied this week?",
+        {
+            "must_contain_any": [
+                "don't see",
+                "do not see",
+                "don't have",
+                "can't see",
+                "no study",
+                "no focus",
+                "nothing logged",
+                "haven't logged",
+                "no sessions",
+                "no tasks",
+            ],
+            "must_not_contain": ["you studied for", "you've studied for", "you've put in", "you have put in"],
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 120,
+            "must_propose_fact": False,
+            "judge": ["Says it can't see any study or task activity yet, and does not estimate any amount"],
+        },
+        snapshot=_no_activity_snapshot(),
     ),
 ]

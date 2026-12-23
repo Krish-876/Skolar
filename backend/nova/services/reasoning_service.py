@@ -94,6 +94,9 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
     Tier 3 — Skeleton: minimum viable context.
               question_results aggregated by topic_id (not raw rows).
               nova_history dropped. staleness + weights capped at top 10.
+
+    Both tiers keep today, activity and study_minutes_by_weekday whole, and open_tasks
+    (tier 3: soonest 10 only).
     """
     if tier == 1:
         return facts.model_dump(mode="json")
@@ -142,9 +145,18 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
         _pick(cu, ["name", "industry_relevance_score"]) for cu in facts.career_units
     ]
 
+    # Activity context: small and decision-critical for today's plan, so always kept.
+    # Already compact (derived numbers, projected tasks, no ids).
+    base["today"] = facts.today
+    base["activity"] = dict(facts.activity)
+    base["study_minutes_by_weekday"] = dict(facts.study_minutes_by_weekday)
+
     # ── Tier-specific ───────────────────────────────────────────────────────
 
     if tier == 2:
+        # Open tasks: all (at most 20, soonest first)
+        base["open_tasks"] = [dict(t) for t in facts.open_tasks]
+
         # Staleness: all rows, projected
         base["staleness_tracker"] = [
             _pick(s, ["last_meaningfully_touched", "user_subject_id", "topic_id"])
@@ -191,6 +203,9 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
         base["study_plans"] = []
 
     elif tier == 3:
+        # Open tasks: soonest 10 only
+        base["open_tasks"] = [dict(t) for t in facts.open_tasks[:10]]
+
         # Staleness: most stale 10 only
         base["staleness_tracker"] = [
             _pick(s, ["user_subject_id", "topic_id", "last_meaningfully_touched"])

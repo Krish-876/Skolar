@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class FactsSnapshot(BaseModel):
@@ -23,6 +24,16 @@ class FactsSnapshot(BaseModel):
     user_topic_weights: list[dict]
     study_plans: list[dict]
     topics: list[dict]
+    # Activity context. Defaults keep older snapshots (evals, tests, cached dumps) valid.
+    # today: the student's date (Asia/Kolkata, ISO) the activity fields were built for.
+    today: str | None = None
+    # build_activity_facts() output; {} when there are no task or focus rows (or the fetch failed).
+    activity: dict[str, Any] = Field(default_factory=dict)
+    # Pending tasks, today .. today + 6, soonest first, at most 20:
+    # {title, subject, planned_for, minutes, origin}. No ids.
+    open_tasks: list[dict] = Field(default_factory=list)
+    # Planned study minutes per weekday, {"mon": 120, ..., "sun": 0}; {} when not set.
+    study_minutes_by_weekday: dict[str, int] = Field(default_factory=dict)
 
     def row_count(self) -> int:
         return sum(
