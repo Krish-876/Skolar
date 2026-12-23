@@ -9,6 +9,7 @@ import '../../data/datasources/week_plan_remote_datasource.dart';
 import '../../domain/entities/week_plan.dart';
 import '../../domain/repositories/week_plan_repository.dart';
 import 'dashboard_provider.dart';
+import 'task_removal_provider.dart';
 
 /// Overridable in tests.
 final weekPlanRepositoryProvider = Provider<WeekPlanRepository>(
@@ -44,12 +45,14 @@ final weekPlanAfterSaveProvider = Provider<Future<void> Function()>(
   },
 );
 
-/// Sends the queue of task completions saved offline, before every preview
-/// and save. True when nothing is left waiting: completions the server
+/// Sends removals still waiting out their Undo time, then the queue of task
+/// completions saved offline, before every preview and save, so Nova plans
+/// from what the student sees. True when nothing is left waiting: completions the server
 /// refused for good leave the queue (and are reported by the dashboard), so
 /// they never block planning. Overridable in tests.
 final weekPlanSyncProvider = Provider<Future<bool> Function()>(
   (ref) => () async {
+    await ref.read(taskRemovalProvider.notifier).flush();
     final report = await ref.read(dashboardPlanProvider.notifier).syncPending();
     return report.remaining.isEmpty;
   },

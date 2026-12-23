@@ -97,3 +97,14 @@ class GetUserSubjects implements UseCase<List<SubjectOption>, NoParams> {
   Future<Either<Failure, List<SubjectOption>>> call(NoParams params) =>
       repository.getUserSubjects();
 }
+
+typedef RemoveTaskParams = ({String taskId, bool skipTopic});
+
+class RemoveTask implements UseCase<void, RemoveTaskParams> {
+  final DashboardRepository repository;
+  const RemoveTask(this.repository);
+
+  @override
+  Future<Either<Failure, void>> call(RemoveTaskParams params) =>
+      repository.removeTask(params.taskId, skipTopic: params.skipTopic);
+}

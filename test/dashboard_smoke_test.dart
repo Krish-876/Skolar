@@ -93,6 +93,51 @@ void main() {
     expect(expandedVisibility().visible, isTrue);
   });
 
+  testWidgets('a long press on a task in the open card deletes it with Undo', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final source = DashboardDummyDataSource();
+    // Real async: the dummy source waits on a timer of its own.
+    await tester.runAsync(
+      () => source.addTask(
+        title: 'Lab report',
+        topic: 'Physics',
+        plannedFor: DateTime.now(),
+        timerSeconds: 1800,
+        clientId: 'task-1',
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+          dashboardDataSourceProvider.overrideWithValue(source),
+        ],
+        child: const MaterialApp(home: DashboardPage()),
+      ),
+    );
+    await _settle(tester);
+    await tester.tap(find.byType(ClosedProgressCard));
+    await _settle(tester, ticks: 10);
+
+    await tester.longPress(find.text('Lab report').hitTestable());
+    await _settle(tester, ticks: 10);
+    await tester.tap(find.text('Delete task'));
+    await _settle(tester, ticks: 5);
+
+    expect(find.text('Lab report').hitTestable(), findsNothing);
+    expect(find.text('Task deleted'), findsOneWidget);
+    expect(find.text('Yay! No tasks left'), findsWidgets);
+
+    // After the Undo time the request goes out and the task stays gone.
+    await _settle(tester, ticks: 60);
+    expect(find.text('Lab report'), findsNothing);
+    expect(find.text('Task deleted'), findsNothing);
+  });
+
   testWidgets('the closed card scrolls in step with the page', (tester) async {
     tester.view.physicalSize = const Size(400, 700);
     tester.view.devicePixelRatio = 1.0;

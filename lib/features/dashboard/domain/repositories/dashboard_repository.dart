@@ -25,4 +25,13 @@ abstract class DashboardRepository {
     String? userSubjectId,
   });
   Future<Either<Failure, List<SubjectOption>>> getUserSubjects();
+
+  /// Takes a task off the plan (it is marked dropped, not deleted).
+  /// [TaskRejectedFailure] means the server refused it for good (finished,
+  /// not found, signed out); [NetworkFailure] and [ServerFailure] mean it
+  /// did not go through.
+  Future<Either<Failure, void>> removeTask(
+    String taskId, {
+    bool skipTopic = false,
+  });
 }
