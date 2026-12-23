@@ -18,6 +18,7 @@ import '../../data/repository_impl/dashboard_repository_impl.dart';
 import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
 import '../../domain/usecases/dashboard_usecases.dart';
+import 'task_removal_provider.dart';
 
 export '../../data/datasources/dashboard_datasource.dart'
     show DashboardDummyDataSource;
@@ -180,7 +181,13 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     }
   }
 
-  Future<void> refresh() async {
+  /// Reloads today's tasks. Removals still waiting out their Undo time are
+  /// sent first, so the reload already reflects them; [flushRemovals] is
+  /// false only when a removal itself asks for the reload.
+  Future<void> refresh({bool flushRemovals = true}) async {
+    if (flushRemovals) {
+      await ref.read(taskRemovalProvider.notifier).flush(reload: false);
+    }
     ref.invalidateSelf();
     await future;
   }

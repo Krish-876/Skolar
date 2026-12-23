@@ -23,7 +23,8 @@ import 'dashboard_datasource.dart';
 /// and write through the `complete_task` RPC.
 ///
 /// `tasks` has no client INSERT/UPDATE path; new tasks go through the
-/// `add_task` RPC (see [addTask]).
+/// `add_task` RPC (see [addTask]) and removed ones through `remove_task` (see
+/// [removeTask]).
 class DashboardSupabaseDataSource implements DashboardDataSource {
   final SupabaseClient _client;
 
@@ -367,6 +368,23 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     return options;
   }
 
+  /// Takes [taskId] off the plan via the `remove_task` RPC: a pending or
+  /// missed task becomes dropped, one dropped before stays as it is. Nothing
+  /// is deleted.
+  ///
+  /// Throws [RemoveTaskException] for the RPC's known codes; anything else
+  /// (network, unknown) is rethrown.
+  @override
+  Future<void> removeTask(String taskId) async {
+    try {
+      await _client.rpc('remove_task', params: {'p_task_id': taskId});
+    } on PostgrestException catch (e) {
+      final error = RemoveTaskException.fromCode(e.code);
+      if (error == null) rethrow;
+      throw error;
+    }
+  }
+
   // ---------------------------------------------------------------------------
 
   static String _dateStr(DateTime d) =>
@@ -381,7 +399,7 @@ enum TaskCompletionError {
   /// TK002 - the week ended before the task was done.
   missed,
 
-  /// TK003 - Nova dropped the task from the plan.
+  /// TK003 - the task was dropped from the plan, by Nova or by the student.
   dropped,
 
   /// TK004 - logged duration shorter than the task's timer.
@@ -417,7 +435,7 @@ class TaskCompletionException implements Exception {
       case 'TK003':
         return const TaskCompletionException(
           TaskCompletionError.dropped,
-          'Nova removed this task from your plan.',
+          'This task was removed from your plan.',
         );
       case 'TK004':
         return const TaskCompletionException(
@@ -498,4 +516,48 @@ class AddTaskException implements Exception {
 
   @override
   String toString() => 'AddTaskException($error): $message';
+}
+
+/// Business failures of the `remove_task` RPC (SQLSTATE -> meaning).
+enum RemoveTaskError {
+  /// 28000 - no signed-in user.
+  signedOut,
+
+  /// 42501 - no such task for this user.
+  notFound,
+
+  /// TK001 - the task is done; finished work is kept.
+  finished,
+}
+
+class RemoveTaskException implements Exception {
+  final RemoveTaskError error;
+  final String message;
+  const RemoveTaskException(this.error, this.message);
+
+  /// Maps a Postgres error code, or null if it is not a known RPC code.
+  static RemoveTaskException? fromCode(String? code) {
+    switch (code) {
+      case '28000':
+        return const RemoveTaskException(
+          RemoveTaskError.signedOut,
+          'You are signed out. Sign in again to change your tasks.',
+        );
+      case '42501':
+        return const RemoveTaskException(
+          RemoveTaskError.notFound,
+          'This task could not be found.',
+        );
+      case 'TK001':
+        return const RemoveTaskException(
+          RemoveTaskError.finished,
+          'This task is already finished. Finished work is kept in your '
+          'history.',
+        );
+    }
+    return null;
+  }
+
+  @override
+  String toString() => 'RemoveTaskException($error): $message';
 }

@@ -11,7 +11,7 @@ import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
 import '../datasources/dashboard_datasource.dart';
 import '../datasources/dashboard_supabase_datasource.dart'
-    show AddTaskException, TaskCompletionException;
+    show AddTaskException, RemoveTaskException, TaskCompletionException;
 
 class DashboardRepositoryImpl implements DashboardRepository {
   final DashboardDataSource dataSource;
@@ -112,4 +112,26 @@ class DashboardRepositoryImpl implements DashboardRepository {
       return Left(ServerFailure());
     }
   }
+
+  @override
+  Future<Either<Failure, void>> removeTask(String taskId) async {
+    try {
+      await dataSource.removeTask(taskId);
+      return Right(null);
+    } on RemoveTaskException catch (e) {
+      return Left(TaskRejectedFailure(e.message));
+    } on TimeoutException {
+      return Left(NetworkFailure(_removeNetworkError));
+    } on http.ClientException {
+      return Left(NetworkFailure(_removeNetworkError));
+    } catch (e) {
+      debugPrint('remove_task failed: ${e.runtimeType}');
+      return Left(ServerFailure(_removeServerError));
+    }
+  }
+
+  static const _removeNetworkError =
+      'Could not reach the server. Check your connection and try again.';
+  static const _removeServerError =
+      'Something went wrong on our side. Please try again.';
 }

@@ -15,7 +15,8 @@ import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provi
 import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/donut_progress_chart.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
-import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_bar_chart.dart';
 
 /// Side of the square holding the streak flame.
@@ -1334,6 +1335,7 @@ class _TodaysTasks extends ConsumerWidget {
     });
     final planAsync = ref.watch(dashboardPlanProvider);
     final syncing = ref.watch(pendingCompletionTaskIdsProvider);
+    final removed = ref.watch(taskRemovalProvider);
     return planAsync.when(
       loading: () => const Center(
         child: Padding(
@@ -1343,7 +1345,9 @@ class _TodaysTasks extends ConsumerWidget {
       ),
       error: (_, _) => const SizedBox.shrink(),
       data: (plan) {
-        final remaining = plan.remainingTasks;
+        final remaining = plan.remainingTasks
+            .where((t) => !removed.contains(t.id))
+            .toList();
         if (remaining.isEmpty) {
           return Center(
             child: Column(
@@ -1411,7 +1415,7 @@ class _TodaysTasks extends ConsumerWidget {
         return Column(
           children: remaining
               .map(
-                (t) => TaskListTile(
+                (t) => RemovableTaskTile(
                   task: t,
                   onStart: (task) => _startTask(context, ref, task),
                   syncing: syncing.contains(t.id),

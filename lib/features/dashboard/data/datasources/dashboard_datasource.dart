@@ -29,6 +29,10 @@ abstract class DashboardDataSource {
 
   /// The signed-in student's own subjects, for the add-task picker.
   Future<List<SubjectOptionDto>> getUserSubjects();
+
+  /// Takes [taskId] off the plan through the `remove_task` RPC. The task is
+  /// marked dropped, never deleted, and a repeated call changes nothing.
+  Future<void> removeTask(String taskId);
 }
 
 /// In-memory dummy data for tests and previews. No Supabase, no HTTP.
@@ -129,4 +133,10 @@ class DashboardDummyDataSource implements DashboardDataSource {
 
   @override
   Future<List<SubjectOptionDto>> getUserSubjects() async => const [];
+
+  @override
+  Future<void> removeTask(String taskId) async {
+    await Future.delayed(const Duration(milliseconds: 150));
+    _tasks.removeWhere((t) => t.id == taskId);
+  }
 }
