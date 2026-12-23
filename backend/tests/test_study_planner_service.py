@@ -332,6 +332,28 @@ def test_exam_matches_on_subject_and_exam_type():
     assert got[b["id"]].deadline.day == TODAY + timedelta(days=5)
 
 
+def test_exam_dates_come_from_every_enrolled_row_of_a_subject():
+    # SUBJ is enrolled this semester (no upcoming dates entered there) and in an older semester
+    # whose exams are still ahead or have passed. All of its dates count; the newest row names it.
+    newest = user_subject(US1, semester="2026-S1", exams={"midsem": TODAY - timedelta(days=3)})
+    older = user_subject(US_OLD, semester="2026-S2", exams={
+        "quiz1": TODAY + timedelta(days=5), "quiz2": TODAY - timedelta(days=10), "compre": TODAY + timedelta(days=20)})
+    prof = profile([newest, older])
+    quiz1 = topic(exam="quiz1")
+    quiz2 = topic(exam="quiz2")  # its exam (older row) has passed
+    midsem = topic(exam="midsem")  # its exam (newest row) has passed
+    choice = choose_topics(raw([quiz1, quiz2, midsem], prof=prof), ME, TODAY)
+    got = {t.id: t for t in choice.topics}
+    assert set(got) == {quiz1["id"]}
+    assert got[quiz1["id"]].deadline.day == TODAY + timedelta(days=4)
+    assert got[quiz1["id"]].deadline.kind == "exam"
+    assert got[quiz1["id"]].user_subject_id == US1
+    assert choice.exams_without_topics == [
+        {"user_subject_id": US1, "subject": "Subject DSA", "exam_type": "compre",
+         "exam_date": (TODAY + timedelta(days=20)).isoformat()},
+    ]
+
+
 def test_focused_time_comes_from_activity_through_tasks_and_counters_are_clamped():
     t = topic(est=120)
     c1 = topic(counter_total=10, progress={"counter_done": 25})
@@ -368,6 +390,28 @@ def test_prerequisite_cycle_and_bad_rows_never_fail_a_plan():
     week = build(raw([a, b, junk, weird]))
     assert week.status in ("on_track", "at_risk", "infeasible")
     assert any(w["code"] == "prerequisite_cycle_ignored" for w in week.warnings)
+
+
+def test_only_links_inside_a_cycle_are_broken():
+    a_id, b_id, c_id, x_id, d_id, e_id = (uid(n) for n in range(71001, 71007))
+    x = topic(tid=x_id)
+    a = topic(tid=a_id, prereqs=[b_id, x_id])  # A <-> B is the cycle; A -> X leaves it
+    b = topic(tid=b_id, prereqs=[a_id])
+    c = topic(tid=c_id, prereqs=[a_id])  # outside the cycle, needs A
+    d = topic(tid=d_id, prereqs=[c_id, b_id])  # further downstream
+    e = topic(tid=e_id, prereqs=[d_id])
+    choice = choose_topics(raw([x, a, b, c, d, e]), ME, TODAY)
+    got = {t.id: t.prereqs for t in choice.topics}
+    assert got == {x_id: (), a_id: (x_id,), b_id: (), c_id: (a_id,), d_id: tuple(sorted([c_id, b_id])), e_id: (d_id,)}
+    assert choice.warnings == [{"code": "prerequisite_cycle_ignored", "topics": sorted([a_id, b_id])}]
+    # Two separate cycles, one of three topics: each loses only its own links.
+    p, q, r, s, t = (uid(n) for n in range(71101, 71106))
+    rows = [topic(tid=p, prereqs=[q]), topic(tid=q, prereqs=[r]), topic(tid=r, prereqs=[p]),
+            topic(tid=s, prereqs=[t, p]), topic(tid=t, prereqs=[s])]
+    choice = choose_topics(raw(rows), ME, TODAY)
+    got = {x.id: x.prereqs for x in choice.topics}
+    assert got == {p: (), q: (), r: (), s: (p,), t: ()}
+    assert choice.warnings[0]["topics"] == sorted([p, q, r, s, t])
 
 
 # --------------------------------------------------------------------------- #
@@ -514,9 +558,9 @@ def test_timer_respects_focus_floor():
 
 def test_reuses_same_day_then_overdue_ids():
     t = topic(est=100)
-    tomorrow = task(day=TODAY + timedelta(days=1), topic_id=t["id"])
-    overdue_old = task(day=TODAY - timedelta(days=5), topic_id=t["id"])
-    overdue_new = task(day=TODAY - timedelta(days=2), topic_id=t["id"])
+    tomorrow = task(day=TODAY + timedelta(days=1), topic_id=t["id"], minutes=50)
+    overdue_old = task(day=TODAY - timedelta(days=5), topic_id=t["id"], minutes=50)
+    overdue_new = task(day=TODAY - timedelta(days=2), topic_id=t["id"], minutes=50)
     week = build(raw([t], tasks=[tomorrow, overdue_old, overdue_new], config=hours(50)))
     by_day = {p["planned_for"]: p["id"] for p in week.payload}
     assert by_day[(TODAY + timedelta(days=1)).isoformat()] == tomorrow["id"]  # same day
@@ -524,6 +568,46 @@ def test_reuses_same_day_then_overdue_ids():
     assert week.changes["moved"] == [{"id": overdue_new["id"], "from": overdue_new["planned_for"],
                                       "to": TODAY.isoformat()}]
     assert overdue_old["id"] not in {p["id"] for p in week.payload}
+
+
+def test_reused_task_never_gets_a_longer_timer():
+    # A phone may hold an offline completion of the old timer; complete_task refuses a session
+    # shorter than the current timer, so a reused id may keep or shorten its timer, never raise it.
+    t = topic(est=100)  # 50 minutes today and 50 tomorrow
+    short_tomorrow = task(day=TODAY + timedelta(days=1), topic_id=t["id"], minutes=30)
+    short_overdue = task(day=TODAY - timedelta(days=2), topic_id=t["id"], minutes=30)
+    db = world([t], tasks=[short_tomorrow, short_overdue], config=hours(50))
+    week = build(sps.load_plan_data(db, ME, TODAY))
+    sent = {p["id"]: p for p in week.payload}
+    assert short_tomorrow["id"] not in sent and short_overdue["id"] not in sent
+    assert sorted(p["timer_seconds"] for p in week.payload) == [3000, 3000]
+    assert week.changes["dropped"] == [short_tomorrow["id"]]  # a future one is dropped, as today
+    assert week.changes["missed"] == []  # an overdue one is left pending
+    body = call(db)
+    assert body["saved"]
+    status = {r["id"]: r["status"] for r in db.tables["tasks"]}
+    assert status[short_overdue["id"]] == "pending"
+    assert status[short_tomorrow["id"]] == "dropped"
+
+    # The same timer or a longer one is reused, and its timer comes down to the planned one.
+    same = task(day=TODAY + timedelta(days=1), topic_id=t["id"], minutes=50)
+    longer = task(day=TODAY - timedelta(days=2), topic_id=t["id"], minutes=60)
+    week = build(raw([t], tasks=[same, longer], config=hours(50)))
+    sent = {p["id"]: p for p in week.payload}
+    assert sent[same["id"]]["timer_seconds"] == 3000
+    assert sent[longer["id"]]["timer_seconds"] == 3000 and sent[longer["id"]]["planned_for"] == TODAY.isoformat()
+
+
+def test_reused_task_timer_counts_the_focus_floor():
+    # The focus floor raises a short piece's timer: a task whose timer is below the floor is not reused.
+    t = topic(est=20)
+    old = task(day=TODAY + timedelta(days=1), topic_id=t["id"], minutes=20)
+    config = hours(120) + [{"user_id": None, "key": "focus_min_duration_seconds", "value": 1800}]
+    week = build(raw([t], tasks=[old], config=config, activity=[
+        {"id": uid(91), "user_id": ME, "duration_seconds": 7200, "completed_on": TODAY.isoformat(),
+         "task_id": None, "tasks": None}]))  # today is used up: the piece goes to tomorrow
+    assert [p["timer_seconds"] for p in week.payload] == [1800]
+    assert week.payload[0]["id"] != old["id"]
 
 
 def test_never_resends_done_dropped_or_missed_ids_and_new_ids_are_deterministic():
@@ -1177,3 +1261,122 @@ def test_merging_keeps_every_days_total_in_a_real_plan():
             same = [x for x in items if x["study_topic_id"] == t["study_topic_id"] and x is not t]
             if t["minutes"] < 25:
                 assert all(x["minutes"] + t["minutes"] > 75 for x in same)
+
+
+# --------------------------------------------------------------------------- #
+# Impossible target_week
+# --------------------------------------------------------------------------- #
+
+
+def test_target_week_with_an_impossible_date_is_ignored_with_a_warning():
+    started = TODAY - timedelta(days=3)
+    huge = topic(subject=None, track="dsa", week=2_000_000_000)  # more days than a timedelta holds
+    past_9999 = topic(subject=None, track="dsa", week=600_000)  # a date after year 9999
+    fine = topic(subject=None, track="dsa", week=2)
+    r = raw([huge, past_9999, fine], prof=profile(tracks=[_track(started)]))
+    choice = choose_topics(r, ME, TODAY)
+    got = {t.id: t for t in choice.topics}
+    assert got[huge["id"]].deadline is None and got[past_9999["id"]].deadline is None
+    assert got[fine["id"]].deadline.day == _week_end(started, 2)
+    assert {"code": "target_week_ignored", "topics": sorted([huge["id"], past_9999["id"]])} in choice.warnings
+    week = build(r)
+    assert week.status in ("on_track", "at_risk")
+    assert any(w["code"] == "target_week_ignored" for w in week.warnings)
+
+
+def test_target_week_that_overflows_only_when_the_track_catches_up_is_ignored():
+    # A track started in year 1 is ~105,000 weeks behind; week 500,000 is a real date (year ~9577)
+    # until it moves that many weeks later.
+    started = date(1, 1, 1)
+    late = topic(subject=None, track="dsa", week=1)
+    far = topic(subject=None, track="dsa", week=500_000)
+    choice = choose_topics(raw([late, far], prof=profile(tracks=[_track(started)])), ME, TODAY)
+    got = {t.id: t for t in choice.topics}
+    assert got[far["id"]].deadline is None
+    assert got[late["id"]].deadline is not None and got[late["id"]].deadline.day >= TODAY
+    assert {"code": "target_week_ignored", "topics": [far["id"]]} in choice.warnings
+
+
+def test_route_answers_an_impossible_target_week_without_a_500(api):
+    client, holder, _ = api
+    started = datetime.now(IST).date() - timedelta(days=3)
+    holder["db"] = world([topic(subject=None, track="dsa", week=2_000_000_000, est=60)],
+                         prof=profile(tracks=[_track(started)]))
+    resp = client.post(f"/study-plan/{ME}/week", json=_body(), headers={"Authorization": "Bearer tok"})
+    assert resp.status_code == 200, resp.text
+    assert any(w["code"] == "target_week_ignored" for w in resp.json()["warnings"])
+
+
+# --------------------------------------------------------------------------- #
+# One plan at a time per user
+# --------------------------------------------------------------------------- #
+
+
+def test_two_simultaneous_plans_for_one_user_save_one_set_of_todays_tasks(monkeypatch):
+    import threading
+
+    db = world([topic(est=90)])
+    loaded = threading.Barrier(2)
+    real_load = sps.load_plan_data
+
+    def slow_load(*a, **k):
+        data = real_load(*a, **k)
+        try:  # without a lock both requests are loaded before either saves
+            loaded.wait(timeout=1.0)
+        except threading.BrokenBarrierError:
+            pass
+        return data
+
+    monkeypatch.setattr(sps, "load_plan_data", slow_load)
+    bodies: list[dict] = []
+    errors: list[BaseException] = []
+
+    def run(req: str) -> None:
+        try:
+            bodies.append(call(db, req=req))
+        except BaseException as e:  # noqa: BLE001 - reported below
+            errors.append(e)
+
+    threads = [threading.Thread(target=run, args=(str(uuid.uuid4()),)) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(timeout=10)
+    assert not errors and len(bodies) == 2
+    today_rows = [t for t in db.tables["tasks"] if t["user_id"] == ME and t["origin"] == "nova"
+                  and t["planned_for"] == TODAY.isoformat() and t["status"] == "pending"]
+    assert sum(1 for b in bodies if b["saved"]) == 1
+    saved = next(b for b in bodies if b["saved"])
+    one_set = sorted(x["id"] for x in saved["days"][TODAY.isoformat()])
+    assert one_set and sorted(t["id"] for t in today_rows) == one_set  # 90 minutes, as one plan made them
+    assert sum(t["timer_seconds"] for t in today_rows) == 90 * 60
+    for b in bodies:  # the later request planned from the saved tasks
+        assert sorted(x["id"] for x in b["days"][TODAY.isoformat()]) == one_set
+    assert len(sps._PLAN_LOCKS._locks) == 0  # nothing left behind
+
+
+def test_plan_lock_is_per_user_and_does_not_grow():
+    import threading
+
+    locks = sps._UserLocks()
+
+    def try_hold(user: str, out: list) -> None:
+        try:
+            with locks.hold(user, timeout=0.2):
+                out.append("held")
+        except sps.PlanConflictError:
+            out.append("busy")
+
+    with locks.hold(ME):
+        got: list[str] = []
+        for user in (OTHER, ME):
+            th = threading.Thread(target=try_hold, args=(user, got))
+            th.start()
+            th.join(timeout=5)
+        assert got == ["held", "busy"]  # another student is never blocked; the same one waits
+        assert len(locks._locks) == 1
+    assert len(locks._locks) == 0
+    for n in range(50):
+        with locks.hold(uid(9000 + n)):
+            pass
+    assert len(locks._locks) == 0
