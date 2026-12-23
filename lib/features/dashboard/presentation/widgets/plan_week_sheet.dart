@@ -200,6 +200,9 @@ String weekPlanErrorMessage(WeekPlanErrorKind kind, {required bool saving}) {
       'Please sign in again to plan your week.$nothingSaved',
     WeekPlanErrorKind.server =>
       'Something went wrong on our side. Please try again in a moment.$nothingSaved',
+    WeekPlanErrorKind.unsyncedCompletions =>
+      "Some tasks you finished haven't synced yet, so we can't plan your "
+          'week around them. Check your connection, then retry.$nothingSaved',
   };
 }
 
@@ -212,9 +215,11 @@ class _ErrorNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _Note(
-      icon: kind == WeekPlanErrorKind.offline
-          ? Icons.wifi_off_rounded
-          : Icons.error_outline_rounded,
+      icon: switch (kind) {
+        WeekPlanErrorKind.offline => Icons.wifi_off_rounded,
+        WeekPlanErrorKind.unsyncedCompletions => Icons.cloud_off_rounded,
+        _ => Icons.error_outline_rounded,
+      },
       text: weekPlanErrorMessage(kind, saving: whileSaving),
       color: AppTheme.star,
     );
@@ -635,7 +640,14 @@ class _Footer extends StatelessWidget {
         _Primary(label: 'Preview again', onPressed: controller.preview),
       );
     } else if (state.error != null) {
-      buttons.add(_Primary(label: 'Try again', onPressed: controller.retry));
+      buttons.add(
+        _Primary(
+          label: state.error == WeekPlanErrorKind.unsyncedCompletions
+              ? 'Retry'
+              : 'Try again',
+          onPressed: controller.retry,
+        ),
+      );
     } else if (state.canSave || state.step == WeekPlanStep.saving) {
       buttons.add(
         _Primary(

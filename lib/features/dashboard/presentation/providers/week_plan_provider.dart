@@ -44,6 +44,17 @@ final weekPlanAfterSaveProvider = Provider<Future<void> Function()>(
   },
 );
 
+/// Sends the queue of task completions saved offline, before every preview
+/// and save. True when nothing is left waiting: completions the server
+/// refused for good leave the queue (and are reported by the dashboard), so
+/// they never block planning. Overridable in tests.
+final weekPlanSyncProvider = Provider<Future<bool> Function()>(
+  (ref) => () async {
+    final report = await ref.read(dashboardPlanProvider.notifier).syncPending();
+    return report.remaining.isEmpty;
+  },
+);
+
 final weekPlanControllerProvider =
     StateNotifierProvider.autoDispose<WeekPlanController, WeekPlanState>(
       (ref) => WeekPlanController(
@@ -51,6 +62,7 @@ final weekPlanControllerProvider =
         clock: ref.watch(weekPlanClockProvider),
         newRequestId: ref.watch(weekPlanIdProvider),
         afterSave: ref.watch(weekPlanAfterSaveProvider),
+        syncCompletions: ref.watch(weekPlanSyncProvider),
       ),
     );
 
@@ -117,16 +129,19 @@ class WeekPlanController extends StateNotifier<WeekPlanState> {
     required DateTime Function() clock,
     required String Function() newRequestId,
     required Future<void> Function() afterSave,
+    required Future<bool> Function() syncCompletions,
   }) : _repository = repository,
        _clock = clock,
        _newRequestId = newRequestId,
        _afterSave = afterSave,
+       _syncCompletions = syncCompletions,
        super(const WeekPlanState());
 
   final WeekPlanRepository _repository;
   final DateTime Function() _clock;
   final String Function() _newRequestId;
   final Future<void> Function() _afterSave;
+  final Future<bool> Function() _syncCompletions;
 
   String? _requestId;
   bool _busy = false;
@@ -153,6 +168,7 @@ class WeekPlanController extends StateNotifier<WeekPlanState> {
     _busy = true;
     state = const WeekPlanState(step: WeekPlanStep.loadingPreview);
     try {
+      await _syncFirst();
       final plan = await _call(dryRun: true);
       if (!mounted) return;
       state = WeekPlanState(step: WeekPlanStep.preview, preview: plan);
@@ -174,6 +190,7 @@ class WeekPlanController extends StateNotifier<WeekPlanState> {
     _busy = true;
     state = WeekPlanState(step: WeekPlanStep.saving, preview: shown);
     try {
+      await _syncFirst();
       final result = await _call(dryRun: false);
       if (result.saved) {
         if (mounted) {
@@ -210,6 +227,21 @@ class WeekPlanController extends StateNotifier<WeekPlanState> {
       );
     } finally {
       _busy = false;
+    }
+  }
+
+  /// Completions saved offline must reach the server before it plans, or
+  /// the plan would count finished work as still to do. Throws
+  /// [WeekPlanErrorKind.unsyncedCompletions] when any are still waiting.
+  Future<void> _syncFirst() async {
+    bool synced;
+    try {
+      synced = await _syncCompletions();
+    } catch (_) {
+      synced = false;
+    }
+    if (!synced) {
+      throw const WeekPlanException(WeekPlanErrorKind.unsyncedCompletions);
     }
   }
 

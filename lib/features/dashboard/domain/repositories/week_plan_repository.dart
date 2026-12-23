@@ -22,6 +22,11 @@ enum WeekPlanErrorKind {
 
   /// Anything else (5xx, an unreadable response).
   server,
+
+  /// Set by the app, never by the server: task completions saved offline
+  /// could not be synced, so the planner was not asked (it would plan
+  /// without them).
+  unsyncedCompletions,
 }
 
 class WeekPlanException implements Exception {

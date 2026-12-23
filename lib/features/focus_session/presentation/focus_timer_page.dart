@@ -470,7 +470,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     if (mounted && context.canPop()) context.pop();
     // Asked only after the task is complete and the timer has closed, so the
     // question never holds up the completion or sits on top of the timer.
-    topicQuestion.offerFor(finishedTask);
+    unawaited(topicQuestion.offerFor(finishedTask));
   }
 
   /// Inserts one activity_log row for this completed session, then

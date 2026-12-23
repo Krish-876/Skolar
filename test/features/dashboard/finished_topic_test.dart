@@ -22,6 +22,27 @@ const _novaTopicTask = DashboardTask(
   studyTopicName: 'Graphs: BFS',
 );
 
+const _heapsTask = DashboardTask(
+  id: 't2',
+  title: 'Heaps',
+  subject: 'DSA',
+  timerDuration: Duration(minutes: 30),
+  fromNova: true,
+  studyTopicId: 'topic-2',
+  studyTopicName: 'Heaps',
+);
+
+/// A later task on the same topic as [_novaTopicTask].
+const _bfsAgainTask = DashboardTask(
+  id: 't3',
+  title: 'Graphs: BFS practice',
+  subject: 'DSA',
+  timerDuration: Duration(minutes: 30),
+  fromNova: true,
+  studyTopicId: 'topic-1',
+  studyTopicName: 'Graphs: BFS',
+);
+
 class _Client {
   final requests = <http.Request>[];
   bool failing = false;
@@ -49,18 +70,33 @@ class _Client {
 
 void main() {
   group('who is asked', () {
-    FinishedTopicQuestion make() =>
-        FinishedTopicQuestion(markDone: (_) async {});
+    late Set<String> doneOnServer;
+    late List<String> checked;
 
-    test('a Nova task with a named topic is asked about', () {
-      final q = make()..offerFor(_novaTopicTask);
+    FinishedTopicQuestion make({bool checkFails = false}) {
+      doneOnServer = {};
+      checked = [];
+      return FinishedTopicQuestion(
+        markDone: (id) async => doneOnServer.add(id),
+        isDone: (id) async {
+          checked.add(id);
+          if (checkFails) throw Exception('offline');
+          return doneOnServer.contains(id);
+        },
+      );
+    }
+
+    test('a Nova task with a named topic is asked about', () async {
+      final q = make();
+      await q.offerFor(_novaTopicTask);
       expect(q.state?.topicName, 'Graphs: BFS');
       expect(q.state?.studyTopicId, 'topic-1');
+      expect(checked, ['topic-1']);
     });
 
     test(
       "the student's own task, a task without a topic, or none: not asked",
-      () {
+      () async {
         const own = DashboardTask(
           id: 's',
           title: 'Lab',
@@ -76,35 +112,68 @@ void main() {
           timerDuration: Duration(minutes: 5),
           fromNova: true,
         );
-        final q = make()
-          ..offerFor(own)
-          ..offerFor(noTopic)
-          ..offerFor(null);
+        final q = make();
+        await q.offerFor(own);
+        await q.offerFor(noTopic);
+        await q.offerFor(null);
         expect(q.state, isNull);
-        expect(q.askedThisSession, isFalse);
+        expect(checked, isEmpty);
       },
     );
 
-    test('asked at most once per session', () {
-      final q = make()..offerFor(_novaTopicTask);
+    test('a different topic after the first is asked too', () async {
+      final q = make();
+      await q.offerFor(_novaTopicTask);
       q.taken();
-      q.offerFor(_novaTopicTask);
-      q.offerFor(
-        const DashboardTask(
-          id: 't2',
-          title: 'Heaps',
-          subject: 'DSA',
-          timerDuration: Duration(minutes: 30),
-          fromNova: true,
-          studyTopicId: 'topic-2',
-          studyTopicName: 'Heaps',
-        ),
-      );
+      await q.offerFor(_heapsTask);
+      expect(q.state?.studyTopicId, 'topic-2');
+      expect(q.state?.topicName, 'Heaps');
+    });
+
+    test('the same topic on a later task is asked again', () async {
+      final q = make();
+      await q.offerFor(_novaTopicTask);
+      q.taken();
+      await q.offerFor(_bfsAgainTask);
+      expect(q.state?.studyTopicId, 'topic-1');
+    });
+
+    test('once per completed task', () async {
+      final q = make();
+      await q.offerFor(_novaTopicTask);
+      q.taken();
+      await q.offerFor(_novaTopicTask);
       expect(q.state, isNull);
     });
 
+    test('a topic that is already done is not asked about', () async {
+      final q = make();
+      doneOnServer.add('topic-1');
+      await q.offerFor(_novaTopicTask);
+      expect(q.state, isNull);
+    });
+
+    test('after Yes, a later task on that topic is not asked', () async {
+      final q = make();
+      await q.offerFor(_novaTopicTask);
+      final p = q.state!;
+      q.taken();
+      expect(await q.confirm(p), isTrue);
+      await q.offerFor(_bfsAgainTask);
+      expect(q.state, isNull);
+    });
+
+    test('when the check fails, the question is still asked', () async {
+      final q = make(checkFails: true);
+      await q.offerFor(_novaTopicTask);
+      expect(q.state?.studyTopicId, 'topic-1');
+    });
+
     test('a failed save is reported, never thrown', () async {
-      final q = FinishedTopicQuestion(markDone: (_) => throw Exception('x'));
+      final q = FinishedTopicQuestion(
+        markDone: (_) => throw Exception('x'),
+        isDone: (_) async => false,
+      );
       final ok = await q.confirm(
         const FinishedTopicPrompt(studyTopicId: 'topic-1', topicName: 'A'),
       );
@@ -128,6 +197,7 @@ void main() {
                   if (failing) throw Exception('offline');
                   marked.add(id);
                 },
+                isDone: (id) async => marked.contains(id),
               ),
             ),
           ],
@@ -143,7 +213,9 @@ void main() {
 
     testWidgets('Yes marks the topic done', (tester) async {
       final c = await pump(tester);
-      c.read(finishedTopicQuestionProvider.notifier).offerFor(_novaTopicTask);
+      await c
+          .read(finishedTopicQuestionProvider.notifier)
+          .offerFor(_novaTopicTask);
       await tester.pumpAndSettle();
 
       expect(find.text('Finished Graphs: BFS?'), findsOneWidget);
@@ -157,7 +229,9 @@ void main() {
 
     testWidgets('Not yet changes nothing', (tester) async {
       final c = await pump(tester);
-      c.read(finishedTopicQuestionProvider.notifier).offerFor(_novaTopicTask);
+      await c
+          .read(finishedTopicQuestionProvider.notifier)
+          .offerFor(_novaTopicTask);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Not yet'));
       await tester.pumpAndSettle();
@@ -165,15 +239,37 @@ void main() {
       expect(find.text('Finished Graphs: BFS?'), findsNothing);
     });
 
-    testWidgets('only once per session, even after Not yet', (tester) async {
+    testWidgets('after Not yet, the next task on that topic asks again', (
+      tester,
+    ) async {
       final c = await pump(tester);
       final q = c.read(finishedTopicQuestionProvider.notifier);
-      q.offerFor(_novaTopicTask);
+      await q.offerFor(_novaTopicTask);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Not yet'));
       await tester.pumpAndSettle();
 
-      q.offerFor(_novaTopicTask);
+      await q.offerFor(_novaTopicTask);
+      await tester.pumpAndSettle();
+      expect(find.text('Finished Graphs: BFS?'), findsNothing);
+
+      await q.offerFor(_bfsAgainTask);
+      await tester.pumpAndSettle();
+      expect(find.text('Finished Graphs: BFS?'), findsOneWidget);
+    });
+
+    testWidgets('after Yes, the next task on that topic does not ask', (
+      tester,
+    ) async {
+      final c = await pump(tester);
+      final q = c.read(finishedTopicQuestionProvider.notifier);
+      await q.offerFor(_novaTopicTask);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Yes'));
+      await tester.pumpAndSettle();
+      expect(marked, ['topic-1']);
+
+      await q.offerFor(_bfsAgainTask);
       await tester.pumpAndSettle();
       expect(find.text('Finished Graphs: BFS?'), findsNothing);
     });
@@ -183,7 +279,9 @@ void main() {
     ) async {
       final c = await pump(tester);
       failing = true;
-      c.read(finishedTopicQuestionProvider.notifier).offerFor(_novaTopicTask);
+      await c
+          .read(finishedTopicQuestionProvider.notifier)
+          .offerFor(_novaTopicTask);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Yes'));
       await tester.pumpAndSettle();
@@ -215,6 +313,30 @@ void main() {
         'study_topic_id': 'topic-1',
         'status': 'done',
       });
+    });
+
+    test('reads whether the topic is done for this student', () async {
+      final s = _Client()
+        ..rows = [
+          {'status': 'done'},
+        ];
+      final ds = StudyProgressDataSource(
+        s.client,
+        currentUserId: () => 'user-1',
+      );
+      expect(await ds.isTopicDone('topic-1'), isTrue);
+      final r = s.requests.single;
+      expect(r.method, 'GET');
+      expect(r.url.path, endsWith('/rest/v1/study_progress'));
+      expect(r.url.queryParameters['user_id'], 'eq.user-1');
+      expect(r.url.queryParameters['study_topic_id'], 'eq.topic-1');
+
+      s.rows = [
+        {'status': 'in_progress'},
+      ];
+      expect(await ds.isTopicDone('topic-1'), isFalse);
+      s.rows = [];
+      expect(await ds.isTopicDone('topic-1'), isFalse);
     });
 
     test('a refused write throws, for the caller to report', () async {

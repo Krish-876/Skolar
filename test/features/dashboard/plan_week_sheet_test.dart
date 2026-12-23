@@ -18,8 +18,14 @@ class _World {
   final repo = FakeWeekPlanRepository();
   var ids = 0;
   var refreshes = 0;
+  var syncs = 0;
+  bool synced = true;
 
   List<Override> get overrides => [
+    weekPlanSyncProvider.overrideWithValue(() async {
+      syncs++;
+      return synced;
+    }),
     weekPlanRepositoryProvider.overrideWithValue(repo),
     weekPlanClockProvider.overrideWithValue(
       () => DateTime(2026, 12, 22, 21, 5),
@@ -358,9 +364,11 @@ void main() {
         find.text(weekPlanErrorMessage(kind, saving: false)),
         findsOneWidget,
       );
-      final retryLabel = kind == WeekPlanErrorKind.conflict
-          ? 'Preview again'
-          : 'Try again';
+      final retryLabel = switch (kind) {
+        WeekPlanErrorKind.conflict => 'Preview again',
+        WeekPlanErrorKind.unsyncedCompletions => 'Retry',
+        _ => 'Try again',
+      };
       w.repo.onPreview = () => plan();
       await _tapInSheet(tester, retryLabel);
       expect(find.text('Graphs: BFS'), findsOneWidget);
@@ -496,6 +504,62 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+  });
+
+  group('unsynced task completions', () {
+    testWidgets('preview: says so with Retry, and does not plan', (
+      tester,
+    ) async {
+      final w = _World()..synced = false;
+      await _pump(tester, w);
+      await _open(tester);
+
+      expect(
+        _inSheet(
+          find.text(
+            weekPlanErrorMessage(
+              WeekPlanErrorKind.unsyncedCompletions,
+              saving: false,
+            ),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(w.repo.calls, isEmpty);
+
+      w.synced = true;
+      await _tapInSheet(tester, 'Retry');
+      expect(w.syncs, 2);
+      expect(w.repo.calls.single.dryRun, isTrue);
+      expect(find.text('Graphs: BFS'), findsOneWidget);
+    });
+
+    testWidgets('save: says so with Retry, and does not save', (tester) async {
+      final w = _World();
+      await _pump(tester, w);
+      await _open(tester);
+      w.synced = false;
+      await _tapInSheet(tester, 'Use this plan');
+
+      expect(
+        _inSheet(
+          find.text(
+            weekPlanErrorMessage(
+              WeekPlanErrorKind.unsyncedCompletions,
+              saving: true,
+            ),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(w.repo.calls.where((c) => !c.dryRun), isEmpty);
+      expect(find.text('Graphs: BFS'), findsOneWidget); // preview stays
+
+      w.synced = true;
+      await _tapInSheet(tester, 'Retry');
+      expect(w.repo.calls.where((c) => !c.dryRun), hasLength(1));
+      expect(w.refreshes, 1);
     });
   });
 }

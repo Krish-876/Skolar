@@ -10,13 +10,15 @@ final studyProgressDataSourceProvider = Provider<StudyProgressDataSource>(
 );
 
 /// "Finished `<topic>`?" after a timer completes a Nova task linked to a study
-/// topic. Not autoDispose: it lives as long as the app, so the question is
-/// asked at most once per session.
+/// topic: once per completed task, unless the topic is already done. Not
+/// autoDispose: it remembers which tasks were asked about for the whole run.
 final finishedTopicQuestionProvider =
     StateNotifierProvider<FinishedTopicQuestion, FinishedTopicPrompt?>(
       (ref) => FinishedTopicQuestion(
         markDone: (id) =>
             ref.read(studyProgressDataSourceProvider).markTopicDone(id),
+        isDone: (id) =>
+            ref.read(studyProgressDataSourceProvider).isTopicDone(id),
       ),
     );
 
@@ -31,24 +33,43 @@ class FinishedTopicPrompt {
 
 /// The state is the question waiting to be shown, if any.
 class FinishedTopicQuestion extends StateNotifier<FinishedTopicPrompt?> {
-  FinishedTopicQuestion({required Future<void> Function(String) markDone})
-    : _markDone = markDone,
-      super(null);
+  FinishedTopicQuestion({
+    required Future<void> Function(String) markDone,
+    required Future<bool> Function(String) isDone,
+  }) : _markDone = markDone,
+       _isDone = isDone,
+       super(null);
 
   final Future<void> Function(String) _markDone;
-  bool _asked = false;
+  final Future<bool> Function(String) _isDone;
 
-  bool get askedThisSession => _asked;
+  /// Tasks already asked about (or being checked), so one completed task
+  /// never asks twice.
+  final _askedTasks = <String>{};
+
+  /// Topics marked done from this question during this run.
+  final _doneTopics = <String>{};
 
   /// Call after [task]'s timer completed it. Queues the question when the
-  /// task is Nova's, has a named study topic, and nothing was asked yet this
-  /// session. Never throws: the task is already complete either way.
-  void offerFor(DashboardTask? task) {
-    if (_asked || task == null || !task.fromNova) return;
+  /// task is Nova's, has a named study topic that is not done yet, and was
+  /// not asked about before. If whether the topic is done cannot be read, it
+  /// asks anyway: saving "done" again is harmless. Never throws: the task is
+  /// already complete either way.
+  Future<void> offerFor(DashboardTask? task) async {
+    if (task == null || !task.fromNova) return;
     final id = task.studyTopicId;
     final name = task.studyTopicName;
     if (id == null || name == null) return;
-    _asked = true;
+    if (_doneTopics.contains(id) || !_askedTasks.add(task.id)) return;
+    try {
+      if (await _isDone(id)) {
+        _doneTopics.add(id);
+        return;
+      }
+    } catch (_) {
+      // Unknown: ask.
+    }
+    if (!mounted || _doneTopics.contains(id)) return;
     state = FinishedTopicPrompt(studyTopicId: id, topicName: name);
   }
 
@@ -59,6 +80,7 @@ class FinishedTopicQuestion extends StateNotifier<FinishedTopicPrompt?> {
   Future<bool> confirm(FinishedTopicPrompt prompt) async {
     try {
       await _markDone(prompt.studyTopicId);
+      _doneTopics.add(prompt.studyTopicId);
       return true;
     } catch (_) {
       return false;

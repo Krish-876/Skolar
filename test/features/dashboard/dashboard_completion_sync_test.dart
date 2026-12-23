@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
 import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
 import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
@@ -222,6 +223,47 @@ void main() {
         t.container.read(taskActionErrorProvider),
         contains('timer was reset'),
       );
+    });
+  });
+
+  group('before planning the week', () {
+    test('offline: reports unsynced and keeps the completion', () async {
+      final s = _Server()..offline = true;
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      expect(await t.container.read(weekPlanSyncProvider)(), isFalse);
+      expect(s.rpcBodies, isEmpty);
+      expect(await _store.loadPending(), hasLength(1));
+    });
+
+    test('a server error: reports unsynced', () async {
+      final s = _Server()..rpcErrorCode = 'XX000';
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      expect(await t.container.read(weekPlanSyncProvider)(), isFalse);
+      expect(await _store.loadPending(), hasLength(1));
+    });
+
+    test('sends the queue and reports synced', () async {
+      final s = _Server()..planRows = [_row('done')];
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      expect(await t.container.read(weekPlanSyncProvider)(), isTrue);
+      expect(s.rpcBodies.single['p_client_id'], 'uuid-1');
+      expect(await _store.loadPending(), isEmpty);
+    });
+
+    test('a completion refused for good does not block planning', () async {
+      final s = _Server()..rpcErrorCode = 'TK005';
+      final t = _setup(s);
+      await _store.addPending(_pending());
+      expect(await t.container.read(weekPlanSyncProvider)(), isTrue);
+      expect(await _store.loadPending(), isEmpty);
+    });
+
+    test('an empty queue is synced', () async {
+      final t = _setup(_Server());
+      expect(await t.container.read(weekPlanSyncProvider)(), isTrue);
     });
   });
 }
