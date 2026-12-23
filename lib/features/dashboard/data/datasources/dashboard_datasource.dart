@@ -32,7 +32,9 @@ abstract class DashboardDataSource {
 
   /// Takes [taskId] off the plan through the `remove_task` RPC. The task is
   /// marked dropped, never deleted, and a repeated call changes nothing.
-  Future<void> removeTask(String taskId);
+  /// [skipTopic] also marks the task's study topic skipped, in the same
+  /// call; a topic that is done stays done.
+  Future<void> removeTask(String taskId, {bool skipTopic = false});
 }
 
 /// In-memory dummy data for tests and previews. No Supabase, no HTTP.
@@ -135,7 +137,7 @@ class DashboardDummyDataSource implements DashboardDataSource {
   Future<List<SubjectOptionDto>> getUserSubjects() async => const [];
 
   @override
-  Future<void> removeTask(String taskId) async {
+  Future<void> removeTask(String taskId, {bool skipTopic = false}) async {
     await Future.delayed(const Duration(milliseconds: 150));
     _tasks.removeWhere((t) => t.id == taskId);
   }

@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 
 import '../../../../core/errors/either.dart';
 import '../../../../core/errors/failures.dart';
+import '../../domain/failures/removal_unconfirmed_failure.dart';
 import '../../domain/failures/task_rejected_failure.dart';
 import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
@@ -113,25 +114,44 @@ class DashboardRepositoryImpl implements DashboardRepository {
     }
   }
 
+  /// [TaskRejectedFailure] or [ServerFailure]: the server answered and
+  /// refused, nothing changed. [RemovalUnconfirmedFailure]: no answer, so the
+  /// outcome is unknown.
   @override
-  Future<Either<Failure, void>> removeTask(String taskId) async {
+  Future<Either<Failure, void>> removeTask(
+    String taskId, {
+    bool skipTopic = false,
+  }) async {
     try {
-      await dataSource.removeTask(taskId);
+      await dataSource.removeTask(taskId, skipTopic: skipTopic);
       return Right(null);
     } on RemoveTaskException catch (e) {
       return Left(TaskRejectedFailure(e.message));
-    } on TimeoutException {
-      return Left(NetworkFailure(_removeNetworkError));
-    } on http.ClientException {
-      return Left(NetworkFailure(_removeNetworkError));
-    } catch (e) {
-      debugPrint('remove_task failed: ${e.runtimeType}');
+    } on PostgrestException catch (e) {
+      if (_noAnswerFromDatabase(e)) {
+        return Left(RemovalUnconfirmedFailure(_removeUnconfirmed));
+      }
+      // The database raised an error, so the call was rolled back.
+      debugPrint('remove_task refused: ${e.code}');
       return Left(ServerFailure(_removeServerError));
+    } catch (e) {
+      // Offline, timed out, connection dropped, unreadable reply.
+      debugPrint('remove_task unconfirmed: ${e.runtimeType}');
+      return Left(RemovalUnconfirmedFailure(_removeUnconfirmed));
     }
   }
 
-  static const _removeNetworkError =
-      'Could not reach the server. Check your connection and try again.';
+  /// An HTTP status instead of a Postgres code: a gateway answered (502, 503,
+  /// 504) or the request timed out (408), not the database, which may still
+  /// have run the call.
+  static bool _noAnswerFromDatabase(PostgrestException e) {
+    final status = int.tryParse(e.code ?? '');
+    if (status == null || (e.code ?? '').length != 3) return false;
+    return status == 408 || status >= 500;
+  }
+
+  static const _removeUnconfirmed =
+      'No answer from the server, so the change could not be confirmed.';
   static const _removeServerError =
       'Something went wrong on our side. Please try again.';
 }

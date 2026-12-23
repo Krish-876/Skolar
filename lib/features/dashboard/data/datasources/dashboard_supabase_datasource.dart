@@ -370,14 +370,20 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   /// Takes [taskId] off the plan via the `remove_task` RPC: a pending or
   /// missed task becomes dropped, one dropped before stays as it is. Nothing
-  /// is deleted.
+  /// is deleted. [skipTopic] also marks the task's study topic skipped in
+  /// the same transaction (a done topic stays done; a topic with no link, or
+  /// one the student can no longer see, is left alone and that is still a
+  /// success).
   ///
   /// Throws [RemoveTaskException] for the RPC's known codes; anything else
   /// (network, unknown) is rethrown.
   @override
-  Future<void> removeTask(String taskId) async {
+  Future<void> removeTask(String taskId, {bool skipTopic = false}) async {
     try {
-      await _client.rpc('remove_task', params: {'p_task_id': taskId});
+      await _client.rpc(
+        'remove_task',
+        params: {'p_task_id': taskId, 'p_skip_topic': skipTopic},
+      );
     } on PostgrestException catch (e) {
       final error = RemoveTaskException.fromCode(e.code);
       if (error == null) rethrow;

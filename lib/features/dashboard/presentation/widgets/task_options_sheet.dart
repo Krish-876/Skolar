@@ -71,7 +71,7 @@ const _noteStyle = TextStyle(
   color: AppTheme.textSecondary,
 );
 
-class TaskOptionsSheet extends ConsumerWidget {
+class TaskOptionsSheet extends ConsumerStatefulWidget {
   final DashboardTask task;
 
   /// The page's messenger, captured before the sheet opened, for "Task
@@ -84,40 +84,32 @@ class TaskOptionsSheet extends ConsumerWidget {
     required this.messenger,
   });
 
-  void _choose(BuildContext context, WidgetRef ref, TaskRemovalKind kind) {
-    Navigator.of(context).pop();
-    final controller = ref.read(taskRemovalProvider.notifier);
-    ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? shown;
-    var closed = false;
-    final blocked = controller.remove(
-      task,
-      kind,
-      onSend: () {
-        if (!closed) shown?.close();
-      },
-    );
-    messenger.removeCurrentSnackBar();
+  @override
+  ConsumerState<TaskOptionsSheet> createState() => _TaskOptionsSheetState();
+}
+
+class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
+  /// Why the last choice was refused, when the rule changed between drawing
+  /// the menu and the tap.
+  String? _refused;
+
+  DashboardTask get task => widget.task;
+
+  void _choose(TaskRemovalKind kind) {
+    final blocked = ref.read(taskRemovalProvider.notifier).remove(task, kind);
     if (blocked != null) {
-      messenger.showSnackBar(SnackBar(content: Text(blocked)));
+      // The menu stays open and says why. "Task deleted" for other tasks is
+      // left as it is.
+      setState(() => _refused = blocked);
       return;
     }
-    shown = messenger.showSnackBar(
-      SnackBar(
-        content: const Text('Task deleted'),
-        duration: ref.read(taskRemovalDelayProvider),
-        persist: false,
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () => controller.undo(task.id),
-        ),
-      ),
-    );
-    shown.closed.then((_) => closed = true);
+    Navigator.of(context).pop();
+    showRemovalUndo(widget.messenger, ref.read(taskRemovalDelayProvider));
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final blocked = taskRemovalBlockedReason(ref.watch, task);
+  Widget build(BuildContext context) {
+    final blocked = taskRemovalBlockedReason(ref.watch, task) ?? _refused;
     final topicName = task.studyTopicName;
     final linked = task.fromNova && task.studyTopicId != null;
     return Padding(
@@ -139,7 +131,7 @@ class TaskOptionsSheet extends ConsumerWidget {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.delete_outline),
                 title: const Text('Delete task'),
-                onTap: () => _choose(context, ref, TaskRemovalKind.deleteTask),
+                onTap: () => _choose(TaskRemovalKind.deleteTask),
               )
             else ...[
               ListTile(
@@ -152,8 +144,7 @@ class TaskOptionsSheet extends ConsumerWidget {
                         'topic is not finished yet.',
                       )
                     : null,
-                onTap: () =>
-                    _choose(context, ref, TaskRemovalKind.removeJustThis),
+                onTap: () => _choose(TaskRemovalKind.removeJustThis),
               ),
               if (linked)
                 ListTile(
@@ -165,12 +156,65 @@ class TaskOptionsSheet extends ConsumerWidget {
                         ? 'Nova stops planning this topic.'
                         : 'Nova stops planning $topicName.',
                   ),
-                  onTap: () => _choose(context, ref, TaskRemovalKind.skipTopic),
+                  onTap: () => _choose(TaskRemovalKind.skipTopic),
                 ),
             ],
           ],
         ),
       ),
     );
+  }
+}
+
+/// Shows the one "Task deleted" message for every removal still waiting out
+/// its Undo time, in place of the current message: it counts them ("2 tasks
+/// deleted"), its Undo brings all of them back, and it closes by itself when
+/// none is left to undo. Called on each new removal, so it lasts until the
+/// newest one's time is over.
+void showRemovalUndo(ScaffoldMessengerState messenger, Duration duration) {
+  messenger.removeCurrentSnackBar();
+  var open = true;
+  late final ScaffoldFeatureController<SnackBar, SnackBarClosedReason> shown;
+  void close() {
+    if (!open) return;
+    open = false;
+    shown.close();
+  }
+
+  shown = messenger.showSnackBar(
+    SnackBar(
+      content: _UndoMessage(onNothingLeft: close),
+      duration: duration,
+      persist: false,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () {
+          // The action closes the message itself.
+          open = false;
+          ProviderScope.containerOf(
+            messenger.context,
+            listen: false,
+          ).read(taskRemovalProvider.notifier).undoAll();
+        },
+      ),
+    ),
+  );
+  shown.closed.then((_) => open = false);
+}
+
+class _UndoMessage extends ConsumerWidget {
+  final VoidCallback onNothingLeft;
+  const _UndoMessage({required this.onNothingLeft});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final left = ref.watch(taskRemovalProvider.select((s) => s.unsent.length));
+    if (left == 0) {
+      // Everything was sent or undone, possibly before this was first drawn
+      // (the app went to the background): nothing left to undo. Closed after
+      // the frame, not while building.
+      WidgetsBinding.instance.addPostFrameCallback((_) => onNothingLeft());
+    }
+    return Text(left <= 1 ? 'Task deleted' : '$left tasks deleted');
   }
 }

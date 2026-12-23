@@ -30,5 +30,8 @@ abstract class DashboardRepository {
   /// [TaskRejectedFailure] means the server refused it for good (finished,
   /// not found, signed out); [NetworkFailure] and [ServerFailure] mean it
   /// did not go through.
-  Future<Either<Failure, void>> removeTask(String taskId);
+  Future<Either<Failure, void>> removeTask(
+    String taskId, {
+    bool skipTopic = false,
+  });
 }

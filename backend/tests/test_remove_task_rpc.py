@@ -8,6 +8,11 @@ Skipped unless all three are set, and refused unless the URL is on localhost:
     SKOLAR_LOCAL_SUPABASE_SERVICE_KEY   service_role key of that stack
     SKOLAR_LOCAL_SUPABASE_ANON_KEY      anon key of that stack
 
+The failure test also needs SKOLAR_LOCAL_SUPABASE_DB_CONTAINER, the name of
+that stack's database container (e.g. supabase_db_<project id>): it adds a
+temporary trigger there with psql through docker exec, and is skipped
+without it.
+
 Never reads .env. The throwaway stack is made the same way as for
 test_study_planner_local_stack.py (a separate project id and ports, the repo's
 migrations copied in, the service_role table grants added on that stack only).
@@ -23,6 +28,7 @@ and deletes them at the end, which cascades to their tasks and activity.
 from __future__ import annotations
 
 import os
+import subprocess  # noqa: S404 - see failing_progress_writes
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -111,7 +117,7 @@ def test_own_task_becomes_dropped_and_is_kept(students, service_client: Client, 
     task = _seed_task(service_client, user_a_id, status=status)
 
     result = client_a.rpc("remove_task", {"p_task_id": task["id"]}).execute().data
-    assert result == {"success": True, "status": "dropped"}
+    assert result == {"success": True, "status": "dropped", "topic": "not_requested"}
 
     row = _row(service_client, task["id"])
     assert row is not None, "remove_task must never delete the row"
@@ -161,7 +167,7 @@ def test_repeated_call_succeeds_and_changes_nothing(students, service_client: Cl
     after_second = _row(service_client, task["id"])
 
     assert first["status"] == "dropped"
-    assert second == {"success": True, "status": "already_dropped"}
+    assert second == {"success": True, "status": "already_dropped", "topic": "not_requested"}
     assert after_second == after_first  # updated_at included: no write at all
 
 
@@ -246,3 +252,262 @@ def test_removed_task_cannot_be_completed(students, service_client: Client):
             },
         ).execute()
     assert exc_info.value.code == "TK003"
+
+
+# ---------------------------------------------------------------------------
+# p_skip_topic: "Skip this topic" in the same call and the same transaction.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def topics(service_client: Client):
+    """Makes base topics under a track of their own; deletes them at the end
+    (base topics have no owner, so deleting the users does not remove them)."""
+    tag = f"remove-task-{uuid.uuid4().hex[:10]}"
+
+    def make(*, active: bool = True) -> str:
+        row = {
+            "scope": "base",
+            "track": tag,
+            "name": f"topic {uuid.uuid4().hex[:6]}",
+            "est_minutes": 60,
+            "is_active": active,
+        }
+        return service_client.table("study_topics").insert(row).execute().data[0]["id"]
+
+    yield make
+    service_client.table("study_topics").delete().eq("track", tag).execute()
+
+
+def _progress(svc: Client, user_id: str, topic_id: str) -> dict | None:
+    rows = svc.table("study_progress").select("*").eq("user_id", user_id).eq("study_topic_id", topic_id).execute().data
+    return rows[0] if rows else None
+
+
+def _set_progress(svc: Client, user_id: str, topic_id: str, status: str) -> dict:
+    row = {"user_id": user_id, "study_topic_id": topic_id, "status": status}
+    return svc.table("study_progress").insert(row).execute().data[0]
+
+
+def _events(client: Client, topic_id: str) -> list[dict]:
+    return (
+        client.table("study_progress_events")
+        .select("old_status,new_status,counter_delta")
+        .eq("study_topic_id", topic_id)
+        .order("id")
+        .execute()
+        .data
+    )
+
+
+def _skip(client: Client, task_id: str) -> dict:
+    return client.rpc("remove_task", {"p_task_id": task_id, "p_skip_topic": True}).execute().data
+
+
+def test_skip_topic_removes_the_task_and_skips_the_topic(students, service_client: Client, topics):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    _set_progress(service_client, user_a_id, topic, "in_progress")
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+
+    result = _skip(client_a, task["id"])
+
+    assert result == {"success": True, "status": "dropped", "topic": "skipped"}
+    assert _row(service_client, task["id"])["status"] == "dropped"
+    assert _progress(service_client, user_a_id, topic)["status"] == "skipped"
+
+
+def test_skip_topic_inserts_progress_when_there_is_no_row(students, service_client: Client, topics):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+    assert _progress(service_client, user_a_id, topic) is None
+
+    result = _skip(client_a, task["id"])
+
+    assert result["topic"] == "skipped"
+    progress = _progress(service_client, user_a_id, topic)
+    assert progress is not None
+    assert progress["status"] == "skipped"
+    assert progress["counter_done"] == 0
+
+
+def test_skip_topic_keeps_a_done_topic_done(students, service_client: Client, topics):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    before = _set_progress(service_client, user_a_id, topic, "done")
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+
+    result = _skip(client_a, task["id"])
+
+    assert result == {"success": True, "status": "dropped", "topic": "already_done"}
+    assert _row(service_client, task["id"])["status"] == "dropped"
+    # Not written at all: updated_at is unchanged too.
+    assert _progress(service_client, user_a_id, topic) == before
+    assert _events(client_a, topic) == [{"old_status": None, "new_status": "done", "counter_delta": 0}]
+
+
+def test_skip_topic_with_no_linked_topic_only_removes_the_task(students, service_client: Client):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    task = _seed_task(service_client, user_a_id, origin="nova")
+
+    result = _skip(client_a, task["id"])
+
+    assert result == {"success": True, "status": "dropped", "topic": "none"}
+    assert _row(service_client, task["id"])["status"] == "dropped"
+    assert service_client.table("study_progress").select("*").eq("user_id", user_a_id).execute().data == []
+
+
+def test_without_skip_topic_the_topic_is_left_alone(students, service_client: Client, topics):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+
+    result = client_a.rpc("remove_task", {"p_task_id": task["id"]}).execute().data
+
+    assert result == {"success": True, "status": "dropped", "topic": "not_requested"}
+    assert _progress(service_client, user_a_id, topic) is None
+
+
+def test_retry_after_the_task_was_dropped_still_skips_the_topic(students, service_client: Client, topics):
+    """A retry of a call whose reply was lost, or a skip after "Remove just
+    this task": the task is already dropped, and the topic is still skipped."""
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+    client_a.rpc("remove_task", {"p_task_id": task["id"]}).execute()
+
+    first = _skip(client_a, task["id"])
+    second = _skip(client_a, task["id"])
+
+    assert first == {"success": True, "status": "already_dropped", "topic": "skipped"}
+    assert second == {"success": True, "status": "already_dropped", "topic": "skipped"}
+    assert _progress(service_client, user_a_id, topic)["status"] == "skipped"
+    # The repeated skip changed nothing: one event only.
+    assert _events(client_a, topic) == [{"old_status": None, "new_status": "skipped", "counter_delta": 0}]
+
+
+def test_skip_topic_on_another_users_task_changes_nothing(students, service_client: Client, topics):
+    _client_a, client_b, user_a_id, user_b_id = students
+    topic = topics()
+    before = _set_progress(service_client, user_a_id, topic, "in_progress")
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+
+    with pytest.raises(APIError) as exc_info:
+        _skip(client_b, task["id"])
+
+    assert exc_info.value.code == "42501"
+    assert _row(service_client, task["id"])["status"] == "pending"
+    assert _progress(service_client, user_a_id, topic) == before
+    assert _progress(service_client, user_b_id, topic) is None
+
+
+def test_skip_topic_on_a_topic_the_student_cannot_see_still_removes_the_task(students, service_client: Client, topics):
+    """The topic was deactivated after it was planned: the student is not
+    blocked. The task is removed and nothing is written for the topic."""
+    client_a, _client_b, user_a_id, _user_b_id = students
+    hidden = topics()
+    hidden_with_row = topics()
+    before = _set_progress(service_client, user_a_id, hidden_with_row, "in_progress")
+    task_1 = _seed_task(service_client, user_a_id, study_topic_id=hidden, origin="nova")
+    task_2 = _seed_task(service_client, user_a_id, study_topic_id=hidden_with_row, origin="nova")
+    service_client.table("study_topics").update({"is_active": False}).in_("id", [hidden, hidden_with_row]).execute()
+
+    first = _skip(client_a, task_1["id"])
+    second = _skip(client_a, task_2["id"])
+
+    assert first == {"success": True, "status": "dropped", "topic": "unavailable"}
+    assert second == {"success": True, "status": "dropped", "topic": "unavailable"}
+    assert _row(service_client, task_1["id"])["status"] == "dropped"
+    assert _row(service_client, task_2["id"])["status"] == "dropped"
+    assert _progress(service_client, user_a_id, hidden) is None
+    assert _progress(service_client, user_a_id, hidden_with_row) == before
+
+
+@pytest.fixture
+def failing_progress_writes():
+    """Makes every study_progress write of one user fail, with a temporary
+    trigger on the test stack, and removes it at the end. Needs the stack's
+    database container (psql through docker exec; PostgREST cannot run DDL)."""
+    container = os.getenv("SKOLAR_LOCAL_SUPABASE_DB_CONTAINER")
+    if not container:
+        pytest.skip("SKOLAR_LOCAL_SUPABASE_DB_CONTAINER not set: no way to add a temporary trigger.")
+    if not container.startswith("supabase_db_") or container == "supabase_db_Skolar":
+        pytest.skip("SKOLAR_LOCAL_SUPABASE_DB_CONTAINER must be a temporary stack's database container.")
+    name = f"remove_task_test_fail_{uuid.uuid4().hex[:10]}"
+
+    def psql(sql: str) -> None:
+        subprocess.run(  # noqa: S603 - fixed argv, local test stack only
+            ["docker", "exec", "-i", container, "psql", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],  # noqa: S607
+            input=sql,
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+
+    def fail_for(user_id: str) -> None:
+        uuid.UUID(user_id)  # only a uuid goes into the SQL below
+        psql(
+            f"""
+            CREATE FUNCTION public.{name}() RETURNS trigger LANGUAGE plpgsql AS $f$
+            BEGIN
+                RAISE EXCEPTION 'forced failure for the remove_task test' USING ERRCODE = 'XX000';
+            END;
+            $f$;
+            CREATE TRIGGER {name} BEFORE INSERT OR UPDATE ON public.study_progress
+                FOR EACH ROW WHEN (NEW.user_id = '{user_id}'::uuid) EXECUTE FUNCTION public.{name}();
+            """
+        )
+
+    yield fail_for
+    psql(f"DROP TRIGGER IF EXISTS {name} ON public.study_progress; DROP FUNCTION IF EXISTS public.{name}();")
+
+
+def test_a_failed_skip_leaves_the_task_and_the_topic_unchanged(
+    students, service_client: Client, topics, failing_progress_writes
+):
+    """The progress write fails after the task was already updated in the
+    same call: that update is rolled back too, and nothing changes."""
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    before = _set_progress(service_client, user_a_id, topic, "in_progress")
+    task = _seed_task(service_client, user_a_id, study_topic_id=topic, origin="nova")
+    failing_progress_writes(user_a_id)
+
+    with pytest.raises(APIError) as exc_info:
+        _skip(client_a, task["id"])
+
+    assert exc_info.value.code == "XX000"
+    assert _row(service_client, task["id"]) == task
+    assert _progress(service_client, user_a_id, topic) == before
+    assert len(_events(client_a, topic)) == 1  # only the seeded row's
+
+
+def test_skip_topic_is_recorded_in_study_progress_events(students, service_client: Client, topics):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    existing = topics()
+    fresh = topics()
+    _set_progress(service_client, user_a_id, existing, "todo")
+    task_1 = _seed_task(service_client, user_a_id, study_topic_id=existing, origin="nova")
+    task_2 = _seed_task(service_client, user_a_id, study_topic_id=fresh, origin="nova")
+
+    _skip(client_a, task_1["id"])
+    _skip(client_a, task_2["id"])
+
+    assert _events(client_a, existing) == [
+        {"old_status": None, "new_status": "todo", "counter_delta": 0},
+        {"old_status": "todo", "new_status": "skipped", "counter_delta": 0},
+    ]
+    assert _events(client_a, fresh) == [{"old_status": None, "new_status": "skipped", "counter_delta": 0}]
+
+
+def test_skip_topic_on_a_done_task_changes_nothing(students, service_client: Client, topics):
+    client_a, _client_b, user_a_id, _user_b_id = students
+    topic = topics()
+    task = _seed_task(service_client, user_a_id, status="done", study_topic_id=topic, origin="nova")
+
+    with pytest.raises(APIError) as exc_info:
+        _skip(client_a, task["id"])
+
+    assert exc_info.value.code == "TK001"
+    assert _progress(service_client, user_a_id, topic) is None

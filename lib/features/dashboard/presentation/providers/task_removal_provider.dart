@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../study_topics/presentation/providers/study_topics_provider.dart';
 import '../../domain/entities/dashboard_entity.dart';
+import '../../domain/failures/removal_unconfirmed_failure.dart';
 import '../../domain/usecases/dashboard_usecases.dart';
 import 'dashboard_provider.dart';
-import 'finished_topic_provider.dart';
 
 /// What the student chose in a task's menu.
 enum TaskRemovalKind {
@@ -17,7 +19,7 @@ enum TaskRemovalKind {
   removeJustThis,
 
   /// A Nova task linked to a study topic: "Skip this topic". The task is
-  /// removed and the topic's study_progress becomes skipped.
+  /// removed and the topic's study_progress becomes skipped, in one call.
   skipTopic,
 }
 
@@ -32,11 +34,27 @@ final removeTaskUseCaseProvider = Provider<RemoveTask>(
   (ref) => RemoveTask(ref.read(dashboardRepositoryProvider)),
 );
 
-/// Sets a study topic's progress to skipped. Overridable in tests.
-final markTopicSkippedProvider = Provider<Future<void> Function(String)>(
-  (ref) =>
-      (id) => ref.read(studyProgressDataSourceProvider).markTopicSkipped(id),
+/// The signed-in user's id, null when signed out. Follows sign-in, sign-out
+/// and a switch of account. Overridable in tests.
+final signedInUserIdProvider = NotifierProvider<SignedInUserId, String?>(
+  SignedInUserId.new,
 );
+
+class SignedInUserId extends Notifier<String?> {
+  @override
+  String? build() {
+    final auth = Supabase.instance.client.auth;
+    final sub = auth.onAuthStateChange.listen(
+      (event) => state = event.session?.user.id,
+    );
+    ref.onDispose(sub.cancel);
+    return auth.currentUser?.id;
+  }
+
+  /// A refreshed token keeps the same user: listeners hear only of a change.
+  @override
+  bool updateShouldNotify(String? previous, String? next) => previous != next;
+}
 
 /// Why [task] cannot be removed right now, or null when it can. [read] is
 /// `ref.read` or `ref.watch` of a provider or a widget.
@@ -58,13 +76,26 @@ String? taskRemovalBlockedReason(
 const finishedTaskKeptMessage =
     'This task is finished. Finished work is kept in your history.';
 
-/// Ids of tasks hidden from today's list: those waiting out their Undo time,
-/// those being sent, and those the server removed. A removed task is dropped
-/// on the server, so a reload never brings it back; keeping it hidden avoids
-/// a flash of the old list while the reload runs. A failed request takes the
-/// id out again, which brings the task back.
+/// The tasks on their way out of today's list.
+class TaskRemovalState {
+  /// Ids hidden from today's list: those waiting out their Undo time, those
+  /// being sent, and those the server removed. A removed task is dropped on
+  /// the server, so a reload never brings it back; keeping it hidden avoids a
+  /// flash of the old list while the reload runs.
+  final Set<String> hidden;
+
+  /// The ids of [hidden] still waiting out their Undo time: what Undo brings
+  /// back.
+  final Set<String> unsent;
+
+  const TaskRemovalState({this.hidden = const {}, this.unsent = const {}});
+
+  /// Whether [taskId] is hidden from today's list.
+  bool contains(String taskId) => hidden.contains(taskId);
+}
+
 final taskRemovalProvider =
-    NotifierProvider<TaskRemovalController, Set<String>>(
+    NotifierProvider<TaskRemovalController, TaskRemovalState>(
       TaskRemovalController.new,
     );
 
@@ -72,74 +103,108 @@ class _Pending {
   final DashboardTask task;
   final TaskRemovalKind kind;
   final Timer timer;
-  final VoidCallback? onSend;
-  _Pending(this.task, this.kind, this.timer, this.onSend);
+  _Pending(this.task, this.kind, this.timer);
 }
 
 /// Removal with Undo: the task disappears at once, and the request goes out
-/// only when the Undo time ends, or earlier when [flush] is called (the app
-/// goes to the background, the list refreshes, a plan is previewed). Undo
-/// before then sends nothing.
-class TaskRemovalController extends Notifier<Set<String>> {
+/// only when its Undo time ends, or earlier when [flush] is called (the app
+/// goes to the background, the list refreshes, a plan is previewed). [undoAll]
+/// before then brings back every task not sent yet, and sends nothing.
+///
+/// Everything here belongs to the user who was signed in when it started.
+/// When the user signs out or another one signs in, unsent removals are
+/// cancelled, the hidden ids cleared, and results that still arrive for the
+/// previous user are ignored: no message, no reload.
+class TaskRemovalController extends Notifier<TaskRemovalState> {
   final _pending = <String, _Pending>{};
   final _inFlight = <String, Future<void>>{};
   AppLifecycleListener? _lifecycle;
+  ProviderSubscription<String?>? _userSub;
+  bool _userBound = false;
+  String? _user;
+
+  /// Bumped when the user changes or this is disposed: a send that started
+  /// under an older value is stale and changes nothing when it ends.
+  int _generation = 0;
 
   @override
-  Set<String> build() {
+  TaskRemovalState build() {
     ref.onDispose(() {
-      for (final p in _pending.values) {
-        p.timer.cancel();
-      }
-      _pending.clear();
+      _generation++;
+      _cancelUnsent();
       _lifecycle?.dispose();
     });
-    return const {};
+    return const TaskRemovalState();
   }
-
-  /// Whether [taskId] is waiting out its Undo time.
-  bool isPending(String taskId) => _pending.containsKey(taskId);
 
   /// Hides [task] and starts its Undo time. Returns null when it started,
   /// otherwise why the task cannot be removed (nothing changes then).
-  /// [onSend] runs when the Undo time is over and the request goes out, so
-  /// the caller can close its "Task deleted" message.
-  String? remove(
-    DashboardTask task,
-    TaskRemovalKind kind, {
-    VoidCallback? onSend,
-  }) {
+  String? remove(DashboardTask task, TaskRemovalKind kind) {
     final blocked = taskRemovalBlockedReason(ref.read, task);
     if (blocked != null) return blocked;
-    if (state.contains(task.id)) return null; // already on its way out
+    _bindUser();
+    if (state.hidden.contains(task.id)) return null; // already on its way out
     _lifecycle ??= AppLifecycleListener(onStateChange: _onLifecycle);
     final timer = Timer(ref.read(taskRemovalDelayProvider), () {
       _send(task.id, reload: true);
     });
-    _pending[task.id] = _Pending(task, kind, timer, onSend);
-    state = {...state, task.id};
+    _pending[task.id] = _Pending(task, kind, timer);
+    _emit(hidden: {...state.hidden, task.id});
     return null;
   }
 
-  /// Undo: the task comes back and nothing is sent. False when it is too
-  /// late (the request already went out).
-  bool undo(String taskId) {
-    final p = _pending.remove(taskId);
-    if (p == null) return false;
-    p.timer.cancel();
-    state = {...state}..remove(taskId);
-    return true;
+  /// Undo: every task not sent yet comes back, and none of them is sent.
+  /// Those already sent are not affected.
+  void undoAll() {
+    if (_pending.isEmpty) return;
+    final back = _pending.keys.toSet();
+    _cancelUnsent();
+    _emit(hidden: state.hidden.difference(back));
   }
 
   /// Sends every removal still waiting out its Undo time now, and waits for
   /// those already being sent. [reload] false when the caller reloads the
   /// list itself.
   Future<void> flush({bool reload = true}) async {
-    final ids = _pending.keys.toList();
-    for (final id in ids) {
+    for (final id in _pending.keys.toList()) {
       _send(id, reload: reload);
     }
     await Future.wait(_inFlight.values.toList());
+  }
+
+  void _emit({required Set<String> hidden}) {
+    state = TaskRemovalState(hidden: hidden, unsent: _pending.keys.toSet());
+  }
+
+  void _cancelUnsent() {
+    for (final p in _pending.values) {
+      p.timer.cancel();
+    }
+    _pending.clear();
+  }
+
+  /// Ties what happens from now on to the signed-in user. Read on the first
+  /// removal only, so screens that never remove a task never touch auth.
+  void _bindUser() {
+    _userSub ??= ref.listen<String?>(
+      signedInUserIdProvider,
+      (_, next) => _onUser(next),
+    );
+    final now = ref.read(signedInUserIdProvider);
+    if (!_userBound) {
+      _userBound = true;
+      _user = now;
+    } else {
+      _onUser(now);
+    }
+  }
+
+  void _onUser(String? next) {
+    if (next == _user) return;
+    _user = next;
+    _generation++;
+    _cancelUnsent();
+    state = const TaskRemovalState();
   }
 
   void _onLifecycle(AppLifecycleState s) {
@@ -154,13 +219,15 @@ class TaskRemovalController extends Notifier<Set<String>> {
     final p = _pending.remove(taskId);
     if (p == null) return;
     p.timer.cancel();
-    p.onSend?.call();
+    _emit(hidden: state.hidden);
     final future = _commit(p, reload: reload);
     _inFlight[taskId] = future;
     future.whenComplete(() => _inFlight.remove(taskId));
   }
 
   Future<void> _commit(_Pending p, {required bool reload}) async {
+    final generation = _generation;
+    bool stale() => generation != _generation;
     final task = p.task;
     // A timer could have finished for this task while it was hidden (from
     // another screen): finished work is never removed.
@@ -168,41 +235,79 @@ class TaskRemovalController extends Notifier<Set<String>> {
       _bringBack(task, 'It is finished and waiting to sync.');
       return;
     }
-    final result = await ref.read(removeTaskUseCaseProvider)(task.id);
-    final failure = result.leftToNullable();
-    if (failure != null) {
+    final remove = ref.read(removeTaskUseCaseProvider);
+    final params = (
+      taskId: task.id,
+      skipTopic: p.kind == TaskRemovalKind.skipTopic,
+    );
+    var failure = (await remove(params)).leftToNullable();
+    if (stale()) return;
+    if (failure is RemovalUnconfirmedFailure) {
+      // The reply was lost: the call may have gone through. A repeated call
+      // is harmless (an already dropped task is a success), so ask once more.
+      failure = (await remove(params)).leftToNullable();
+      if (stale()) return;
+    }
+    if (failure == null) {
+      _refreshAfterChange(p);
+      if (reload) await _reload();
+    } else if (failure is RemovalUnconfirmedFailure) {
+      await _unconfirmed(p, stale);
+    } else {
+      // The server answered and refused: nothing changed.
       _bringBack(task, failure.message);
-      return;
-    }
-    String? skipError;
-    final topicId = task.studyTopicId;
-    if (p.kind == TaskRemovalKind.skipTopic && topicId != null) {
-      try {
-        await ref.read(markTopicSkippedProvider)(topicId);
-      } catch (_) {
-        skipError =
-            'The task was removed, but the topic could not be skipped. '
-            'Try again from My topics.';
-      }
-    }
-    ref.invalidate(progressStatsProvider);
-    if (reload) {
-      try {
-        // Not through flush: that would wait for this very send.
-        await ref
-            .read(dashboardPlanProvider.notifier)
-            .refresh(flushRemovals: false);
-      } catch (_) {
-        // The task list shows its own error.
-      }
-    }
-    if (skipError != null) {
-      ref.read(taskActionErrorProvider.notifier).state = skipError;
     }
   }
 
+  /// The weekly counts, and My topics if it is open (autoDispose: a closed
+  /// one is not loaded).
+  void _refreshAfterChange(_Pending p) {
+    ref.invalidate(progressStatsProvider);
+    if (p.kind == TaskRemovalKind.skipTopic) ref.invalidate(myTopicsProvider);
+  }
+
+  /// Reloads today's list; false when that failed.
+  Future<bool> _reload() async {
+    try {
+      // Not through flush: that would wait for this very send.
+      await ref
+          .read(dashboardPlanProvider.notifier)
+          .refresh(flushRemovals: false);
+      return true;
+    } catch (_) {
+      // The task list shows its own error.
+      return false;
+    }
+  }
+
+  /// Still no answer after the retry. The server may or may not have
+  /// removed the task: the reloaded list says which. If it cannot be
+  /// reloaded either, the task is shown again.
+  Future<void> _unconfirmed(_Pending p, bool Function() stale) async {
+    final task = p.task;
+    _refreshAfterChange(p);
+    final reloaded = await _reload();
+    if (stale()) return;
+    final stillThere =
+        !reloaded ||
+        (ref
+                .read(dashboardPlanProvider)
+                .valueOrNull
+                ?.tasks
+                .any((t) => t.id == task.id) ??
+            true);
+    if (stillThere) _emit(hidden: {...state.hidden}..remove(task.id));
+    ref.read(taskActionErrorProvider.notifier).state = !reloaded
+        ? 'Couldn\'t confirm the change. "${task.title}" is shown again.'
+        : stillThere
+        ? 'Couldn\'t confirm the change. "${task.title}" is still in your '
+              'list.'
+        : 'Couldn\'t confirm the change. "${task.title}" is no longer in '
+              'your list.';
+  }
+
   void _bringBack(DashboardTask task, String reason) {
-    state = {...state}..remove(task.id);
+    _emit(hidden: {...state.hidden}..remove(task.id));
     ref.read(taskActionErrorProvider.notifier).state =
         '"${task.title}" was not deleted and is back in your list. $reason';
   }
