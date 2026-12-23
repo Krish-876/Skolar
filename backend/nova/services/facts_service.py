@@ -5,11 +5,26 @@ Read-only. Never writes, never mutates staleness/history. Mirrors the join
 Nova's reasoning pass uses at trigger time.
 """
 
-from datetime import datetime, timezone
+import logging
+import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, cast
 
 from nova.schemas.facts_snapshot import FactsSnapshot
+from nova.services.activity_facts import build_activity_facts, fetch_activity_rows
+from nova.services.local_date import student_today
+from nova.services.study_planner_service import CAPACITY_KEY, _capacity, _task_minutes, _uuid
 from supabase import Client
+
+logger = logging.getLogger(__name__)
+
+WEEK_START_KEY = "week_start_day"
+DEFAULT_WEEK_START_DAY = 7  # Sunday, like the global nova_config row and the add_task RPC
+OPEN_TASK_DAYS = 7  # today .. today + 6
+MAX_OPEN_TASKS = 20
+_MAX_TASK_TEXT = 80
+_WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WEEK_START_TEXT = re.compile(r"\+?0*([1-7])")
 
 
 def _fetch_own_profile(supabase: Client, user_id: str) -> dict:
@@ -259,6 +274,170 @@ def _fetch_topics_for_subjects(supabase: Client, user_subjects: list[dict]) -> l
     return topics
 
 
+def _same_user(row_user_id: Any, user_id: str) -> bool:
+    a, b = _uuid(row_user_id), _uuid(user_id)
+    if a is not None and b is not None:
+        return a == b
+    return row_user_id is not None and str(row_user_id) == str(user_id)
+
+
+def _fetch_nova_config(supabase: Client, user_id: str) -> list[dict]:
+    """This student's and the global ``capacity_hour_mapping`` / ``week_start_day`` rows."""
+    uid = _uuid(user_id)
+    if uid is None:
+        logger.warning("nova_config not fetched: user_id is not a uuid.")
+        return []
+    try:
+        rows = cast(
+            list[dict[str, Any]],
+            (
+                supabase.table("nova_config")
+                .select("user_id, key, value")
+                .in_("key", [CAPACITY_KEY, WEEK_START_KEY])
+                .or_(f"user_id.eq.{uid},user_id.is.null")
+                .execute()
+                .data
+            )
+            or [],
+        )
+    except Exception:
+        logger.warning("Could not fetch nova_config for Nova facts.", exc_info=True)
+        return []
+    # The backend reads with the service role, so check ownership again here.
+    return [r for r in rows if r.get("user_id") is None or _same_user(r.get("user_id"), uid)]
+
+
+def week_start_day_from_config(config: list[dict], user_id: str) -> int:
+    """``week_start_day`` (1 = Monday .. 7 = Sunday): the student's row, else the global row, else 7.
+
+    Same rule as the add_task RPC and the Dart dashboard, so "this week" here matches the
+    ``week_start`` stored on tasks: the row is chosen before its value is checked, and an
+    invalid chosen row gives 7 rather than falling through to the global row.
+    """
+    rows = [r for r in config if r.get("key") == WEEK_START_KEY]
+    own = [r for r in rows if r.get("user_id") is not None and _same_user(r.get("user_id"), user_id)]
+    glob = [r for r in rows if r.get("user_id") is None]
+    candidates = own or glob
+    if not candidates:
+        return DEFAULT_WEEK_START_DAY
+    chosen = candidates[0]
+    value = chosen.get("value")
+    if isinstance(value, bool):
+        return DEFAULT_WEEK_START_DAY
+    if isinstance(value, int) and 1 <= value <= 7:
+        return value
+    if isinstance(value, str):
+        match = _WEEK_START_TEXT.fullmatch(value)
+        if match:
+            return int(match.group(1))
+    return DEFAULT_WEEK_START_DAY
+
+
+def study_minutes_from_config(config: list[dict], user_id: str) -> dict[str, int]:
+    """``capacity_hour_mapping`` as {"mon": minutes, ..., "sun": minutes}; {} when not set."""
+    uid = _uuid(user_id)
+    minutes = _capacity(config, uid) if uid is not None else None
+    if minutes is None:
+        return {}
+    return {key: minutes[i] for i, key in enumerate(_WEEKDAY_KEYS)}
+
+
+def _short_text(value: Any) -> str:
+    return str(value or "").strip()[:_MAX_TASK_TEXT]
+
+
+def _fetch_open_tasks(supabase: Client, user_id: str, today: date) -> list[dict]:
+    """Pending tasks planned for today .. today + 6, soonest first, at most MAX_OPEN_TASKS.
+
+    Only title, subject (``tasks.topic``), planned_for, minutes and origin are kept: no ids."""
+    last_day = today + timedelta(days=OPEN_TASK_DAYS - 1)
+    try:
+        rows = cast(
+            list[dict[str, Any]],
+            (
+                supabase.table("tasks")
+                .select("user_id, status, title, topic, planned_for, timer_seconds, origin")
+                .eq("user_id", user_id)
+                .eq("status", "pending")
+                .gte("planned_for", today.isoformat())
+                .lte("planned_for", last_day.isoformat())
+                .order("planned_for")
+                .limit(MAX_OPEN_TASKS)
+                .execute()
+                .data
+            )
+            or [],
+        )
+    except Exception:
+        logger.warning("Could not fetch open tasks for Nova facts.", exc_info=True)
+        return []
+
+    kept: list[tuple[date, dict]] = []
+    for row in rows:
+        planned = _parse_day(row.get("planned_for"))
+        if (
+            planned is None
+            or not today <= planned <= last_day
+            or row.get("status") != "pending"
+            or not _same_user(row.get("user_id"), user_id)
+        ):
+            continue
+        kept.append(
+            (
+                planned,
+                {
+                    "title": _short_text(row.get("title")),
+                    "subject": _short_text(row.get("topic")),
+                    "planned_for": planned.isoformat(),
+                    "minutes": _task_minutes(row),
+                    "origin": row.get("origin"),
+                },
+            )
+        )
+    kept.sort(key=lambda item: item[0])
+    return [task for _, task in kept[:MAX_OPEN_TASKS]]
+
+
+def _parse_day(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _build_activity(supabase: Client, user_id: str, today: date, week_start_day: int) -> dict[str, Any]:
+    """build_activity_facts() over fetch_activity_rows(); {} when there is no task or focus row at all,
+    so an empty history (or a failed fetch) reads as "no activity data", not as a week of zeros."""
+    try:
+        tasks_rows, activity_rows = fetch_activity_rows(supabase, user_id, today)
+        if not tasks_rows and not activity_rows:
+            return {}
+        return build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=week_start_day)
+    except Exception:
+        logger.warning("Could not build activity facts for Nova.", exc_info=True)
+        return {}
+
+
+def _activity_fields(supabase: Client, user_id: str, today: date | None = None) -> dict[str, Any]:
+    """The activity-context fields of a snapshot: today, activity, open_tasks, study_minutes_by_weekday.
+
+    Every part fails on its own to an empty value, so chat keeps working."""
+    day = today or student_today()
+    config = _fetch_nova_config(supabase, user_id)
+    return {
+        "today": day.isoformat(),
+        "activity": _build_activity(supabase, user_id, day, week_start_day_from_config(config, user_id)),
+        "open_tasks": _fetch_open_tasks(supabase, user_id, day),
+        "study_minutes_by_weekday": study_minutes_from_config(config, user_id),
+    }
+
+
 def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
     profile = _fetch_own_profile(supabase, user_id)
     user_subjects = _fetch_user_subjects(supabase, user_id)
@@ -300,6 +479,7 @@ def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
         user_topic_weights=user_topic_weights,
         study_plans=_fetch_study_plans(supabase, user_id),
         topics=topics,
+        **_activity_fields(supabase, user_id),
     )
 
 
@@ -353,6 +533,12 @@ def fetch_partial(
 
     if "study_plans" in dirty_tables:
         patch["study_plans"] = _fetch_study_plans(supabase, user_id)
+
+    # tasks feed activity and open_tasks, activity_log feeds activity, and nova_config feeds
+    # study_minutes_by_weekday and (through week_start_day) activity. All four are rebuilt
+    # together for one "today", so they never disagree about which day it is.
+    if dirty_tables & {"tasks", "activity_log", "nova_config"}:
+        patch.update(_activity_fields(supabase, user_id))
 
     topic_sources = {"question_results", "staleness_tracker", "user_topic_weights", "topics", "user_subjects", "subjects", "custom_subjects"}
     if dirty_tables & topic_sources:

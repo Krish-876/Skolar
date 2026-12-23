@@ -41,6 +41,10 @@ _TABLE_TO_FIELDS = {
     "test_attempts": ["question_results"],  # attempt completion can flip independent of a question_results write
     "user_topic_weights": ["user_topic_weights"],
     "study_plans": ["study_plans"],
+    # Activity context: fetch_partial rebuilds all four fields together for one "today".
+    "tasks": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
+    "activity_log": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
+    "nova_config": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "users": ["full_name", "academic_year", "branch", "current_semester", "dual_branch", "study_capacity"],
 }
 
