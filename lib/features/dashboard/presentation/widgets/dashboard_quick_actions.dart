@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/add_task_sheet.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/plan_week_sheet.dart';
 
 class DashboardQuickActions extends StatelessWidget {
   /// [showDevTools] is injectable for tests; it defaults to [kDebugMode] so
@@ -38,7 +41,8 @@ class DashboardQuickActions extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         SizedBox(
-          height: 72,
+          // Grows with large text so the two lines of each card still fit.
+          height: math.max(72, 20 + MediaQuery.textScalerOf(context).scale(40)),
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -49,6 +53,13 @@ class DashboardQuickActions extends StatelessWidget {
                 subtitle: 'Plan your day',
                 icon: Icons.add_task_outlined,
                 onTap: () => showAddTaskSheet(context),
+              ),
+              const SizedBox(width: 10),
+              _ActionCard(
+                title: 'Plan my week',
+                subtitle: 'Next 7 days',
+                icon: Icons.calendar_view_week_rounded,
+                onTap: () => showPlanWeekSheet(context),
               ),
               const SizedBox(width: 10),
               const _ActionCard(

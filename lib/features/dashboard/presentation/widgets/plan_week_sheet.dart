@@ -1,0 +1,706 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/routing/app_shell.dart' show kDockInset;
+import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
+import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
+
+/// Whether the sheet is open, so a second tap cannot open another.
+final _sheetOpenProvider = StateProvider<bool>((ref) => false);
+
+/// Opens "Plan my week" and starts a preview (a dry run: nothing is saved
+/// until "Use this plan"). A second tap while the sheet is open does nothing.
+Future<void> showPlanWeekSheet(BuildContext context) async {
+  final open = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(_sheetOpenProvider.notifier);
+  if (open.state) return;
+  open.state = true;
+  try {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      builder: (_) => const PlanWeekSheet(),
+    );
+  } finally {
+    open.state = false;
+  }
+}
+
+const _title = TextStyle(
+  fontFamily: 'GoogleSans',
+  fontSize: 18,
+  fontWeight: FontWeight.w700,
+  color: AppTheme.onBackground,
+);
+const _body = TextStyle(
+  fontFamily: 'GoogleSans',
+  fontSize: 14,
+  color: AppTheme.onBackground,
+  height: 1.35,
+);
+final _muted = _body.copyWith(
+  fontSize: 12,
+  color: Colors.white.withValues(alpha: 0.6),
+);
+final _label = TextStyle(
+  fontFamily: 'GoogleSans',
+  fontSize: 11,
+  fontWeight: FontWeight.w700,
+  color: Colors.white.withValues(alpha: 0.40),
+  letterSpacing: 1.1,
+);
+
+class PlanWeekSheet extends ConsumerStatefulWidget {
+  const PlanWeekSheet({super.key});
+
+  @override
+  ConsumerState<PlanWeekSheet> createState() => _PlanWeekSheetState();
+}
+
+class _PlanWeekSheetState extends ConsumerState<PlanWeekSheet> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(weekPlanControllerProvider.notifier).preview();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(weekPlanControllerProvider);
+    final controller = ref.read(weekPlanControllerProvider.notifier);
+    // The floating nav dock is drawn over the sheet, so the sheet grows by
+    // the dock's height and keeps its content and button above it.
+    final dockClearance = kDockInset + MediaQuery.viewPaddingOf(context).bottom;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+      ),
+      child: Padding(
+        padding: EdgeInsets.only(bottom: dockClearance),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+              child: Row(
+                children: [
+                  const Expanded(child: Text('Plan my week', style: _title)),
+                  IconButton(
+                    tooltip: 'Close',
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: Colors.white54,
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: _Body(state: state, controller: controller),
+              ),
+            ),
+            _Footer(state: state, controller: controller),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Body extends StatelessWidget {
+  const _Body({required this.state, required this.controller});
+
+  final WeekPlanState state;
+  final WeekPlanController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    if (state.step == WeekPlanStep.loadingPreview) {
+      return const _Loading();
+    }
+    if (state.step == WeekPlanStep.saved && state.saved != null) {
+      return _SavedView(state: state);
+    }
+    final plan = state.preview;
+    if (plan == null) {
+      // The preview failed (or has not started).
+      if (state.error == null) return const _Loading();
+      return _ErrorNote(kind: state.error!, whileSaving: false);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (state.error != null)
+          _ErrorNote(kind: state.error!, whileSaving: state.errorWhileSaving),
+        if (state.notSaved)
+          const _Note(
+            icon: Icons.info_outline_rounded,
+            text:
+                "We couldn't save this plan, so nothing was changed. "
+                'You can keep going with the tasks you already have.',
+          ),
+        _PlanView(plan: plan),
+      ],
+    );
+  }
+}
+
+class _Loading extends StatelessWidget {
+  const _Loading();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: Column(
+        children: [
+          const CircularProgressIndicator(color: AppTheme.accentPurple),
+          const SizedBox(height: 16),
+          Text('Planning your week…', style: _muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// What a request failure means for the student, in plain words.
+String weekPlanErrorMessage(WeekPlanErrorKind kind, {required bool saving}) {
+  final nothingSaved = saving ? ' Your plan was not saved.' : '';
+  return switch (kind) {
+    WeekPlanErrorKind.offline =>
+      "You seem to be offline. Check your connection and try again.$nothingSaved",
+    WeekPlanErrorKind.timeout =>
+      saving
+          ? "This took too long, so we can't be sure your plan was saved. "
+                "Try again: it won't be saved twice."
+          : 'This is taking longer than usual. Please try again.',
+    WeekPlanErrorKind.conflict =>
+      'Your tasks changed while we were saving, so nothing was changed. '
+          'Preview again to see a plan that includes them.',
+    WeekPlanErrorKind.invalid =>
+      "We couldn't plan with your phone's date and time. Check they're "
+          'set correctly, then try again.$nothingSaved',
+    WeekPlanErrorKind.rateLimited =>
+      "You've asked for a few plans in a row. Wait a minute, then try again.$nothingSaved",
+    WeekPlanErrorKind.signedOut =>
+      'Please sign in again to plan your week.$nothingSaved',
+    WeekPlanErrorKind.server =>
+      'Something went wrong on our side. Please try again in a moment.$nothingSaved',
+    WeekPlanErrorKind.unsyncedCompletions =>
+      "Some tasks you finished haven't synced yet, so we can't plan your "
+          'week around them. Check your connection, then retry.$nothingSaved',
+  };
+}
+
+class _ErrorNote extends StatelessWidget {
+  const _ErrorNote({required this.kind, required this.whileSaving});
+
+  final WeekPlanErrorKind kind;
+  final bool whileSaving;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Note(
+      icon: switch (kind) {
+        WeekPlanErrorKind.offline => Icons.wifi_off_rounded,
+        WeekPlanErrorKind.unsyncedCompletions => Icons.cloud_off_rounded,
+        _ => Icons.error_outline_rounded,
+      },
+      text: weekPlanErrorMessage(kind, saving: whileSaving),
+      color: AppTheme.star,
+    );
+  }
+}
+
+class _Note extends StatelessWidget {
+  const _Note({required this.icon, required this.text, this.color});
+
+  final IconData icon;
+  final String text;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? AppTheme.accentPurple;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: c, size: 20),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: _body)),
+        ],
+      ),
+    );
+  }
+}
+
+String statusMessage(WeekPlanStatus status) => switch (status) {
+  WeekPlanStatus.needsHours =>
+    "Let's start with when you like to study. Add your study hours and "
+        "we'll plan your week around them.",
+  WeekPlanStatus.needsTopics =>
+    "There's nothing to plan yet because your exams don't have topics. "
+        "Add topics and we'll build your week from them.",
+  WeekPlanStatus.onTrack => "You're on track. Here's your next 7 days.",
+  WeekPlanStatus.atRisk =>
+    "It's a full week, but it fits. Staying close to this plan will keep "
+        'you on time.',
+  WeekPlanStatus.infeasible =>
+    "There's more to do than fits before some dates. This plan fits in as "
+        'much as it can.',
+};
+
+class _PlanView extends StatelessWidget {
+  const _PlanView({required this.plan});
+
+  final WeekPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final upToDate =
+        plan.status != WeekPlanStatus.needsHours && plan.changes.isEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(statusMessage(plan.status), style: _body),
+        for (final e in plan.behindWeeks.entries)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(behindMessage(e.key, e.value), style: _body),
+          ),
+        if (plan.status == WeekPlanStatus.needsHours) ...[
+          const SizedBox(height: 12),
+          const _LinkButton(
+            label: 'Set study hours',
+            icon: Icons.edit_calendar_rounded,
+            route: AppRoutes.studyHours,
+          ),
+        ],
+        if (plan.examsWithoutTopics.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _ExamsWithoutTopics(exams: plan.examsWithoutTopics),
+        ],
+        if (plan.status == WeekPlanStatus.infeasible) ...[
+          const SizedBox(height: 16),
+          _Options(options: plan.options),
+        ],
+        if (plan.status != WeekPlanStatus.needsHours) ...[
+          const SizedBox(height: 16),
+          if (upToDate)
+            const _Note(
+              icon: Icons.check_circle_outline_rounded,
+              text: 'Your week is already up to date. Nothing needs to change.',
+            )
+          else
+            _ChangeSummary(changes: plan.changes, saved: false),
+          if (plan.hasTasks) _Days(plan: plan),
+        ],
+      ],
+    );
+  }
+}
+
+String behindMessage(String track, int weeks) =>
+    'We moved your $track plan by $weeks ${weeks == 1 ? 'week' : 'weeks'}.';
+
+class _LinkButton extends StatelessWidget {
+  const _LinkButton({
+    required this.label,
+    required this.icon,
+    required this.route,
+  });
+
+  final String label;
+  final IconData icon;
+  final String route;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: TextButton.icon(
+        style: TextButton.styleFrom(foregroundColor: AppTheme.accentPurple),
+        icon: Icon(icon, size: 18),
+        label: Text(label),
+        onPressed: () {
+          final router = GoRouter.of(context);
+          Navigator.of(context).pop();
+          router.push(route);
+        },
+      ),
+    );
+  }
+}
+
+const _examNames = {
+  'quiz1': 'Quiz 1',
+  'midsem': 'Midsem',
+  'quiz2': 'Quiz 2',
+  'compre': 'Compre',
+};
+
+class _ExamsWithoutTopics extends StatelessWidget {
+  const _ExamsWithoutTopics({required this.exams});
+
+  final List<ExamWithoutTopics> exams;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('EXAMS WITHOUT TOPICS', style: _label),
+        const SizedBox(height: 6),
+        for (final e in exams)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Text(
+              '${e.subject} · ${_examNames[e.examType] ?? e.examType}'
+              '${_dateOrEmpty(e.examDate)}',
+              style: _body,
+            ),
+          ),
+        const SizedBox(height: 4),
+        const _LinkButton(
+          label: 'Add topics in Subjects',
+          icon: Icons.menu_book_outlined,
+          route: AppRoutes.subjects,
+        ),
+      ],
+    );
+  }
+
+  static String _dateOrEmpty(String iso) {
+    final d = DateTime.tryParse(iso);
+    return d == null ? '' : ' on ${DateFormat('d MMM').format(d)}';
+  }
+}
+
+class _Options extends StatelessWidget {
+  const _Options({required this.options});
+
+  final List<PlanOption> options;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('WHAT WOULD HELP', style: _label),
+        const SizedBox(height: 6),
+        for (final o in options)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('• ${optionText(o)}', style: _body),
+                if (o is MoreMinutesOption)
+                  const _LinkButton(
+                    label: 'Change study hours',
+                    icon: Icons.edit_calendar_rounded,
+                    route: AppRoutes.studyHours,
+                  ),
+              ],
+            ),
+          ),
+        Text(
+          options.isEmpty
+              ? 'Nothing has been changed.'
+              : 'These are only ideas. Nothing changes unless you change it.',
+          style: _muted,
+        ),
+      ],
+    );
+  }
+}
+
+String optionText(PlanOption o) => switch (o) {
+  MoreMinutesOption(:final extraMinutesPerDay) =>
+    'More minutes: about $extraMinutesPerDay more minutes on each study day '
+        'would make it fit.',
+  SkipOptionalOption(:final topics) =>
+    'Leave out optional topics: ${topics.join(', ')}.',
+  MoveDateOption(:final days, :final topics) =>
+    'Give ${topics.join(', ')} ${days == 1 ? '1 more day' : '$days more days'}.',
+};
+
+/// "What changes" in short lines; only the kinds that happen.
+List<String> changeLines(WeekPlanChanges c, {required bool saved}) {
+  String n(int count, String one, String many) =>
+      '$count ${count == 1 ? one : many}';
+  return [
+    if (c.added.isNotEmpty)
+      '${n(c.added.length, 'new task', 'new tasks')} added',
+    if (c.moved.isNotEmpty)
+      '${n(c.moved.length, 'task', 'tasks')} moved to another day',
+    if (c.updated.isNotEmpty)
+      '${n(c.updated.length, 'task', 'tasks')} adjusted',
+    if (c.dropped.isNotEmpty) '${n(c.dropped.length, 'task', 'tasks')} removed',
+    if (c.missed.isNotEmpty)
+      '${n(c.missed.length, 'older task', 'older tasks')} cleared from past days',
+    if (saved && c.skipped.isNotEmpty)
+      '${n(c.skipped.length, 'task', 'tasks')} you finished while saving kept as done',
+  ];
+}
+
+class _ChangeSummary extends StatelessWidget {
+  const _ChangeSummary({required this.changes, required this.saved});
+
+  final WeekPlanChanges changes;
+  final bool saved;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = changeLines(changes, saved: saved);
+    if (lines.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(saved ? 'WHAT CHANGED' : 'WHAT CHANGES', style: _label),
+          const SizedBox(height: 6),
+          for (final l in lines)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text('• $l', style: _body),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Days extends StatelessWidget {
+  const _Days({required this.plan});
+
+  final WeekPlan plan;
+
+  String _dayLabel(String iso) {
+    final d = DateTime.tryParse(iso);
+    final today = DateTime.tryParse(plan.today);
+    if (d == null) return iso;
+    final pretty = DateFormat('EEE d MMM').format(d);
+    if (today == null) return pretty;
+    final diff = d.difference(today).inDays;
+    if (diff == 0) return 'Today · $pretty';
+    if (diff == 1) return 'Tomorrow · $pretty';
+    return pretty;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final entry in plan.days.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 6),
+            child: Text(_dayLabel(entry.key).toUpperCase(), style: _label),
+          ),
+          if (entry.value.isEmpty)
+            Text('Nothing planned', style: _muted)
+          else
+            for (final t in entry.value) _TaskRow(task: t),
+        ],
+      ],
+    );
+  }
+}
+
+String minutesLabel(int minutes) {
+  if (minutes < 60) return '$minutes min';
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  return m == 0 ? '$h h' : '$h h $m min';
+}
+
+class _TaskRow extends StatelessWidget {
+  const _TaskRow({required this.task});
+
+  final WeekPlanTask task;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                task.title,
+                style: _body.copyWith(fontWeight: FontWeight.w600),
+              ),
+              Text(minutesLabel(task.minutes), style: _muted),
+              if (task.isStudents)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.accentPurple.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(AppTheme.radiusMd),
+                  ),
+                  child: Text(
+                    'Your task',
+                    style: _muted.copyWith(color: AppTheme.accentPurple),
+                  ),
+                ),
+            ],
+          ),
+          if (task.reason.isNotEmpty && !task.isStudents) ...[
+            const SizedBox(height: 2),
+            Text(task.reason, style: _muted),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SavedView extends StatelessWidget {
+  const _SavedView({required this.state});
+
+  final WeekPlanState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = state.saved!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _Note(
+          icon: Icons.check_circle_outline_rounded,
+          text: 'Your week is saved. Your tasks for today are updated.',
+        ),
+        if (state.savedDiffers)
+          const _Note(
+            icon: Icons.info_outline_rounded,
+            text:
+                'A few things changed while saving, so this is the plan '
+                'that was saved.',
+          ),
+        _ChangeSummary(changes: saved.changes, saved: true),
+        if (saved.hasTasks) _Days(plan: saved),
+      ],
+    );
+  }
+}
+
+class _Footer extends StatelessWidget {
+  const _Footer({required this.state, required this.controller});
+
+  final WeekPlanState state;
+  final WeekPlanController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final buttons = <Widget>[];
+    final conflict = state.error == WeekPlanErrorKind.conflict;
+    if (state.step == WeekPlanStep.saved) {
+      buttons.add(
+        _Primary(label: 'Done', onPressed: () => Navigator.of(context).pop()),
+      );
+    } else if (conflict) {
+      buttons.add(
+        _Primary(label: 'Preview again', onPressed: controller.preview),
+      );
+    } else if (state.error != null) {
+      buttons.add(
+        _Primary(
+          label: state.error == WeekPlanErrorKind.unsyncedCompletions
+              ? 'Retry'
+              : 'Try again',
+          onPressed: controller.retry,
+        ),
+      );
+    } else if (state.canSave || state.step == WeekPlanStep.saving) {
+      buttons.add(
+        _Primary(
+          label: 'Use this plan',
+          busy: state.step == WeekPlanStep.saving,
+          onPressed: controller.save,
+        ),
+      );
+    }
+    if (buttons.isEmpty) return const SizedBox(height: 12);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+      child: Column(mainAxisSize: MainAxisSize.min, children: buttons),
+    );
+  }
+}
+
+class _Primary extends StatelessWidget {
+  const _Primary({
+    required this.label,
+    required this.onPressed,
+    this.busy = false,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          backgroundColor: AppTheme.primary,
+          foregroundColor: AppTheme.onPrimary,
+          minimumSize: const Size.fromHeight(48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          ),
+        ),
+        onPressed: busy ? null : onPressed,
+        child: busy
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppTheme.onPrimary,
+                ),
+              )
+            : Text(label, textAlign: TextAlign.center),
+      ),
+    );
+  }
+}

@@ -18,7 +18,15 @@ class DailyCompletion {
   /// are preserved: any session > 0 counts as an active day.
   final int sessionCount;
 
-  const DailyCompletion({required this.date, required this.sessionCount});
+  /// Focus seconds that met the counting threshold on this day (the
+  /// "productive time" the weekly analysis charts).
+  final int focusSeconds;
+
+  const DailyCompletion({
+    required this.date,
+    required this.sessionCount,
+    this.focusSeconds = 0,
+  });
 
   /// A day counts toward the streak if at least one session was logged.
   bool get isActiveDay => sessionCount > 0;
@@ -54,6 +62,9 @@ class ProgressStats {
   /// Days in the current streak, worked out by the data layer.
   final int currentStreak;
 
+  /// First day of the current configured week (local midnight), when known.
+  final DateTime? weekStart;
+
   const ProgressStats({
     required this.currentStreak,
     required this.tasksCompletedThisWeek,
@@ -62,6 +73,7 @@ class ProgressStats {
     required this.focusSecondsThisWeek,
     required this.focusSecondsToday,
     required this.dailyCompletions,
+    this.weekStart,
   });
 
   double get weeklyCompletionRatio => tasksPlannedThisWeek == 0
@@ -83,12 +95,22 @@ class DashboardTask {
   final Duration timerDuration;
   final bool completed;
 
+  /// True when Nova's planner made this task (`tasks.origin = 'nova'`).
+  final bool fromNova;
+
+  /// The study topic this task works on, if any, and its name.
+  final String? studyTopicId;
+  final String? studyTopicName;
+
   const DashboardTask({
     required this.id,
     required this.title,
     required this.subject,
     required this.timerDuration,
     this.completed = false,
+    this.fromNova = false,
+    this.studyTopicId,
+    this.studyTopicName,
   });
 
   DashboardTask copyWith({bool? completed}) => DashboardTask(
@@ -97,6 +119,9 @@ class DashboardTask {
     subject: subject,
     timerDuration: timerDuration,
     completed: completed ?? this.completed,
+    fromNova: fromNova,
+    studyTopicId: studyTopicId,
+    studyTopicName: studyTopicName,
   );
 }
 
@@ -111,25 +136,6 @@ class DashboardPlan {
 
   List<DashboardTask> get remainingTasks =>
       tasks.where((t) => !t.completed).toList(growable: false);
-}
-
-/// One axis of the all-round development radar. The axis list itself is
-/// data (later: the student's declared career units), never hardcoded in
-/// the chart widget.
-class DevelopmentAxis {
-  final String label;
-
-  /// 0..1 scale.
-  final double startOfSemester;
-
-  /// 0..1 scale.
-  final double now;
-
-  const DevelopmentAxis({
-    required this.label,
-    required this.startOfSemester,
-    required this.now,
-  });
 }
 
 /// A subject the student can attach a new task to (`user_subjects.id`).

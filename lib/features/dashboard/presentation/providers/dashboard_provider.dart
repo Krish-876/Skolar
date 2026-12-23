@@ -75,22 +75,9 @@ final _addTaskProvider = Provider(
 final _getUserSubjectsProvider = Provider(
   (ref) => GetUserSubjects(ref.read(dashboardRepositoryProvider)),
 );
-final _getDevelopmentAxesProvider = Provider(
-  (ref) => GetDevelopmentAxes(ref.read(dashboardRepositoryProvider)),
-);
 
 final progressStatsProvider = FutureProvider<ProgressStats>((ref) async {
   final result = await ref.read(_getProgressStatsProvider)(const NoParams());
-  return result.fold(
-    (failure) => throw Exception(failure.message),
-    (data) => data,
-  );
-});
-
-final developmentAxesProvider = FutureProvider<List<DevelopmentAxis>>((
-  ref,
-) async {
-  final result = await ref.read(_getDevelopmentAxesProvider)(const NoParams());
   return result.fold(
     (failure) => throw Exception(failure.message),
     (data) => data,
@@ -110,14 +97,6 @@ final userSubjectOptionsProvider =
 final streakViewModeProvider = StateProvider<StreakViewMode>(
   (ref) => StreakViewMode.week,
 );
-
-/// Whether the "All-Round Development" card's per-axis breakdown is expanded
-/// (see `AllRoundDevelopmentCard`). Shared via a provider rather than local
-/// widget state so `ExpandableProgressCard`, elsewhere in the tree, can
-/// `ref.listen` to this toggle and re-measure its anchor across the
-/// AnimatedSize resize it drives — the same reason `streakViewModeProvider`
-/// above is a provider and not local state to the heatmap.
-final developmentDetailsOpenProvider = StateProvider<bool>((ref) => false);
 
 final debugTaskSectionStateProvider = StateProvider<DebugTaskSectionState>(
   (ref) => DebugTaskSectionState.real,

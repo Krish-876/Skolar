@@ -8,14 +8,22 @@ class DashboardSectionHeader extends ConsumerWidget {
   final bool showRefresh;
 
   /// Overrides the default search/refresh icon row entirely when set — e.g.
-  /// a "See Details" button for the radar section.
+  /// the metric picker on the weekly analysis card.
   final Widget? trailing;
+
+  /// Title size; null keeps the theme's `titleMedium` size.
+  final double? titleFontSize;
+
+  /// Title weight; null keeps the theme's `titleMedium` weight.
+  final FontWeight? titleFontWeight;
 
   const DashboardSectionHeader({
     super.key,
     required this.title,
     this.showRefresh = false,
     this.trailing,
+    this.titleFontSize,
+    this.titleFontWeight,
   });
 
   @override
@@ -33,6 +41,8 @@ class DashboardSectionHeader extends ConsumerWidget {
               style: Theme.of(context).textTheme.titleMedium?.copyWith(
                 fontFamily: 'GoogleSans',
                 color: AppTheme.textPrimary,
+                fontSize: titleFontSize,
+                fontWeight: titleFontWeight,
               ),
             ),
           ),

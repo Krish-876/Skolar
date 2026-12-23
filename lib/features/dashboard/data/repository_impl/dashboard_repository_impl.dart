@@ -112,14 +112,4 @@ class DashboardRepositoryImpl implements DashboardRepository {
       return Left(ServerFailure());
     }
   }
-
-  @override
-  Future<Either<Failure, List<DevelopmentAxis>>> getDevelopmentAxes() async {
-    try {
-      final dtos = await dataSource.getDevelopmentAxes();
-      return Right(dtos.map((d) => d.toEntity()).toList());
-    } catch (e) {
-      return Left(ServerFailure());
-    }
-  }
 }

@@ -1,0 +1,170 @@
+/// The weekly study plan from `POST /study-plan/{user_id}/week`.
+///
+/// Pure Dart: what the server proposes (dry run) or saved, in the shape the
+/// UI needs. Parsing lives in `week_plan_dto.dart`.
+library;
+
+enum WeekPlanStatus { needsHours, needsTopics, onTrack, atRisk, infeasible }
+
+class WeekPlanTask {
+  final String id;
+
+  /// ISO yyyy-MM-dd, the student's local date.
+  final String day;
+  final String title;
+  final String? subject;
+  final String? studyTopicId;
+  final int minutes;
+  final bool fixed;
+
+  /// True for the student's own task (`source == "student"`): the planner
+  /// plans around it and never moves it.
+  final bool isStudents;
+  final String reason;
+
+  const WeekPlanTask({
+    required this.id,
+    required this.day,
+    required this.title,
+    required this.minutes,
+    required this.fixed,
+    required this.isStudents,
+    required this.reason,
+    this.subject,
+    this.studyTopicId,
+  });
+
+  /// Whether two tasks would look different to the student.
+  bool sameAs(WeekPlanTask o) =>
+      id == o.id &&
+      day == o.day &&
+      title == o.title &&
+      minutes == o.minutes &&
+      isStudents == o.isStudents;
+}
+
+class WeekPlanMove {
+  final String id;
+  final String from;
+  final String to;
+  const WeekPlanMove({required this.id, required this.from, required this.to});
+}
+
+class WeekPlanChanges {
+  final List<String> added;
+  final List<WeekPlanMove> moved;
+  final List<String> updated;
+  final List<String> dropped;
+  final List<String> missed;
+
+  /// Tasks the student finished while the plan was being saved.
+  final List<String> skipped;
+  final int unchanged;
+
+  const WeekPlanChanges({
+    this.added = const [],
+    this.moved = const [],
+    this.updated = const [],
+    this.dropped = const [],
+    this.missed = const [],
+    this.skipped = const [],
+    this.unchanged = 0,
+  });
+
+  /// Whether saving would write anything. `skipped` and `unchanged` are not
+  /// changes the student asked for.
+  bool get isEmpty =>
+      added.isEmpty &&
+      moved.isEmpty &&
+      updated.isEmpty &&
+      dropped.isEmpty &&
+      missed.isEmpty;
+}
+
+class ExamWithoutTopics {
+  final String subject;
+
+  /// `quiz1`, `midsem`, `quiz2` or `compre`.
+  final String examType;
+
+  /// ISO yyyy-MM-dd.
+  final String examDate;
+
+  const ExamWithoutTopics({
+    required this.subject,
+    required this.examType,
+    required this.examDate,
+  });
+}
+
+/// One computed way out of an infeasible plan. Shown as information only.
+sealed class PlanOption {
+  const PlanOption();
+}
+
+class MoreMinutesOption extends PlanOption {
+  final int extraMinutesPerDay;
+  const MoreMinutesOption(this.extraMinutesPerDay);
+}
+
+class SkipOptionalOption extends PlanOption {
+  final List<String> topics;
+  const SkipOptionalOption(this.topics);
+}
+
+class MoveDateOption extends PlanOption {
+  final int days;
+  final List<String> topics;
+  const MoveDateOption({required this.days, required this.topics});
+}
+
+class WeekPlan {
+  final WeekPlanStatus status;
+
+  /// ISO yyyy-MM-dd: the first and last day of the plan.
+  final String today;
+  final String until;
+
+  /// Day (ISO yyyy-MM-dd) to its tasks, in date order.
+  final Map<String, List<WeekPlanTask>> days;
+  final WeekPlanChanges changes;
+  final List<ExamWithoutTopics> examsWithoutTopics;
+
+  /// Track name to whole weeks behind; only tracks that are behind.
+  final Map<String, int> behindWeeks;
+  final List<PlanOption> options;
+  final int minutesShort;
+  final bool saved;
+  final bool dryRun;
+
+  const WeekPlan({
+    required this.status,
+    required this.today,
+    required this.until,
+    required this.days,
+    required this.changes,
+    this.examsWithoutTopics = const [],
+    this.behindWeeks = const {},
+    this.options = const [],
+    this.minutesShort = 0,
+    this.saved = false,
+    this.dryRun = true,
+  });
+
+  bool get hasTasks => days.values.any((d) => d.isNotEmpty);
+
+  /// Whether [other] shows the student the same week: same days, and on each
+  /// day the same tasks in the same order with the same minutes.
+  bool sameTasksAs(WeekPlan other) {
+    final keys = {...days.keys, ...other.days.keys};
+    for (final k in keys) {
+      final a = days[k] ?? const [];
+      final b = other.days[k] ?? const [];
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!a[i].sameAs(b[i])) return false;
+      }
+    }
+    return true;
+  }
+}

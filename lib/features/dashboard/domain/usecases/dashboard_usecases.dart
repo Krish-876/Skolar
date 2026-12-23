@@ -97,12 +97,3 @@ class GetUserSubjects implements UseCase<List<SubjectOption>, NoParams> {
   Future<Either<Failure, List<SubjectOption>>> call(NoParams params) =>
       repository.getUserSubjects();
 }
-
-class GetDevelopmentAxes implements UseCase<List<DevelopmentAxis>, NoParams> {
-  final DashboardRepository repository;
-  const GetDevelopmentAxes(this.repository);
-
-  @override
-  Future<Either<Failure, List<DevelopmentAxis>>> call(NoParams params) =>
-      repository.getDevelopmentAxes();
-}
