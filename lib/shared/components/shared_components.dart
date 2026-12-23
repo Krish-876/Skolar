@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 
 /// Reusable shared components
@@ -16,13 +17,7 @@ class LoadingButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ElevatedButton(
     onPressed: isLoading ? null : onPressed,
-    child: isLoading
-        ? const SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        : Text(label),
+    child: isLoading ? const AppLoader(size: 20) : Text(label),
   );
 }
 

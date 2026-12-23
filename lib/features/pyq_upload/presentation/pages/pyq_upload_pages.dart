@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -624,14 +625,7 @@ class _SubjectDropdown extends StatelessWidget {
           children: [
             const Icon(Icons.book_outlined, color: _textSec, size: 16),
             const SizedBox(width: 10),
-            const SizedBox(
-              width: 14,
-              height: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.5,
-                color: Colors.white,
-              ),
-            ),
+            const AppLoader(size: 14),
             const SizedBox(width: 10),
             Text(
               'Loading subjects…',
@@ -1188,14 +1182,7 @@ class _FileCardState extends State<_FileCard>
                         Row(
                           children: [
                             if (isUploading)
-                              const SizedBox(
-                                width: 10,
-                                height: 10,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.5,
-                                  color: Colors.white,
-                                ),
-                              )
+                              const AppLoader(size: 10)
                             else
                               Icon(_statusIcon, color: sc, size: 12),
                             const SizedBox(width: 5),
@@ -1305,14 +1292,7 @@ class _UploadButton extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (disabled)
-              const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
+              const AppLoader(size: 18)
             else
               const Icon(
                 Icons.cloud_upload_rounded,

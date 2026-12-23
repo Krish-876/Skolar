@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
@@ -267,17 +268,7 @@ class _SignInFormState extends ConsumerState<SignInForm>
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 250),
                 child: _isLoading
-                    ? const SizedBox(
-                        key: ValueKey('loader'),
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            AppTheme.onPrimary,
-                          ),
-                        ),
-                      )
+                    ? const AppLoader(key: ValueKey('loader'), size: 20)
                     : const Text(
                         key: ValueKey('label'),
                         'Sign In',

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/study_setup/data/datasources/upcoming_events_cache.dart';
@@ -278,7 +279,7 @@ void main() {
       final s = FakeServer();
       final gate = await reopenSlow(tester, s);
       expect(find.text('in 10 days'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(AppLoader), findsNothing);
       expect(find.textContaining("Couldn't refresh"), findsNothing);
 
       s.examRows = [_exam('2026-03-22')];
@@ -435,7 +436,7 @@ void main() {
     final gate = Completer<void>();
     await _pump(tester, FakeServer()..gate = gate.future, settle: false);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(AppLoader), findsOneWidget);
     expect(find.text('Set exam dates'), findsNothing);
     gate.complete();
     await tester.pumpAndSettle();

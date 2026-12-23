@@ -1,6 +1,8 @@
 import 'package:avatar_maker/avatar_maker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:vector_graphics/vector_graphics_compat.dart'
+    show RenderingStrategy;
 
 /// Aspect ratio (height / width) of the avatar_maker package's composited
 /// SVG canvas (`AvatarService.drawSVG` always emits `width="264px"
@@ -68,7 +70,13 @@ class FramedAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = this.controller;
     if (controller == null) {
-      return _frame(context, svgString!);
+      // A saved avatar never changes, so draw it once as an image. Drawn as
+      // vectors, its masks and translucent layers cost several offscreen
+      // passes on every frame it's on screen, which made scrolling past the
+      // dashboard header jerk.
+      return RepaintBoundary(
+        child: _frame(context, svgString!, rasterize: true),
+      );
     }
     return ListenableBuilder(
       listenable: controller,
@@ -91,6 +99,7 @@ class FramedAvatar extends StatelessWidget {
   Widget _frame(
     BuildContext context,
     String svgString, {
+    bool rasterize = false,
     CosmeticPropertyItem? background,
     CosmeticPropertyItem? effect,
     CosmeticPropertyItem? effectColor,
@@ -133,6 +142,9 @@ class FramedAvatar extends StatelessWidget {
                     width: artWidth,
                     height: artHeight,
                     fit: BoxFit.fill,
+                    renderingStrategy: rasterize
+                        ? RenderingStrategy.raster
+                        : RenderingStrategy.picture,
                   ),
               ],
             ),

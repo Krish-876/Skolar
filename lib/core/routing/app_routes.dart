@@ -1,5 +1,6 @@
 import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/widgets/error_view.dart';
+import 'package:Skolar/features/support/presentation/support_us_page.dart';
 import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.dart';
 import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.dart';
 import 'package:Skolar/features/subjects/domain/entities/subject_entity.dart';
@@ -25,7 +26,6 @@ import 'package:Skolar/features/pyq_upload/presentation/pages/pyq_upload_pages.d
 import 'package:Skolar/features/colleges/presentation/pages/colleges_pages.dart';
 import 'package:Skolar/features/analytics/presentation/pages/analytics_pages.dart';
 import 'package:Skolar/features/splash%20screen/splash_screen.dart';
-import 'package:Skolar/core/loading/test_page.dart';
 
 import 'package:Skolar/features/profile/presentation/pages/profile_page.dart';
 import 'package:Skolar/features/nova_chat/presentation/pages/nova_chat_page.dart';
@@ -86,11 +86,11 @@ class AppRoutes {
   static const String syllabus = '/syllabus';
   static const String subjects = '/subjects';
   static const String myTopics = '/subjects/topics';
-  static const String test = '/test';
   static const String knowledgeTree = '/knowledge-tree';
   static const String novaChat = '/nova-chat';
   static const String mathGame = '/math-game';
   static const String studyHours = '/study-hours';
+  static const String supportUs = '/support-us';
 
   /// Debug-only (registered only when kDebugMode is true).
   static const String animationPlayground = '/dev/animation-playground';
@@ -228,6 +228,10 @@ final goRouterProvider = GoRouter(
       },
     ),
     GoRoute(path: AppRoutes.mathGame, builder: (_, _) => const MathGamePage()),
+    GoRoute(
+      path: AppRoutes.supportUs,
+      builder: (_, _) => const SupportUsPage(),
+    ),
     GoRoute(path: AppRoutes.subjects, builder: (_, _) => const SubjectsPage()),
     GoRoute(
       path: AppRoutes.myTopics,
@@ -279,7 +283,6 @@ final goRouterProvider = GoRouter(
     ),
     GoRoute(path: AppRoutes.colleges, builder: (_, _) => const CollegesPage()),
     GoRoute(path: AppRoutes.syllabus, builder: (_, _) => const SplashScreen()),
-    GoRoute(path: AppRoutes.test, builder: (_, _) => const TestLoadingPage()),
   ],
 );
 
@@ -303,7 +306,6 @@ class _DevMenu extends StatelessWidget {
     ('Syllabus', AppRoutes.syllabus),
     ('Feed', AppRoutes.feed),
     ('Focus Session', AppRoutes.focusSession),
-    ('Loading Screen', AppRoutes.test),
     ('Knowledge Tree', AppRoutes.knowledgeTree),
   ];
 

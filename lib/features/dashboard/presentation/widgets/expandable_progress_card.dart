@@ -1,4 +1,5 @@
-import 'dart:ui' show ImageFilter, lerpDouble;
+import 'package:Skolar/core/widgets/app_loader.dart';
+import 'dart:ui' show lerpDouble;
 
 import 'package:dotlottie_loader/dotlottie_loader.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -106,9 +107,7 @@ class ClosedProgressCard extends ConsumerWidget {
               ],
             ),
           ),
-          loading: () => const Center(
-            child: CircularProgressIndicator(color: AppTheme.accent),
-          ),
+          loading: () => const Center(child: AppLoader(size: 48)),
           error: (_, _) => const Center(
             child: Icon(Icons.error_outline, color: AppTheme.error),
           ),
@@ -132,11 +131,14 @@ class ClosedProgressCard extends ConsumerWidget {
             ),
       },
       // Hidden, not removed, while the overlay stands in for it: removing it
-      // would end the drag that is opening the overlay.
+      // would end the drag that is opening the overlay. Its flame is paused
+      // meanwhile; the overlay's flame is the one on screen.
       child: ValueListenableBuilder<double>(
         valueListenable: expansionProgress,
-        builder: (context, progress, child) =>
-            Opacity(opacity: progress == 0 ? 1 : 0, child: child),
+        builder: (context, progress, child) => TickerMode(
+          enabled: progress == 0,
+          child: Opacity(opacity: progress == 0 ? 1 : 0, child: child),
+        ),
         child: GlassCard(borderRadius: 20, enableBlur: false, child: content),
       ),
     );
@@ -247,8 +249,8 @@ class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   final _expandedStreakAnchorKey = GlobalKey();
   final _expandedHoursAnchorKey = GlobalKey();
 
-  // The surface is re-parented whenever the collapsed blur is added or removed;
-  // this keeps the flame playing instead of reloading each time.
+  // Keeps the flame's state when the layers before it in the surface's Stack
+  // come and go, instead of making it a new artboard each time.
   final _streakFlameKey = GlobalKey();
 
   @override
@@ -562,7 +564,13 @@ class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
                     ? (d) => _onDragUpdate(d, screenSize.height)
                     : null,
                 onVerticalDragEnd: _controller.value < 1.0 ? _onDragEnd : null,
-                child: child,
+                // Kept built while closed, so opening has no first-frame
+                // delay, but nothing in it animates until it opens. This also
+                // stops its Rive flame, which reads TickerMode itself.
+                child: TickerMode(
+                  enabled: _controller.value > 0,
+                  child: child!,
+                ),
               ),
             ),
           ),
@@ -652,13 +660,8 @@ class _CardSurface extends ConsumerWidget {
         ? AppTheme.white.withValues(alpha: 0.03)
         : AppTheme.pureBlack;
 
-    // `BackdropFilter` forces a compositing saveLayer every frame it's in
-    // the tree, even with a 0-sigma filter — this widget rebuilds on every
-    // tick of the expand/collapse drag (see `AnimatedBuilder` above), so
-    // leaving it in unconditionally paid that cost on every one of those
-    // frames for a blur nobody sees outside the static, collapsed state.
-    // Only mounting it when `isStatic` skips that layer entirely everywhere
-    // else — dragging, mid-transition, fully expanded.
+    // No blur: at rest the overlay is offstage (the closed card in the page
+    // shows instead), and in motion this surface is opaque black.
     final surfaceContent = Container(
       decoration: BoxDecoration(
         color: glassColor,
@@ -875,9 +878,7 @@ class _CardSurface extends ConsumerWidget {
               ),
           ],
         ),
-        loading: () => const Center(
-          child: CircularProgressIndicator(color: AppTheme.accent),
-        ),
+        loading: () => const Center(child: AppLoader(size: 48)),
         error: (_, _) => const Center(
           child: Icon(Icons.error_outline, color: AppTheme.error),
         ),
@@ -892,12 +893,7 @@ class _CardSurface extends ConsumerWidget {
           borderRadius: BorderRadius.circular(cornerRadius),
         ),
         clipBehavior: Clip.antiAlias,
-        child: isStatic
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-                child: surfaceContent,
-              )
-            : surfaceContent,
+        child: surfaceContent,
       ),
     );
   }
@@ -1242,6 +1238,8 @@ class _ExpandedContentState extends State<_ExpandedContent> {
                       // containers.
                       child: GlassCard(
                         borderRadius: 20,
+                        // On the surface's opaque black: a blur shows nothing.
+                        enableBlur: false,
                         child: Padding(
                           padding: const EdgeInsets.all(20),
                           child: Column(
@@ -1338,7 +1336,7 @@ class _TodaysTasks extends ConsumerWidget {
       loading: () => const Center(
         child: Padding(
           padding: EdgeInsets.symmetric(vertical: 24),
-          child: CircularProgressIndicator(color: AppTheme.accent),
+          child: AppLoader(size: 48),
         ),
       ),
       error: (_, _) => const SizedBox.shrink(),

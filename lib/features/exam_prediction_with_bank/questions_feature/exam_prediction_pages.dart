@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_provider.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_widgets.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 
 class ExamPredictionPage extends ConsumerStatefulWidget {
   const ExamPredictionPage({super.key});
@@ -402,7 +403,7 @@ class _QuestionBankTabState extends ConsumerState<_QuestionBankTab> {
         // Question list
         Expanded(
           child: questionsAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
+            loading: () => const FullPageLoader(),
             error: (e, _) => Center(child: ErrorCard(message: e.toString())),
             data: (response) {
               if (response == null || response.questions.isEmpty) {

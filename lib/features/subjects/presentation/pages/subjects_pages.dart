@@ -1,3 +1,4 @@
+import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/core/widgets/frame_sequence_player.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -12,15 +13,16 @@ import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.d
     show MyTopicsLine;
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 
-class SubjectsPage extends StatefulWidget {
+class SubjectsPage extends ConsumerStatefulWidget {
   const SubjectsPage({super.key});
 
   @override
-  State<SubjectsPage> createState() => _SubjectsPageState();
+  ConsumerState<SubjectsPage> createState() => _SubjectsPageState();
 }
 
-class _SubjectsPageState extends State<SubjectsPage> {
+class _SubjectsPageState extends ConsumerState<SubjectsPage> {
   bool _showSuccess = false;
 
   void _onNext() {
@@ -71,6 +73,10 @@ class _SubjectsPageState extends State<SubjectsPage> {
         ),
       );
     }
+
+    // Until the subjects arrive, only the loading animation: the title and
+    // the Done/Continue button come with the page.
+    if (ref.watch(subjectsProvider).isFirstLoad) return const LoadingScreen();
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -242,9 +248,7 @@ class _SubjectsPageContentState extends ConsumerState<SubjectsPageContent> {
     });
 
     return asyncState.when(
-      loading: () => const Center(
-        child: CircularProgressIndicator(color: Color(0xFF8C38E5)),
-      ),
+      loading: () => const FullPageLoader(),
       error: (e, _) => Center(
         child: Text(
           'Something went wrong.\n$e',

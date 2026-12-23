@@ -89,6 +89,13 @@ class DashboardQuickActions extends StatelessWidget {
                 icon: Icons.menu_book_outlined,
                 route: AppRoutes.subjects,
               ),
+              SizedBox(width: 10),
+              _ActionCard(
+                title: 'Support us',
+                subtitle: 'Star us on GitHub',
+                icon: Icons.favorite_border_rounded,
+                route: AppRoutes.supportUs,
+              ),
               if (showDevTools) ...[
                 const SizedBox(width: 10),
                 const _ActionCard(

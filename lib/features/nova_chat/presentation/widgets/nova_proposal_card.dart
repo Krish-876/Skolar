@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/features/nova_chat/domain/entities/proposal_entity.dart';
@@ -242,14 +243,7 @@ class _PrimaryButton extends StatelessWidget {
                 ],
         ),
         child: isLoading
-            ? const SizedBox(
-                height: 14,
-                width: 14,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
+            ? const AppLoader(size: 14)
             : Text(
                 label,
                 style: GoogleFonts.googleSans(

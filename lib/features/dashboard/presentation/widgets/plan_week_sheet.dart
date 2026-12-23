@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -168,7 +169,7 @@ class _Loading extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 32),
       child: Column(
         children: [
-          const CircularProgressIndicator(color: AppTheme.accentPurple),
+          const AppLoader(size: 48),
           const SizedBox(height: 16),
           Text('Planning your week…', style: _muted),
         ],
@@ -691,14 +692,7 @@ class _Primary extends StatelessWidget {
         ),
         onPressed: busy ? null : onPressed,
         child: busy
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: AppTheme.onPrimary,
-                ),
-              )
+            ? const AppLoader(size: 20)
             : Text(label, textAlign: TextAlign.center),
       ),
     );

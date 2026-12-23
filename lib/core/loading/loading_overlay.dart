@@ -1,42 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:gif/gif.dart';
+
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'loading_provider.dart';
 
-class LoadingOverlay extends ConsumerStatefulWidget {
+/// Covers the whole app with the loading animation while [loadingProvider] is
+/// on, and blocks going back meanwhile.
+class LoadingOverlay extends ConsumerWidget {
   final Widget child;
   const LoadingOverlay({super.key, required this.child});
 
   @override
-  ConsumerState<LoadingOverlay> createState() => _LoadingOverlayState();
-}
-
-class _LoadingOverlayState extends ConsumerState<LoadingOverlay>
-    with TickerProviderStateMixin {
-  late GifController _gifController;
-
-  @override
-  void initState() {
-    super.initState();
-    _gifController = GifController(vsync: this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _startLoop();
-    });
-  }
-
-  void _startLoop() {
-    if (!mounted) return;
-    _gifController.repeat(period: const Duration(milliseconds: 1500));
-  }
-
-  @override
-  void dispose() {
-    _gifController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isLoading = ref.watch(loadingProvider);
 
     return PopScope(
@@ -44,22 +19,12 @@ class _LoadingOverlayState extends ConsumerState<LoadingOverlay>
       child: Stack(
         clipBehavior: Clip.hardEdge,
         children: [
-          widget.child,
+          child,
           if (isLoading)
-            Positioned.fill(
+            const Positioned.fill(
               child: ColoredBox(
-                color: const Color(0xAA000000),
-                child: Center(
-                  child: Gif(
-                    image: const AssetImage(
-                      'assets/animations/icon_animation.gif',
-                    ),
-                    controller: _gifController,
-                    width: 160,
-                    height: 160,
-                    fit: BoxFit.contain,
-                  ),
-                ),
+                color: Color(0xAA000000),
+                child: Center(child: AppLoader(size: 160)),
               ),
             ),
         ],
