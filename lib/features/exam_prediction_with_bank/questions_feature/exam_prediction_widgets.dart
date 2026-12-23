@@ -1,3 +1,4 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_entity.dart';
 
@@ -95,7 +96,7 @@ class StatsLoadingCard extends StatelessWidget {
     return const Card(
       child: Padding(
         padding: EdgeInsets.all(16),
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: AppLoader(size: 48)),
       ),
     );
   }
@@ -115,7 +116,7 @@ class GeneratingCard extends StatelessWidget {
         padding: EdgeInsets.all(24),
         child: Column(
           children: [
-            CircularProgressIndicator(),
+            AppLoader(size: 48),
             SizedBox(height: 12),
             Text('Running DICL pipeline…'),
           ],
@@ -188,7 +189,7 @@ class UploadingCard extends StatelessWidget {
         padding: EdgeInsets.all(24),
         child: Column(
           children: [
-            CircularProgressIndicator(),
+            AppLoader(size: 48),
             SizedBox(height: 12),
             Text('Uploading and extracting questions…'),
           ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart'
     show progressStatsProvider;
@@ -11,6 +12,7 @@ import 'package:Skolar/shared/providers/global_providers.dart';
 import '../../domain/entities/study_setup.dart';
 import '../providers/study_setup_provider.dart';
 import '../widgets/week_minutes_editor.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 
 class StudyHoursPage extends ConsumerStatefulWidget {
   const StudyHoursPage({super.key});
@@ -57,6 +59,8 @@ class _StudyHoursPageState extends ConsumerState<StudyHoursPage> {
     final saved = ref.watch(studyMinutesProvider);
     final capacity = ref.watch(userProvider.select((u) => u.studyCapacity));
     final text = GoogleFonts.googleSans(color: Colors.white70, fontSize: 14);
+    // Until the saved hours arrive, only the loading animation.
+    if (saved.isFirstLoad) return const LoadingScreen();
 
     return Scaffold(
       backgroundColor: AppTheme.background,
@@ -72,7 +76,7 @@ class _StudyHoursPageState extends ConsumerState<StudyHoursPage> {
       ),
       body: SafeArea(
         child: saved.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
+          loading: () => const FullPageLoader(),
           // Never offer the editor when we could not read what is saved:
           // saving a guess would overwrite it.
           error: (_, _) => Center(

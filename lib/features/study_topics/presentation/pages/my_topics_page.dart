@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/subjects/domain/entities/subject_entity.dart';
@@ -180,9 +181,8 @@ class _MyTopicsPageState extends ConsumerState<MyTopicsPage> {
         onRetry: () => ref.invalidate(myTopicsProvider(key)),
       );
     } else {
-      body = const Center(
-        child: CircularProgressIndicator(color: AppTheme.primary),
-      );
+      // Still loading: only the loading animation, no title bar.
+      return const LoadingScreen();
     }
 
     return Scaffold(

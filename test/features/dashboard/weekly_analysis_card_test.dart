@@ -4,6 +4,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/weekly_analysis_provider.dart';
@@ -98,7 +99,7 @@ void main() {
     final gate = Completer<ProgressStats>();
     await _pump(tester, () => gate.future, settle: false);
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(AppLoader), findsOneWidget);
     expect(find.byType(LineChart), findsNothing);
     gate.complete(stats({}));
     await tester.pumpAndSettle();

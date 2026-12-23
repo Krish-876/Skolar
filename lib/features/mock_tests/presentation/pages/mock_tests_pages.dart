@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math';
-import 'package:Skolar/core/loading/test_page.dart';
+import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/features/mock_tests/domain/entities/mock_test_entity.dart';
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
 import 'package:Skolar/shared/models/exam_type.dart';
@@ -232,7 +232,7 @@ class _MockTestPageState extends ConsumerState<MockTestPage> {
   @override
   Widget build(BuildContext context) {
     final mockState = ref.watch(mockTestProvider);
-    if (mockState.isLoading) return const TestLoadingPage();
+    if (mockState.isLoading) return const LoadingScreen();
     if (mockState.error != null) {
       return _errorScreen(
         error: mockState.error!,
@@ -250,7 +250,7 @@ class _MockTestPageState extends ConsumerState<MockTestPage> {
     final subjectsAsync = ref.watch(subjectsProvider);
 
     return subjectsAsync.when(
-      loading: () => const TestLoadingPage(),
+      loading: () => const LoadingScreen(),
       error: (e, _) => _errorScreen(
         error: '$e',
         title: 'Could not load your subjects',

@@ -12,6 +12,7 @@
 // Step 8 : Prep style        (single-select)
 // ─────────────────────────────────────────────────────────────────────────────
 
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:avatar_maker/avatar_maker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -841,14 +842,7 @@ class _FooterButtonState extends State<_FooterButton> {
               ),
               alignment: Alignment.center,
               child: widget.isLoading
-                  ? const SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: AppTheme.onPrimary,
-                      ),
-                    )
+                  ? const AppLoader(size: 22)
                   : Text(
                       widget.label,
                       style: const TextStyle(
@@ -2136,7 +2130,7 @@ class _HoursStep extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           if (saved.isLoading)
-            const Center(child: CircularProgressIndicator())
+            const Center(child: AppLoader(size: 48))
           else if (saved.hasError) ...[
             const Text(
               'Could not check your saved hours. Continue leaves them unchanged.',

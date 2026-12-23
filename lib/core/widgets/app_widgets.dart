@@ -1,16 +1,11 @@
+import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 
 /// Custom app widgets and builders
 class AppWidgets {
-  /// Loading indicator
-  static Widget buildLoadingIndicator({Color? color, double size = 50}) =>
-      SizedBox(
-        height: size,
-        width: size,
-        child: CircularProgressIndicator(
-          valueColor: AlwaysStoppedAnimation(color),
-        ),
-      );
+  /// Loading indicator: the app's loading animation.
+  static Widget buildLoadingIndicator({double size = 50}) =>
+      AppLoader(size: size);
 
   /// Error widget
   static Widget buildErrorWidget({
