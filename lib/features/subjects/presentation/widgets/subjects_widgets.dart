@@ -79,14 +79,21 @@ class _ChunkyButtonState extends State<ChunkyButton> {
                 Icon(widget.icon, size: 20, color: widget.textColor),
                 const SizedBox(width: 8),
               ],
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontFamily: 'GoogleSans',
-                  color: widget.textColor,
-                  fontWeight: widget.fontWeight,
-                  fontSize: 16,
-                  letterSpacing: 0.3,
+              // Shrinks only when the label would not fit, as with large
+              // text on a narrow screen.
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    widget.label,
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      color: widget.textColor,
+                      fontWeight: widget.fontWeight,
+                      fontSize: 16,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -832,6 +839,8 @@ class SheetField extends StatelessWidget {
   final List<TextInputFormatter> inputFormatters;
   final ValueChanged<String> onChanged;
   final TextCapitalization textCapitalization;
+  final int? minLines;
+  final int? maxLines;
 
   const SheetField({
     super.key,
@@ -842,6 +851,8 @@ class SheetField extends StatelessWidget {
     this.keyboardType = TextInputType.text,
     this.inputFormatters = const [],
     required this.textCapitalization,
+    this.minLines,
+    this.maxLines = 1,
   });
 
   @override
@@ -863,6 +874,8 @@ class SheetField extends StatelessWidget {
           onChanged: onChanged,
           keyboardType: keyboardType,
           inputFormatters: inputFormatters,
+          minLines: minLines,
+          maxLines: maxLines,
           style: GoogleFonts.googleSans(color: Colors.white, fontSize: 15),
           cursorColor: AppTheme.accentPurple,
           decoration: InputDecoration(

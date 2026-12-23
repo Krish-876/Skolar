@@ -1,6 +1,7 @@
 class SubjectEntity {
   final String userSubjectId; // PK in user_subjects
   final String? subjectId; // null for custom subjects
+  final String? customSubjectId; // null for catalog subjects
   final String name;
   final String? shortName;
   final int? academicYear;
@@ -14,6 +15,7 @@ class SubjectEntity {
   const SubjectEntity({
     required this.userSubjectId,
     this.subjectId,
+    this.customSubjectId,
     required this.name,
     this.shortName,
     this.academicYear,
@@ -29,6 +31,7 @@ class SubjectEntity {
       SubjectEntity(
         userSubjectId: userSubjectId,
         subjectId: subjectId,
+        customSubjectId: customSubjectId,
         name: name,
         shortName: shortName,
         academicYear: academicYear,

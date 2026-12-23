@@ -1,6 +1,8 @@
 import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/widgets/error_view.dart';
 import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.dart';
+import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.dart';
+import 'package:Skolar/features/subjects/domain/entities/subject_entity.dart';
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
 import 'package:Skolar/model_viewer.dart';
 // import 'package:Skolar/place_holder.dart';
@@ -83,6 +85,7 @@ class AppRoutes {
   static const String analytics = '/analytics';
   static const String syllabus = '/syllabus';
   static const String subjects = '/subjects';
+  static const String myTopics = '/subjects/topics';
   static const String test = '/test';
   static const String knowledgeTree = '/knowledge-tree';
   static const String novaChat = '/nova-chat';
@@ -226,6 +229,18 @@ final goRouterProvider = GoRouter(
     ),
     GoRoute(path: AppRoutes.mathGame, builder: (_, _) => const MathGamePage()),
     GoRoute(path: AppRoutes.subjects, builder: (_, _) => const SubjectsPage()),
+    GoRoute(
+      path: AppRoutes.myTopics,
+      // The subject comes from its card; without it there is nothing to show.
+      builder: (_, state) => switch (state.extra) {
+        final SubjectEntity subject => MyTopicsPage(subject: subject),
+        _ => const ErrorView(
+          code: '404',
+          title: 'Topics not found',
+          message: 'Open My topics from a subject card.',
+        ),
+      },
+    ),
     GoRoute(
       path: AppRoutes.studyHours,
       builder: (_, _) => const StudyHoursPage(),
