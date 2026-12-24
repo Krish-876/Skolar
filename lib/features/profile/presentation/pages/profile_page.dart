@@ -4,7 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/providers/profile_provider.dart';
+import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_card.dart';
 import 'package:Skolar/shared/components/framed_avatar.dart';
 import 'package:Skolar/shared/models/user_model.dart';
 import 'package:Skolar/shared/providers/global_providers.dart';
@@ -100,6 +102,7 @@ class ProfilePage extends ConsumerWidget {
         onRefresh: () async {
           await ref.read(userProvider.notifier).refresh();
           ref.invalidate(profileDetailsProvider);
+          ref.invalidate(cgpaCardProvider);
         },
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(
@@ -114,6 +117,10 @@ class ProfilePage extends ConsumerWidget {
 
               // 2. Academic Setup Card
               _ProfileSectionAnim(index: 1, child: _AcademicCard(user: user)),
+              const SizedBox(height: 16),
+
+              // 2b. CGPA target
+              const _ProfileSectionAnim(index: 2, child: CgpaTargetCard()),
               const SizedBox(height: 16),
 
               // 3. Study Capacity & Prep Style Card

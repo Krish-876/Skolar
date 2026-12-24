@@ -9,6 +9,10 @@ import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart'
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/weekly_analysis_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
+import 'package:Skolar/features/profile/domain/cgpa_target.dart';
+import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
+
+import '../profile/cgpa_fakes.dart';
 
 import 'weekly_analysis_test.dart' show day, stats, wed;
 
@@ -18,6 +22,7 @@ Future<void> _pump(
   double textScale = 1,
   Size? size,
   bool settle = true,
+  StudentCgpa? cgpa,
 }) async {
   if (size != null) {
     tester.view.physicalSize = size;
@@ -29,6 +34,9 @@ Future<void> _pump(
       overrides: [
         weeklyAnalysisClockProvider.overrideWithValue(() => wed),
         progressStatsProvider.overrideWith((ref) => load()),
+        cgpaTargetRepositoryProvider.overrideWithValue(
+          FakeCgpaRepository(target: cgpa, semesterCredits: 20),
+        ),
       ],
       child: MaterialApp(
         builder: (context, child) => MediaQuery(
@@ -45,6 +53,12 @@ Future<void> _pump(
   );
   if (settle) await tester.pumpAndSettle();
 }
+
+const _cgpa = StudentCgpa(
+  currentCgpa: 8.6,
+  creditsCompleted: 80,
+  targetCgpa: 8.75,
+);
 
 Future<ProgressStats> _week() async =>
     stats({day(12, 21): (2, 90), day(12, 22): (1, 30), day(12, 23): (1, 60)});
@@ -127,7 +141,53 @@ void main() {
   });
 
   testWidgets('360 px wide with large text', (tester) async {
-    await _pump(tester, _week, textScale: 2, size: const Size(360, 740));
+    await _pump(
+      tester,
+      _week,
+      textScale: 2,
+      size: const Size(360, 740),
+      cgpa: _cgpa,
+    );
     expect(tester.takeException(), isNull);
+    expect(find.text('CGPA 8.60'), findsOneWidget);
+  });
+
+  group('current CGPA', () {
+    final badge = find.byKey(const ValueKey('weekly-analysis-cgpa'));
+
+    testWidgets('sits at the right edge of the summary line', (tester) async {
+      await _pump(tester, _week, cgpa: _cgpa, size: const Size(400, 800));
+      expect(find.text('CGPA 8.60'), findsOneWidget);
+      final summary = tester.getRect(find.text('3 h this week'));
+      final cgpa = tester.getRect(badge);
+      final card = tester.getRect(find.byType(WeeklyAnalysisCard));
+      expect(cgpa.center.dy, moreOrLessEquals(summary.center.dy, epsilon: 1));
+      expect(cgpa.left, greaterThan(summary.right));
+      expect(card.right - cgpa.right, lessThan(24));
+    });
+
+    testWidgets('hidden with no CGPA target', (tester) async {
+      await _pump(tester, _week);
+      expect(badge, findsNothing);
+      expect(find.text('3 h this week'), findsOneWidget);
+    });
+
+    testWidgets('hidden with no credits completed', (tester) async {
+      await _pump(
+        tester,
+        _week,
+        cgpa: const StudentCgpa(
+          currentCgpa: null,
+          creditsCompleted: 0,
+          targetCgpa: 9,
+        ),
+      );
+      expect(badge, findsNothing);
+    });
+
+    testWidgets('shown when nothing is logged this week', (tester) async {
+      await _pump(tester, () async => stats({}), cgpa: _cgpa);
+      expect(badge, findsOneWidget);
+    });
   });
 }
