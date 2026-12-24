@@ -13,7 +13,7 @@ from typing import Any, cast
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.services.activity_facts import build_activity_facts, fetch_activity_rows
 from nova.services.local_date import student_today
-from nova.services.study_planner_service import CAPACITY_KEY, _capacity, _task_minutes, _uuid
+from nova.services.study_planner_service import CAPACITY_KEY, _capacity, _task_minutes, _uuid, knowledge_levels
 from supabase import Client
 
 logger = logging.getLogger(__name__)
@@ -438,6 +438,25 @@ def _activity_fields(supabase: Client, user_id: str, today: date | None = None) 
     }
 
 
+def _fetch_knowledge_levels(supabase: Client, user_id: str) -> dict[str, str]:
+    """track -> level from student_knowledge. A track with no row is unknown and absent; a failed
+    read gives {} (everything unknown). Never inferred from year, branch or subjects."""
+    uid = _uuid(user_id)
+    if uid is None:
+        logger.warning("student_knowledge not fetched: user_id is not a uuid.")
+        return {}
+    try:
+        rows = cast(
+            list[dict[str, Any]],
+            supabase.table("student_knowledge").select("user_id, track, level").eq("user_id", uid).execute().data
+            or [],
+        )
+    except Exception:
+        logger.warning("Could not fetch student_knowledge for Nova facts; levels count as unknown.", exc_info=True)
+        return {}
+    return knowledge_levels(rows, uid)
+
+
 def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
     profile = _fetch_own_profile(supabase, user_id)
     user_subjects = _fetch_user_subjects(supabase, user_id)
@@ -480,6 +499,7 @@ def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
         study_plans=_fetch_study_plans(supabase, user_id),
         topics=topics,
         **_activity_fields(supabase, user_id),
+        knowledge_levels=_fetch_knowledge_levels(supabase, user_id),
     )
 
 
@@ -539,6 +559,9 @@ def fetch_partial(
     # together for one "today", so they never disagree about which day it is.
     if dirty_tables & {"tasks", "activity_log", "nova_config"}:
         patch.update(_activity_fields(supabase, user_id))
+
+    if "student_knowledge" in dirty_tables:
+        patch["knowledge_levels"] = _fetch_knowledge_levels(supabase, user_id)
 
     topic_sources = {"question_results", "staleness_tracker", "user_topic_weights", "topics", "user_subjects", "subjects", "custom_subjects"}
     if dirty_tables & topic_sources:

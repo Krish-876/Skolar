@@ -47,6 +47,13 @@ the same ids and changes nothing. A task not reused is left as it is: overdue on
 (until apply_study_plan marks them missed), future ones in the week are dropped. Done, dropped and
 missed ids are never sent.
 
+Knowledge levels: only topics with ``stage = 'interview'`` are affected; a NULL stage plans exactly
+as above. See :func:`apply_knowledge`. When an interview topic is loaded, two more reads run:
+``student_knowledge`` (the student's level per track; no row = unknown) and the interview topics'
+prerequisites that the topics query did not return. A failed read fails the request like the other
+reads, so nothing is saved (chat and today's plan treat a failed level read as unknown instead). Held
+topics are reported in ``knowledge_gaps``.
+
 Concurrency: :func:`plan_week` holds a per-user lock from loading to saving, so two requests of one
 student never both plan from the same tasks. The lock lives in this process only: with several
 server processes or machines, two requests of one student can still overlap (apply_study_plan then
@@ -95,6 +102,9 @@ FOCUS_FLOOR_SECONDS = 60
 CAPACITY_KEY = "capacity_hour_mapping"
 FOCUS_MIN_KEY = "focus_min_duration_seconds"
 ELAPSED_BLOCK_ID = "__elapsed_today__"
+STAGE_FOUNDATION = "foundation"
+STAGE_INTERVIEW = "interview"
+KNOWLEDGE_LEVELS = ("not_started", "learning", "comfortable")
 ID_NAMESPACE = uuid.UUID("6f3c1f8e-5d0a-4c8e-9a51-2b7f0e6d4c11")
 
 _SEMESTER_RE = re.compile(r"^(\d{4})-S([12])$")
@@ -252,13 +262,18 @@ def _days(n: int) -> str:
 
 @dataclass
 class RawPlanData:
-    """Rows exactly as the five queries return them."""
+    """Rows exactly as the five queries return them, plus the knowledge reads (see
+    :func:`load_plan_data`), which only run when an interview-stage topic was loaded."""
 
     profile: dict[str, Any] | None
     config: list[dict[str, Any]]
     topics: list[dict[str, Any]]
     tasks: list[dict[str, Any]]
     activity: list[dict[str, Any]]
+    knowledge: list[dict[str, Any]] = field(default_factory=list)  # student_knowledge rows; [] = every level unknown
+    # Prerequisite topics of interview topics that the topics query did not return (not enrolled,
+    # inactive, unreadable).
+    prereq_topics: list[dict[str, Any]] = field(default_factory=list)
 
 
 _PROFILE_SELECT = (
@@ -270,7 +285,7 @@ _PROFILE_SELECT = (
 )
 _TOPIC_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, "
-    "sort_order, target_week, exam_type, counter_total, is_optional, is_active, "
+    "sort_order, target_week, exam_type, counter_total, is_optional, is_active, stage, "
     "study_topic_prereqs!topic_id(prereq_id), "
     "study_progress(user_id, status, counter_done, target_date)"
 )
@@ -279,6 +294,10 @@ _TASK_SELECT = (
     "title, topic, reason, priority"
 )
 _ACTIVITY_SELECT = "id, user_id, duration_seconds, completed_on, task_id, tasks(study_topic_id)"
+_PREREQ_SELECT = (
+    "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, stage, is_active, "
+    "study_progress(user_id, status)"
+)
 
 
 def _fetch_all(make_query: Callable[[], Any]) -> list[dict[str, Any]]:
@@ -384,7 +403,49 @@ def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
         .or_(f"task_id.not.is.null,completed_on.eq.{today.isoformat()}")
         .order("id")
     )
-    return RawPlanData(profile, config, topics, tasks, activity)
+    raw = RawPlanData(profile, config, topics, tasks, activity)
+    if any(t.get("stage") == STAGE_INTERVIEW for t in topics):
+        raw.knowledge = _load_knowledge(supabase, uid)
+        raw.prereq_topics = _load_prereq_topics(supabase, uid, topics)
+    return raw
+
+
+def _load_knowledge(supabase: Any, uid: str) -> list[dict[str, Any]]:
+    """The student's student_knowledge rows; a track with no row is unknown. A failed read raises,
+    like the planner's other reads, so a plan is never saved from levels it could not read."""
+    rows = _fetch_all(
+        lambda: supabase.table("student_knowledge")
+        .select("user_id, track, level", count="exact")
+        .eq("user_id", uid)
+        .order("track")  # unique per student: (user_id, track) is the key
+    )
+    return [r for r in rows if _uuid(r.get("user_id")) == uid]
+
+
+def _load_prereq_topics(supabase: Any, uid: str, topics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Prerequisites of interview topics that the topics query did not return, with this student's
+    progress only. Their stage decides whether they are foundations; a topic the student may not read
+    is used for that and for nothing else. A failed read raises, like the planner's other reads."""
+    loaded = {_uuid(t.get("id")) for t in topics}
+    wanted = sorted(
+        {
+            p
+            for t in topics
+            if t.get("stage") == STAGE_INTERVIEW
+            for p in (_uuid(link.get("prereq_id")) for link in t.get("study_topic_prereqs") or [])
+            if p and p not in loaded
+        }
+    )
+    if not wanted:
+        return []
+    rows = _fetch_all(
+        lambda: supabase.table("study_topics")
+        .select(_PREREQ_SELECT, count="exact")
+        .in_("id", wanted)
+        .eq("study_progress.user_id", uid)
+        .order("id")
+    )
+    return [r for r in rows if _uuid(r.get("id")) in wanted]
 
 
 # --------------------------------------------------------------------------- #
@@ -430,6 +491,8 @@ class TopicChoice:
     exams_without_topics: list[dict[str, Any]]
     warnings: list[dict[str, Any]] = field(default_factory=list)
     behind_weeks: dict[str, int] = field(default_factory=dict)  # per active track
+    knowledge_gaps: list[dict[str, Any]] = field(default_factory=list)  # see apply_knowledge
+    held_topics: set[str] = field(default_factory=set)  # interview topics left out (see build_week_plan)
 
 
 def _subject_name(us: Mapping[str, Any], short: bool) -> str:
@@ -633,6 +696,18 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         group = _subject_name(us, short=False) if us is not None else (track or "")
         picked.append((row, us, deadline, group or "Study", progress))
 
+    paused = {
+        tr.get("track")
+        for tr in profile.get("student_tracks") or []
+        if _uuid(tr.get("user_id")) in (None, uid) and isinstance(tr.get("track"), str) and tr.get("paused_at")
+    }
+    knowledge = apply_knowledge(
+        [r for r, *_ in picked], raw, uid, campus_id, tracks, paused - set(tracks), by_subject,
+    )
+    if knowledge.held:
+        # Held work is not in the plan, so the status does not count it; build_week_plan warns.
+        picked = [entry for entry in picked if str(_uuid(entry[0].get("id"))) not in knowledge.held]
+
     # Track weeks are soft. When a track still has topics from weeks that have ended, every
     # week-dated topic of that track moves later by the same whole number of weeks, so the earliest
     # is due at the end of the current track week; order and spacing stay as they were.
@@ -666,9 +741,10 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
     for picked_row, *_ in picked:
         tid = str(_uuid(picked_row.get("id")))
         ps: list[str] = []
+        unlocked = knowledge.unlocked.get(tid, set())
         for link in picked_row.get("study_topic_prereqs") or []:
             p = _uuid(link.get("prereq_id"))
-            if p and p in ids and p != tid and p not in ps:
+            if p and p in ids and p != tid and p not in ps and p not in unlocked:
                 ps.append(p)  # a prerequisite that is not planned counts as met
         prereqs[tid] = sorted(ps)
     prereqs, stuck = _break_cycles(prereqs)
@@ -717,7 +793,214 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
                     }
                 )
     exams_without.sort(key=lambda e: (e["exam_date"], e["subject"], e["exam_type"]))
-    return TopicChoice(topics, exams_without, warnings, behind_weeks)
+    return TopicChoice(topics, exams_without, warnings, behind_weeks, knowledge.gaps, set(knowledge.held))
+
+
+# --------------------------------------------------------------------------- #
+# Knowledge levels (interview-stage topics only)
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class KnowledgeResult:
+    held: set[str] = field(default_factory=set)  # interview topics left out of this plan
+    unlocked: dict[str, set[str]] = field(default_factory=dict)  # interview topic -> foundation links dropped
+    gaps: list[dict[str, Any]] = field(default_factory=list)
+
+
+def knowledge_levels(rows: Iterable[Mapping[str, Any]], user_id: str) -> dict[str, str]:
+    """track -> level from student_knowledge rows of this student. A track without a valid row is
+    unknown, and is simply absent here."""
+    out: dict[str, str] = {}
+    for r in rows:
+        track, level = r.get("track"), r.get("level")
+        if _uuid(r.get("user_id")) == user_id and isinstance(track, str) and track.strip() and level in KNOWLEDGE_LEVELS:
+            out[track] = str(level)
+    return out
+
+
+def apply_knowledge(
+    picked_rows: Sequence[Mapping[str, Any]],
+    raw: RawPlanData,
+    uid: str,
+    campus_id: str | None,
+    active_tracks: Mapping[str, date],
+    paused_tracks: set[Any],
+    by_subject: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> KnowledgeResult:
+    """The knowledge rules. They apply only to picked topics with stage 'interview'; with no such
+    topic this returns an empty result and the plan is exactly what it was without them.
+
+    * A foundation prerequisite (a prerequisite with stage 'foundation') is met only when this
+      student's progress on it is 'done'. Skipped, unreadable, inactive, not enrolled or in a track
+      that is paused or not started does NOT count as met (unlike other prerequisites). An inactive
+      or unreadable one is reported only as 'unavailable', with no name and no minutes.
+    * Held: a foundation prerequisite is unmet and the track's level is not 'comfortable'; or the
+      level is unknown or 'not_started' and the topic lists no foundation prerequisite. A held topic
+      is left out of this plan and reported; it can be planned once its foundations are done.
+    * 'comfortable' unlocks the topic: its links to unmet foundations are dropped, so it does not wait
+      for them. The foundations are not marked done and stay in the plan when otherwise plannable.
+    * Foundations are planned by the ordinary rules: readable, unfinished ones of enrolled subjects
+      and active tracks. Ones in a paused or not-started track are never added, only reported.
+    * Holds cascade: an interview topic is also held ('prerequisite_held') when a prerequisite is a
+      held interview topic, directly or through other interview topics, whatever its own level. It is
+      reported with the missing foundations of those topics. NULL-stage and foundation topics keep the
+      old rule (an unplanned prerequisite counts as met).
+    * Only interview topics with a track have a level; one without a track is always unknown.
+    """
+    result = KnowledgeResult()
+    interview = [r for r in picked_rows if r.get("stage") == STAGE_INTERVIEW]
+    if not interview:
+        return result
+
+    levels = knowledge_levels(raw.knowledge, uid)
+    planned_ids = {str(_uuid(r.get("id"))) for r in picked_rows}
+    rows_by_id: dict[str, Mapping[str, Any]] = {}
+    for r in [*raw.topics, *raw.prereq_topics]:
+        rid = _uuid(r.get("id"))
+        if rid and rid not in rows_by_id:
+            rows_by_id[rid] = r
+
+    def own_status(row: Mapping[str, Any]) -> str | None:
+        progress: Mapping[str, Any] = next(
+            (p for p in row.get("study_progress") or [] if _uuid(p.get("user_id")) == uid), {}
+        )
+        return progress.get("status") if isinstance(progress.get("status"), str) else None
+
+    def foundation_state(fid: str) -> dict[str, Any] | None:
+        """None when ``fid`` is not a foundation (or does not exist); else its report entry, with
+        status 'done' when met."""
+        row = rows_by_id.get(fid)
+        if row is None or row.get("stage") != STAGE_FOUNDATION:
+            return None
+        status = own_status(row)
+        # Inactive and unreadable look the same to the student: one neutral status, nothing else.
+        visible = row.get("is_active") is True and _readable(row, uid, campus_id)
+        if status == "done":
+            state = "done"
+        elif fid in planned_ids:
+            state = status if status in ("todo", "in_progress") else "todo"
+        elif not visible:
+            state = "unavailable"
+        elif status == "skipped":
+            state = "skipped"
+        elif isinstance(row.get("track"), str) and row.get("track") in paused_tracks:
+            state = "track_paused"
+        elif isinstance(row.get("track"), str) and row.get("track") not in active_tracks:
+            state = "track_not_started"
+        elif row.get("scope") != "student" and _subject_key(row) is not None and _subject_key(row) not in by_subject:
+            state = "not_enrolled"
+        else:
+            state = "not_planned"  # e.g. its exam has passed
+        return {
+            "id": fid,
+            "name": (str(row.get("name") or "").strip() or None) if visible else None,
+            "status": state,
+            "minutes": min(6000, max(1, _int(row.get("est_minutes")) or 1)) if visible else None,
+            "in_plan": fid in planned_ids,
+        }
+
+    # 1. Each interview topic on its own: its foundations, and whether it is held.
+    info: dict[str, dict[str, Any]] = {}
+    for row in interview:
+        tid = str(_uuid(row.get("id")))
+        track = row.get("track") if isinstance(row.get("track"), str) else None
+        level = levels.get(track) if track is not None else None
+        foundations: list[dict[str, Any]] = []
+        links: list[str] = []
+        for link in row.get("study_topic_prereqs") or []:
+            p = _uuid(link.get("prereq_id"))
+            if p and p != tid:
+                links.append(p)
+                state = foundation_state(p)
+                if state is not None and all(f["id"] != p for f in foundations):
+                    foundations.append(state)
+        unmet = [f for f in foundations if f["status"] != "done"]
+        reason: str | None = None
+        if unmet and level != "comfortable":
+            reason = "foundations_not_done"
+        elif not foundations and level in (None, "not_started"):
+            reason = "level_unknown" if level is None else "level_not_started"
+        info[tid] = {"row": row, "track": track, "level": level, "unmet": unmet, "reason": reason, "links": links}
+
+    # 2. Cascade: an interview topic is also held when a prerequisite is a held interview topic,
+    # directly or through other interview topics. Only links between interview topics count; a
+    # NULL-stage or foundation topic in between keeps the old rule. The held set only grows, so this
+    # ends after at most len(info) rounds, prerequisite cycles included.
+    iv_links = {tid: [p for p in i["links"] if p in info] for tid, i in info.items()}
+    held = {tid for tid, i in info.items() if i["reason"] is not None}
+    changed = True
+    while changed:
+        changed = False
+        for tid in sorted(info):
+            if tid not in held and any(p in held for p in iv_links[tid]):
+                held.add(tid)
+                info[tid]["reason"] = "prerequisite_held"
+                changed = True
+
+    def inherited(tid: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """Unmet foundations of every held interview topic this one depends on, through held
+        interview topics only (visited set: safe on cycles), and the held prerequisites it names."""
+        found: list[dict[str, Any]] = []
+        seen = {tid}
+        stack = [p for p in iv_links[tid] if p in held]
+        direct = sorted(set(stack))
+        while stack:
+            p = stack.pop()
+            if p in seen:
+                continue
+            seen.add(p)
+            found.extend(info[p]["unmet"])
+            stack.extend(q for q in iv_links[p] if q in held and q not in seen)
+        return found, direct
+
+    # 3. Report.
+    gaps: dict[str | None, dict[str, Any]] = {}
+    for tid in sorted(info):
+        i = info[tid]
+        reason, unmet = i["reason"], list(i["unmet"])
+        held_prereqs: list[str] = []
+        if reason == "prerequisite_held":
+            extra, held_prereqs = inherited(tid)
+            unmet += extra
+        if reason is None and not unmet:
+            continue  # nothing held, nothing missing
+        if reason is None:  # comfortable with unmet foundations: planned without waiting for them
+            result.unlocked[tid] = {f["id"] for f in unmet}
+        else:
+            result.held.add(tid)
+
+        track, row = i["track"], i["row"]
+        gap = gaps.setdefault(
+            track,
+            {"track": track, "level": i["level"] or "unknown", "held_topics": [], "missing_foundations": []},
+        )
+        if reason is not None:
+            entry: dict[str, Any] = {"id": tid, "name": str(row.get("name") or "").strip() or "Study topic",
+                                     "reason": reason, "_sort": (_int(row.get("sort_order")) or 0, tid)}
+            if held_prereqs:
+                entry["held_prerequisites"] = held_prereqs
+            gap["held_topics"].append(entry)
+        for f in unmet:
+            if all(m["id"] != f["id"] for m in gap["missing_foundations"]):
+                gap["missing_foundations"].append(dict(f))
+
+    for gap in gaps.values():
+        gap["held_topics"].sort(key=lambda h: h.pop("_sort"))
+        gap["missing_foundations"].sort(key=lambda f: (f["name"] is None, f["name"] or "", f["id"]))
+        known = [f["minutes"] for f in gap["missing_foundations"] if f["minutes"] is not None]
+        gap["foundation_minutes"] = sum(known) if known else None
+        gap["foundation_minutes_complete"] = len(known) == len(gap["missing_foundations"])
+    result.gaps = sorted(gaps.values(), key=lambda g: (g["track"] is None, g["track"] or ""))
+    return result
+
+
+def _subject_key(row: Mapping[str, Any]) -> tuple[str, str] | None:
+    if _uuid(row.get("subject_id")):
+        return ("subject", str(_uuid(row.get("subject_id"))))
+    if _uuid(row.get("custom_subject_id")):
+        return ("custom", str(_uuid(row.get("custom_subject_id"))))
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -1095,6 +1378,7 @@ class WeekPlan:
     minutes_short: int
     stats: dict[str, Any]
     behind_weeks: dict[str, int] = field(default_factory=dict)
+    knowledge_gaps: list[dict[str, Any]] = field(default_factory=list)
 
     def as_response(self) -> dict[str, Any]:
         return {
@@ -1108,6 +1392,7 @@ class WeekPlan:
             "options": self.options,
             "warnings": self.warnings,
             "minutes_short": self.minutes_short,
+            "knowledge_gaps": self.knowledge_gaps,
         }
 
 
@@ -1167,10 +1452,31 @@ def build_week_plan(
     stated = _capacity(raw.config, uid)
     floor = _focus_floor(raw.config, uid)
 
+    def knowledge_report(
+        days: Mapping[str, Sequence[Mapping[str, Any]]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The gaps and the warnings, given the days returned. A held topic can still have a
+        pending fixed task in those days (today's nova task, or the student's own task): such a
+        topic is counted, so the warning names only held topics with nothing in the returned
+        days. Only the report changes; which tasks are kept, saved or dropped does not."""
+        kept_topics = {
+            str(item.get("study_topic_id"))
+            for day in days.values()
+            for item in day
+            if item.get("fixed") and item.get("study_topic_id") in choice.held_topics
+        }
+        report_warnings = list(choice.warnings)
+        not_counted = len(choice.held_topics - kept_topics)
+        if not_counted:
+            report_warnings.append({"code": "held_topics_not_counted", "count": not_counted})
+        return _mark_kept_tasks(choice.knowledge_gaps, kept_topics), report_warnings
+
     def empty(status: str) -> WeekPlan:
-        return WeekPlan(status, today, until, {k: [] for k in day_keys}, [], _empty_changes(), False,
-                        choice.exams_without_topics, [], choice.warnings, 0, {"topics": len(choice.topics)},
-                        dict(choice.behind_weeks))
+        no_days: dict[str, list[dict[str, Any]]] = {k: [] for k in day_keys}
+        gaps, report_warnings = knowledge_report(no_days)
+        return WeekPlan(status, today, until, no_days, [], _empty_changes(), False,
+                        choice.exams_without_topics, [], report_warnings, 0, {"topics": len(choice.topics)},
+                        dict(choice.behind_weeks), gaps)
 
     if not stated or sum(stated.values()) == 0:
         return empty("needs_hours")
@@ -1180,11 +1486,9 @@ def build_week_plan(
     fixed_rows: dict[str, Mapping[str, Any]] = {}
     for t in own_tasks:
         day = _date(t.get("planned_for"))
-        if t.get("status") != "pending" or day is None or day < today:
+        if day is None or not _is_fixed(t, today):
             continue
         is_student = t.get("origin") != "nova"
-        if not is_student and day != today:
-            continue
         topic_id = _uuid(t.get("study_topic_id"))
         tid = str(_uuid(t.get("id")))
         fixed.append(ExistingTask(tid, topic_id if topic_id in by_id else None, day, _task_minutes(t), is_student))
@@ -1362,7 +1666,7 @@ def build_week_plan(
     if ev is not None and status == "infeasible":
         options = infeasible_options(choice.topics, setup, ev)
 
-    warnings = list(choice.warnings)
+    knowledge_gaps, warnings = knowledge_report(days)
     behind = {k: v for k, v in choice.behind_weeks.items() if v}
     if behind:
         warnings.append({"code": "track_behind", "behind_weeks": behind})
@@ -1392,7 +1696,26 @@ def build_week_plan(
         minutes_short=plan.minutes_short if plan is not None else 0,
         stats={"topics": len(choice.topics), "generated": len(generated)},
         behind_weeks=dict(choice.behind_weeks),
+        knowledge_gaps=knowledge_gaps,
     )
+
+
+def _is_fixed(task: Mapping[str, Any], today: date) -> bool:
+    """A pending task the plan keeps as it is: the student's own from today on, or today's nova task."""
+    day = _date(task.get("planned_for"))
+    if task.get("status") != "pending" or day is None or day < today:
+        return False
+    return task.get("origin") != "nova" or day == today
+
+
+def _mark_kept_tasks(gaps: Sequence[Mapping[str, Any]], kept_topics: set[str]) -> list[dict[str, Any]]:
+    """A copy of the gaps where every held topic says whether it still has a task in the plan."""
+    out: list[dict[str, Any]] = []
+    for gap in gaps:
+        copy = dict(gap)
+        copy["held_topics"] = [{**h, "has_kept_task": h["id"] in kept_topics} for h in gap.get("held_topics") or []]
+        out.append(copy)
+    return out
 
 
 def _norm(v: Any) -> Any:

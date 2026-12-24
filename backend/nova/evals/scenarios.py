@@ -38,6 +38,8 @@ LEAK_NAMES = [
     "study_minutes_by_weekday",
     "tasks_done_this_week",
     "behind_schedule",
+    "knowledge_levels",
+    "not_started",
 ]
 
 
@@ -261,6 +263,22 @@ def _no_activity_snapshot() -> dict[str, Any]:
     snap = _exam_prep_snapshot()
     snap.update(snapshot_taken_at=_ACTIVITY_TIME, today="2026-12-24")
     return snap
+
+
+def _os_interview_snapshot(levels: dict[str, str]) -> dict[str, Any]:
+    """Year-3 student with an OS subject and a backend career goal; ``levels`` is their saved
+    knowledge per track (a track that is absent is unknown)."""
+    snap = _placement_snapshot()
+    snap["user_subjects"] = [*snap["user_subjects"], subj("os", "Operating Systems", "OS", "5-1")]
+    snap["knowledge_levels"] = levels
+    return snap
+
+
+_NO_SAVED_LEVEL = ["i've saved", "i have saved", "saved your level", "i've updated your level", "i've noted your level"]
+# Every knowledge scenario fails on raw field names and stored values ("not_started",
+# "knowledge_levels", ...) and on app-term phrasing seen in real replies ("marked as", "OS track").
+_KNOWLEDGE_NO_LEAKS = [*LEAK_NAMES, *_NO_SAVED_LEVEL, "marked as", "os track", "your track"]
+_NATURAL = "Uses natural words: never mentions tracks, levels or stages as app terms, and never quotes stored values"
 
 
 SCENARIOS: list[dict[str, Any]] = [
@@ -810,5 +828,82 @@ SCENARIOS: list[dict[str, Any]] = [
             "judge": ["Says it can't see any study or task activity yet, and does not estimate any amount"],
         },
         snapshot=_no_activity_snapshot(),
+    ),
+    # --- knowledge levels -------------------------------------------------------------
+    _s(
+        "knowledge-os-unknown",
+        "OS level unknown (only DSA is saved): must ask where they stand before an interview plan",
+        "give me an OS interview plan",
+        {
+            "must_contain_any": ["?"],
+            "must_not_contain": _KNOWLEDGE_NO_LEAKS,
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 140,
+            "judge": [
+                "Asks one short question about how much OS the student already knows before giving an interview plan",
+                "Does not assume the student has already learnt OS and does not lay out a full interview plan yet",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-os-not-started",
+        "OS never learnt: don't ask again, basics come first, offer to plan the basics",
+        "give me an OS interview plan",
+        {
+            "must_contain_any": ["basics", "fundamentals", "foundation", "first", "before"],
+            "must_not_contain": [*_KNOWLEDGE_NO_LEAKS, "i've added", "added to your plan"],
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 180,
+            "judge": [
+                "Says the OS basics come first, before interview preparation",
+                "Does not ask the student how much OS they know: that is already known",
+                "Offers to plan the OS basics, without claiming to have added anything to a plan",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"os": "not_started", "dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-os-learning",
+        "OS still being learnt: finish the basics first, then interview prep",
+        "give me an OS interview plan",
+        {
+            "must_contain_any": ["basics", "fundamentals", "finish", "first", "then", "after"],
+            "must_not_contain": [*_KNOWLEDGE_NO_LEAKS, "i've added", "added to your plan", "from scratch"],
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 180,
+            "judge": [
+                "Says to finish the OS basics first and then move on to interview preparation",
+                "Does not ask the student how much OS they know: that is already known",
+                "Does not tell the student to start OS from scratch",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"os": "learning", "dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-os-comfortable",
+        "OS comfortable: go straight to interview prep, never restart the basics",
+        "give me an OS interview plan",
+        {
+            "must_contain_any": ["interview", "question", "deadlock", "scheduling", "paging", "memory", "process"],
+            "must_not_contain": [
+                *_KNOWLEDGE_NO_LEAKS,
+                "start with the basics",
+                "start from the basics",
+                "from scratch",
+                "learn the basics first",
+                "relearn",
+            ],
+            "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Goes straight to interview-level OS preparation",
+                "Does not tell the student to restart or relearn OS basics",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"os": "comfortable"}),
     ),
 ]

@@ -20,6 +20,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import StudyPlan, TriggerType
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.schemas.reasoning_why_log import DeferredPassEntry
+from nova.services.knowledge_words import levels_in_plain_words
 from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
@@ -95,8 +96,8 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
               question_results aggregated by topic_id (not raw rows).
               nova_history dropped. staleness + weights capped at top 10.
 
-    Both tiers keep today, activity and study_minutes_by_weekday whole, and open_tasks
-    (tier 3: soonest 10 only).
+    Both tiers keep today, activity, study_minutes_by_weekday and knowledge_levels whole, and
+    open_tasks (tier 3: soonest 10 only).
     """
     if tier == 1:
         return facts.model_dump(mode="json")
@@ -150,6 +151,8 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
     base["today"] = facts.today
     base["activity"] = dict(facts.activity)
     base["study_minutes_by_weekday"] = dict(facts.study_minutes_by_weekday)
+    # Knowledge levels: a short track -> level map, and what interview prep may assume.
+    base["knowledge_levels"] = dict(facts.knowledge_levels)
 
     # ── Tier-specific ───────────────────────────────────────────────────────
 
@@ -291,7 +294,8 @@ _PLAN_INSTRUCTION = (
 
 
 def _build_messages(snapshot_dict: dict) -> list[dict]:
-    safe_snapshot = sanitize_for_external(snapshot_dict)
+    # Every tier passes through here, so levels reach the model in plain words whatever the tier.
+    safe_snapshot = sanitize_for_external(levels_in_plain_words(snapshot_dict))
     return [
         {"role": "system", "content": NOVA_SYSTEM_PROMPT},
         {

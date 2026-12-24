@@ -45,6 +45,7 @@ _TABLE_TO_FIELDS = {
     "tasks": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "activity_log": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "nova_config": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
+    "student_knowledge": ["knowledge_levels"],
     "users": ["full_name", "academic_year", "branch", "current_semester", "dual_branch", "study_capacity"],
 }
 
