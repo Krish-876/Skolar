@@ -13,7 +13,9 @@ import 'package:Skolar/features/dashboard/data/datasources/dashboard_datasource.
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
 import 'package:Skolar/features/dashboard/data/dtos/dashboard_dto.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
+import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
@@ -24,6 +26,8 @@ import 'package:Skolar/features/study_topics/presentation/providers/study_topics
 import 'package:Skolar/core/errors/either.dart';
 import 'package:Skolar/core/errors/failures.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'week_plan_fixtures.dart' show FakeStudentGoalsRepository;
 
 const _student = DashboardTaskDto(
   id: 'student-1',
@@ -47,6 +51,15 @@ const _novaPlain = DashboardTaskDto(
   timerMinutes: 25,
   fromNova: true,
 );
+const _goalTask = DashboardTaskDto(
+  id: 'nova-goal',
+  title: 'Research',
+  subject: 'Weekly goal',
+  timerMinutes: 30,
+  fromNova: true,
+);
+const _goalNote =
+    'It can come back in your next plan while its goal is active.';
 const _finished = DashboardTaskDto(
   id: 'done-1',
   title: 'Read chapter 3',
@@ -165,8 +178,10 @@ const _stats = ProgressStats(
 );
 
 class _Harness {
-  _Harness(this.source);
+  _Harness(this.source, [List<StudentGoal> goals = const []])
+    : goals = FakeStudentGoalsRepository(List.of(goals));
   final _FakeSource source;
+  final FakeStudentGoalsRepository goals;
   final topics = _FakeTopics();
   final started = <String>[];
   var statsBuilds = 0;
@@ -182,6 +197,7 @@ class _Harness {
       return _stats;
     }),
     studyTopicsRepositoryProvider.overrideWithValue(topics),
+    studentGoalsRepositoryProvider.overrideWithValue(goals),
     signedInUserIdProvider.overrideWith(_User.new),
   ];
 }
@@ -227,11 +243,12 @@ Future<_Harness> _pump(
   List<DashboardTaskDto> tasks, {
   double width = 400,
   double textScale = 1,
+  List<StudentGoal> goals = const [],
 }) async {
   tester.view.physicalSize = Size(width, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final h = _Harness(_FakeSource(tasks));
+  final h = _Harness(_FakeSource(tasks), goals);
   await tester.pumpWidget(
     ProviderScope(
       overrides: h.overrides,
@@ -349,6 +366,59 @@ void main() {
       await _longPress(tester, 'Practice set');
       expect(find.text('Remove just this task'), findsOneWidget);
       expect(find.text('Skip this topic'), findsNothing);
+      expect(find.text(_goalNote), findsNothing);
+    });
+
+    testWidgets('a weekly-goal task says it can come back while its goal is '
+        'active', (tester) async {
+      await _pump(
+        tester,
+        [_goalTask],
+        goals: const [
+          StudentGoal(id: 'g1', title: ' RESEARCH', weeklyMinutes: 180),
+        ],
+      );
+      await _longPress(tester, 'Research');
+      expect(find.text('Remove just this task'), findsOneWidget);
+      expect(find.text(_goalNote), findsOneWidget);
+      expect(find.text('Skip this topic'), findsNothing);
+    });
+
+    testWidgets('no goal note on other tasks, even with a goal of that name', (
+      tester,
+    ) async {
+      // "Research" has no goal any more (deleted); the others are not goal
+      // tasks: the student's own, and one linked to a topic.
+      const goals = [
+        StudentGoal(id: 'g2', title: 'Lab report', weeklyMinutes: 60),
+        StudentGoal(id: 'g3', title: 'Revise heaps', weeklyMinutes: 60),
+      ];
+      await _pump(tester, [_goalTask, _student, _novaLinked], goals: goals);
+      for (final title in ['Research', 'Lab report', 'Revise heaps']) {
+        await _longPress(tester, title);
+        expect(find.byType(TaskOptionsSheet), findsOneWidget);
+        expect(find.text(_goalNote), findsNothing, reason: title);
+        Navigator.of(tester.element(find.byType(TaskOptionsSheet))).pop();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    test('isGoalTask: only a Nova task with no topic named like a goal', () {
+      const goals = [StudentGoal(title: 'Research', weeklyMinutes: 60)];
+      DashboardTask t(String title, {bool nova = true, String? topic}) =>
+          DashboardTask(
+            id: 'x',
+            title: title,
+            subject: title,
+            timerDuration: const Duration(minutes: 30),
+            fromNova: nova,
+            studyTopicId: topic,
+          );
+      expect(isGoalTask(t('  RESEARCH '), goals), isTrue);
+      expect(isGoalTask(t('Research', nova: false), goals), isFalse);
+      expect(isGoalTask(t('Research', topic: 'topic-1'), goals), isFalse);
+      expect(isGoalTask(t('Reading'), goals), isFalse);
+      expect(isGoalTask(t('Research'), const []), isFalse);
     });
 
     testWidgets('finished task: no delete, finished work is kept', (

@@ -18,6 +18,7 @@ Map<String, dynamic> planJson({
   List<Map<String, dynamic>> warnings = const [],
   bool saved = false,
   bool dryRun = true,
+  Map<String, dynamic>? startBy,
 }) => {
   'status': status,
   'today': '2026-12-22',
@@ -60,6 +61,7 @@ Map<String, dynamic> planJson({
   'saved': saved,
   'dry_run': dryRun,
   'why_log_id': saved ? 'why-1' : null,
+  'start_by': startBy,
 };
 
 Map<String, dynamic> taskJson(
@@ -101,6 +103,7 @@ WeekPlan plan({
   List<Map<String, dynamic>> warnings = const [],
   bool saved = false,
   bool dryRun = true,
+  Map<String, dynamic>? startBy,
 }) => weekPlanFromJson(
   planJson(
     status: status,
@@ -112,6 +115,7 @@ WeekPlan plan({
     warnings: warnings,
     saved: saved,
     dryRun: dryRun,
+    startBy: startBy,
   ),
 );
 

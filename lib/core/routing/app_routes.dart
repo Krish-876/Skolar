@@ -143,13 +143,15 @@ final goRouterProvider = GoRouter(
     GoRoute(path: '/', builder: (_, _) => const _DevMenu()),
 
     // Central persistent application shell with floating navigation dock
-    StatefulShellRoute.indexedStack(
+    // Tabs sit side by side in a PageView, so they can be swiped between.
+    StatefulShellRoute(
       builder: (context, state, navigationShell) {
         return AppShell(navigationShell: navigationShell);
       },
+      navigatorContainerBuilder: swipeTabsContainer,
       branches: [
         // Tab 0: Home / Dashboard
-        StatefulShellBranch(
+        TabBranch(
           routes: [
             GoRoute(
               path: AppRoutes.dashboard,
@@ -158,7 +160,7 @@ final goRouterProvider = GoRouter(
           ],
         ),
         // Tab 1: Practice / Mock Tests
-        StatefulShellBranch(
+        TabBranch(
           routes: [
             GoRoute(
               path: AppRoutes.mockTests,
@@ -167,7 +169,7 @@ final goRouterProvider = GoRouter(
           ],
         ),
         // Tab 2: Nova AI Assistant
-        StatefulShellBranch(
+        TabBranch(
           routes: [
             GoRoute(
               path: AppRoutes.novaChat,
@@ -176,13 +178,13 @@ final goRouterProvider = GoRouter(
           ],
         ),
         // Tab 3: Campus Feed
-        StatefulShellBranch(
+        TabBranch(
           routes: [
             GoRoute(path: AppRoutes.feed, builder: (_, _) => const FeedPage()),
           ],
         ),
         // Tab 4: Profile
-        StatefulShellBranch(
+        TabBranch(
           routes: [
             GoRoute(
               path: AppRoutes.profile,
