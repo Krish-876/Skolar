@@ -41,6 +41,8 @@ class UpcomingEventsCache {
                 'date': plainDate(e.date),
                 'type': e.type.name,
                 'sourceId': e.sourceId,
+                if (e.gate case final gate?)
+                  'gate': {'id': gate.id, ...gate.toRow()},
               },
           ],
         }),
@@ -60,16 +62,7 @@ class UpcomingEventsCache {
       return (
         data: (
           hasPast: json['hasPast'] as bool,
-          events: [
-            for (final e in json['events'] as List)
-              UpcomingEvent(
-                title: e['title'] as String,
-                subtitle: e['subtitle'] as String,
-                date: DateTime.parse(e['date'] as String),
-                type: UpcomingEventType.values.byName(e['type'] as String),
-                sourceId: e['sourceId'] as String,
-              ),
-          ],
+          events: [for (final e in json['events'] as List) ?_event(e as Map)],
         ),
         savedAt: DateTime.parse(json['savedAt'] as String),
       );
@@ -77,6 +70,25 @@ class UpcomingEventsCache {
       debugPrint('could not read saved upcoming events: $e');
       return null;
     }
+  }
+
+  /// Saves from before gates existed have no `gate` key and are all exams,
+  /// so they still load. A gate saved without its details is dropped rather
+  /// than shown with a guessed lead time.
+  static UpcomingEvent? _event(Map e) {
+    final type = UpcomingEventType.values.byName(e['type'] as String);
+    final gate = e['gate'] is Map
+        ? StudentGate.fromRow((e['gate'] as Map).cast<String, dynamic>())
+        : null;
+    if (type == UpcomingEventType.gate && gate == null) return null;
+    return UpcomingEvent(
+      title: e['title'] as String,
+      subtitle: e['subtitle'] as String,
+      date: DateTime.parse(e['date'] as String),
+      type: type,
+      sourceId: e['sourceId'] as String,
+      gate: gate,
+    );
   }
 
   Future<void> clear() async {

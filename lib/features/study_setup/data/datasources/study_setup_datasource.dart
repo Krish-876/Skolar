@@ -6,6 +6,7 @@ import '../../domain/entities/upcoming_event.dart';
 import '../../domain/repositories/study_setup_repository.dart' show ExamDates;
 
 const _capacityKey = 'capacity_hour_mapping';
+const _gatesTable = 'student_gates';
 
 abstract class StudySetupDataSource {
   /// Null when nobody is signed in.
@@ -16,6 +17,14 @@ abstract class StudySetupDataSource {
   Future<void> saveExamDate(String userSubjectId, ExamType type, DateTime date);
   Future<void> clearExamDate(String userSubjectId, ExamType type);
   Future<UpcomingEvents> getUpcomingExams(DateTime today);
+
+  /// Gates not yet done and due on or after [today], soonest first.
+  Future<List<StudentGate>> getOpenGates(DateTime today);
+
+  /// Inserts [gate] when it has no id, else updates it.
+  Future<void> saveGate(StudentGate gate);
+  Future<void> markGateDone(String gateId, DateTime at);
+  Future<void> deleteGate(String gateId);
 }
 
 class StudySetupSupabaseDataSource implements StudySetupDataSource {
@@ -126,6 +135,55 @@ class StudySetupSupabaseDataSource implements StudySetupDataSource {
     // Nothing ahead: check once whether any date was ever set.
     final any = await _client.from('user_subject_exams').select('id').limit(1);
     return (events: events, hasPast: any.isNotEmpty);
+  }
+
+  @override
+  Future<List<StudentGate>> getOpenGates(DateTime today) async {
+    _signedInUserId; // signed out is an error, not "no gates"
+    final rows = await _client
+        .from(_gatesTable)
+        .select('id, title, kind, due_date, lead_days, source_url, checked_on')
+        .eq('user_id', _signedInUserId)
+        .isFilter('done_at', null)
+        .gte('due_date', plainDate(today))
+        .order('due_date', ascending: true);
+    return [for (final row in rows) StudentGate.fromRow(row)];
+  }
+
+  @override
+  Future<void> saveGate(StudentGate gate) async {
+    final userId = _signedInUserId;
+    final id = gate.id;
+    if (id == null) {
+      await _client.from(_gatesTable).insert({
+        'user_id': userId,
+        ...gate.toRow(),
+      });
+    } else {
+      await _client
+          .from(_gatesTable)
+          .update(gate.toRow())
+          .eq('id', id)
+          .eq('user_id', userId);
+    }
+  }
+
+  @override
+  Future<void> markGateDone(String gateId, DateTime at) async {
+    await _client
+        .from(_gatesTable)
+        .update({'done_at': at.toUtc().toIso8601String()})
+        .eq('id', gateId)
+        .eq('user_id', _signedInUserId);
+  }
+
+  @override
+  Future<void> deleteGate(String gateId) async {
+    await _client
+        .from(_gatesTable)
+        .delete()
+        .eq('id', gateId)
+        .eq('user_id', _signedInUserId);
   }
 
   static String _subjectShortName(Object? userSubject) {

@@ -1,5 +1,71 @@
-/// Only exams for now; other event types can be added here later.
-enum UpcomingEventType { exam }
+import 'study_setup.dart';
+
+enum UpcomingEventType { exam, gate }
+
+/// The kinds of window a student can enter; [name] is the stored value.
+enum GateKind { registration, proposal, form, other }
+
+String gateKindLabel(GateKind kind) => switch (kind) {
+  GateKind.registration => 'Registration',
+  GateKind.proposal => 'Proposal',
+  GateKind.form => 'Form',
+  GateKind.other => 'Deadline',
+};
+
+const gateTitleMaxLength = 120;
+const gateMaxLeadDays = 180;
+const gateDefaultLeadDays = 7;
+
+/// A deadline the student entered: a registration, proposal or form window
+/// that closes on [dueDate]. A row of `student_gates`.
+class StudentGate {
+  /// Null until it has been saved.
+  final String? id;
+  final String title;
+  final GateKind kind;
+
+  /// The last day the window is open (local midnight).
+  final DateTime dueDate;
+
+  /// How many days ahead of [dueDate] it starts to count as urgent.
+  final int leadDays;
+  final String? sourceUrl;
+
+  /// The day the student last confirmed the date at [sourceUrl].
+  final DateTime? checkedOn;
+
+  const StudentGate({
+    this.id,
+    required this.title,
+    required this.kind,
+    required this.dueDate,
+    this.leadDays = gateDefaultLeadDays,
+    this.sourceUrl,
+    this.checkedOn,
+  });
+
+  factory StudentGate.fromRow(Map<String, dynamic> row) => StudentGate(
+    id: row['id'] as String,
+    title: row['title'] as String,
+    kind: GateKind.values.asNameMap()[row['kind']] ?? GateKind.other,
+    dueDate: DateTime.parse(row['due_date'] as String),
+    leadDays: (row['lead_days'] as num?)?.toInt() ?? gateDefaultLeadDays,
+    sourceUrl: row['source_url'] as String?,
+    checkedOn: row['checked_on'] == null
+        ? null
+        : DateTime.parse(row['checked_on'] as String),
+  );
+
+  /// The columns the student edits, as a `student_gates` row.
+  Map<String, dynamic> toRow() => {
+    'title': title.trim(),
+    'kind': kind.name,
+    'due_date': plainDate(dueDate),
+    'lead_days': leadDays,
+    'source_url': sourceUrl,
+    'checked_on': checkedOn == null ? null : plainDate(checkedOn!),
+  };
+}
 
 /// Something dated that is coming up for the student.
 class UpcomingEvent {
@@ -10,8 +76,12 @@ class UpcomingEvent {
   final DateTime date;
   final UpcomingEventType type;
 
-  /// The record to edit: `user_subjects.id` for an exam.
+  /// The record to edit: `user_subjects.id` for an exam, `student_gates.id`
+  /// for a gate.
   final String sourceId;
+
+  /// The whole gate, so it can be edited; null for an exam.
+  final StudentGate? gate;
 
   const UpcomingEvent({
     required this.title,
@@ -19,7 +89,45 @@ class UpcomingEvent {
     required this.date,
     required this.type,
     required this.sourceId,
+    this.gate,
   });
+
+  factory UpcomingEvent.fromGate(StudentGate gate) => UpcomingEvent(
+    title: gate.title,
+    subtitle: gateKindLabel(gate.kind),
+    date: gate.dueDate,
+    type: UpcomingEventType.gate,
+    sourceId: gate.id!,
+    gate: gate,
+  );
+}
+
+/// Exams are urgent this many days out.
+const examUrgentDays = 3;
+
+/// Whether [event] should be flagged on [today]: an exam within
+/// [examUrgentDays], a gate within its own lead days.
+bool isUrgent(UpcomingEvent event, DateTime today) =>
+    daysUntil(event.date, today) <=
+    switch (event.type) {
+      UpcomingEventType.exam => examUrgentDays,
+      UpcomingEventType.gate => event.gate?.leadDays ?? gateDefaultLeadDays,
+    };
+
+/// Events from [today] onwards, urgent ones first and then by date, so an
+/// open window is never pushed off the card by later exams. Stable for ties.
+List<UpcomingEvent> cardOrder(Iterable<UpcomingEvent> events, DateTime today) {
+  final ahead = [
+    for (final (i, e) in events.indexed)
+      if (daysUntil(e.date, today) >= 0)
+        (i: i, e: e, urgent: isUrgent(e, today)),
+  ];
+  ahead.sort((a, b) {
+    if (a.urgent != b.urgent) return a.urgent ? -1 : 1;
+    final byDate = a.e.date.compareTo(b.e.date);
+    return byDate != 0 ? byDate : a.i.compareTo(b.i);
+  });
+  return [for (final x in ahead) x.e];
 }
 
 /// [hasPast] tells "never set" apart from "all over"; it is only meaningful

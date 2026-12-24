@@ -155,7 +155,10 @@ void main() {
         find.text("Couldn't refresh, last updated 2:00 PM"),
         findsOneWidget,
       );
-      expect(find.text('Could not load your exam dates.'), findsNothing);
+      expect(
+        find.text('Could not load your exams and deadlines.'),
+        findsNothing,
+      );
 
       s
         ..offline = false
@@ -209,7 +212,10 @@ void main() {
           reopenedAt: reopenedAt,
         );
         _expectNoInvitation();
-        expect(find.text('No upcoming exams saved.'), findsOneWidget);
+        expect(
+          find.text('No upcoming exams or deadlines saved.'),
+          findsOneWidget,
+        );
         expect(find.text('Retry'), findsOneWidget);
       });
     }
@@ -217,7 +223,10 @@ void main() {
     testWidgets('nothing saved yet: the error message', (tester) async {
       await _pump(tester, FakeServer()..offline = true);
       await _waitOutRetries(tester);
-      expect(find.text('Could not load your exam dates.'), findsOneWidget);
+      expect(
+        find.text('Could not load your exams and deadlines.'),
+        findsOneWidget,
+      );
       expect(find.textContaining("Couldn't refresh"), findsNothing);
       _expectNoInvitation();
     });
@@ -228,7 +237,10 @@ void main() {
       await _pump(tester, FakeServer(userId: 'user-2')..offline = true);
       await _waitOutRetries(tester);
       expect(find.text('DSA'), findsNothing);
-      expect(find.text('Could not load your exam dates.'), findsOneWidget);
+      expect(
+        find.text('Could not load your exams and deadlines.'),
+        findsOneWidget,
+      );
     });
 
     test('sign-out clears them, and nothing else', () async {
@@ -339,7 +351,10 @@ void main() {
       ..examRows = [_exam('2026-03-20'), _exam('2026-03-25', subject: 'OS')];
     await _pump(tester, s);
 
-    final r = s.requests.single; // no query per subject
+    // One for exams (no query per subject); gates are asked separately.
+    final r = s.requests
+        .where((r) => r.url.path.endsWith('/user_subject_exams'))
+        .single;
     expect(r.url.queryParameters['exam_date'], 'gte.2026-03-10');
     expect(r.url.queryParameters['order'], startsWith('exam_date.asc'));
     expect(r.url.queryParameters['select'], contains('user_subjects!inner('));
@@ -446,7 +461,10 @@ void main() {
     final s = FakeServer()..failing = true;
     await _pump(tester, s);
     await _waitOutRetries(tester);
-    expect(find.text('Could not load your exam dates.'), findsOneWidget);
+    expect(
+      find.text('Could not load your exams and deadlines.'),
+      findsOneWidget,
+    );
     expect(find.text('Set exam dates'), findsNothing);
 
     s
