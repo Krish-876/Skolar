@@ -446,7 +446,7 @@ migrations alone differs from production until this migration is applied.
 - **`20261225100000_os_track_seed.sql`** seeds the Operating Systems track
   from `docs/curriculum/os.md`: 18 `study_topics` (`scope 'base'`,
   `track 'os'`, stages `foundation` and `interview`, fixed ids
-  `b05e0000-…`), their `study_topic_prereqs` and a primary and backup
+  `b05e0000-…`, a soft `target_week` of 1 to 5 each), their `study_topic_prereqs` and a primary and backup
   `study_resources` link each. Every insert is `ON CONFLICT DO NOTHING`, so
   running it twice changes nothing and a later fix to a row is never
   overwritten; it touches no student table.

@@ -787,7 +787,10 @@ modified.
     review"), and a checked primary (GeeksforGeeks) and backup link.
     Migration `20261225100000_os_track_seed.sql` seeds it as `scope 'base'`,
     `track 'os'` with fixed ids, `ON CONFLICT DO NOTHING`, and touches no
-    student row. `backend/tests/test_os_curriculum.py` keeps the table and
+    student row. Each topic has a soft `target_week` (1 to 5) counted from the
+    student's `started_on`: missing one only marks the plan at risk
+    (`track_dates_missed`), and no topic's week is earlier than a
+    prerequisite's. `backend/tests/test_os_curriculum.py` keeps the table and
     the migration the same. Skolar only links to these pages and never copies
     their text.
   - *Starting a track:* the app's Placement prep page (from the Subjects

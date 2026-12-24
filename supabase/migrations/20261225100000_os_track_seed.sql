@@ -13,29 +13,32 @@
 --     track for anyone, and no track is chosen from a student's year, branch or subjects.
 --
 -- est_minutes are estimates; how each was worked out is in docs/curriculum/os.md.
+-- target_week is a soft week (1 to 5) counted from the student's student_tracks.started_on. It is
+-- not a deadline: missing it only marks a plan at risk. No topic's week is earlier than any of its
+-- prerequisites' weeks.
 
-INSERT INTO public.study_topics (id, scope, track, name, stage, est_minutes, sort_order)
-SELECT v.id::uuid, 'base', 'os', v.name, v.stage, v.est_minutes, v.sort_order
+INSERT INTO public.study_topics (id, scope, track, name, stage, est_minutes, sort_order, target_week)
+SELECT v.id::uuid, 'base', 'os', v.name, v.stage, v.est_minutes, v.sort_order, v.target_week
 FROM (VALUES
-    ('b05e0000-0000-4000-8000-000000001001', 'What an OS does, kernel mode and system calls', 'foundation', 35, 10),
-    ('b05e0000-0000-4000-8000-000000001002', 'Processes', 'foundation', 33, 20),
-    ('b05e0000-0000-4000-8000-000000001003', 'Threads', 'foundation', 34, 30),
-    ('b05e0000-0000-4000-8000-000000001004', 'CPU scheduling', 'foundation', 52, 40),
-    ('b05e0000-0000-4000-8000-000000001005', 'Inter-process communication', 'foundation', 33, 50),
-    ('b05e0000-0000-4000-8000-000000001006', 'Synchronization', 'foundation', 48, 60),
-    ('b05e0000-0000-4000-8000-000000001007', 'Classic synchronization problems', 'foundation', 48, 70),
-    ('b05e0000-0000-4000-8000-000000001008', 'Deadlocks', 'foundation', 47, 80),
-    ('b05e0000-0000-4000-8000-000000001009', 'Memory management and paging', 'foundation', 50, 90),
-    ('b05e0000-0000-4000-8000-000000001010', 'Virtual memory and page replacement', 'foundation', 51, 100),
-    ('b05e0000-0000-4000-8000-000000001011', 'File systems', 'foundation', 33, 110),
-    ('b05e0000-0000-4000-8000-000000001012', 'Disk scheduling and I/O', 'foundation', 52, 120),
-    ('b05e0000-0000-4000-8000-000000002001', 'Interview: processes and threads', 'interview', 63, 130),
-    ('b05e0000-0000-4000-8000-000000002002', 'Interview: scheduling problems', 'interview', 66, 140),
-    ('b05e0000-0000-4000-8000-000000002003', 'Interview: synchronization and deadlock', 'interview', 66, 150),
-    ('b05e0000-0000-4000-8000-000000002004', 'Interview: memory', 'interview', 66, 160),
-    ('b05e0000-0000-4000-8000-000000002005', 'Interview: mixed OS questions', 'interview', 82, 170),
-    ('b05e0000-0000-4000-8000-000000002006', 'Interview: explaining OS answers aloud', 'interview', 80, 180)
-) AS v(id, name, stage, est_minutes, sort_order)
+    ('b05e0000-0000-4000-8000-000000001001', 'What an OS does, kernel mode and system calls', 'foundation', 35, 10, 1),
+    ('b05e0000-0000-4000-8000-000000001002', 'Processes', 'foundation', 33, 20, 1),
+    ('b05e0000-0000-4000-8000-000000001003', 'Threads', 'foundation', 34, 30, 1),
+    ('b05e0000-0000-4000-8000-000000001004', 'CPU scheduling', 'foundation', 52, 40, 1),
+    ('b05e0000-0000-4000-8000-000000001005', 'Inter-process communication', 'foundation', 33, 50, 1),
+    ('b05e0000-0000-4000-8000-000000001006', 'Synchronization', 'foundation', 48, 60, 2),
+    ('b05e0000-0000-4000-8000-000000001007', 'Classic synchronization problems', 'foundation', 48, 70, 2),
+    ('b05e0000-0000-4000-8000-000000001008', 'Deadlocks', 'foundation', 47, 80, 2),
+    ('b05e0000-0000-4000-8000-000000001009', 'Memory management and paging', 'foundation', 50, 90, 2),
+    ('b05e0000-0000-4000-8000-000000001010', 'Virtual memory and page replacement', 'foundation', 51, 100, 3),
+    ('b05e0000-0000-4000-8000-000000001011', 'File systems', 'foundation', 33, 110, 3),
+    ('b05e0000-0000-4000-8000-000000001012', 'Disk scheduling and I/O', 'foundation', 52, 120, 3),
+    ('b05e0000-0000-4000-8000-000000002001', 'Interview: processes and threads', 'interview', 63, 130, 4),
+    ('b05e0000-0000-4000-8000-000000002002', 'Interview: scheduling problems', 'interview', 66, 140, 4),
+    ('b05e0000-0000-4000-8000-000000002003', 'Interview: synchronization and deadlock', 'interview', 66, 150, 4),
+    ('b05e0000-0000-4000-8000-000000002004', 'Interview: memory', 'interview', 66, 160, 5),
+    ('b05e0000-0000-4000-8000-000000002005', 'Interview: mixed OS questions', 'interview', 82, 170, 5),
+    ('b05e0000-0000-4000-8000-000000002006', 'Interview: explaining OS answers aloud', 'interview', 80, 180, 5)
+) AS v(id, name, stage, est_minutes, sort_order, target_week)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.study_topic_prereqs (topic_id, prereq_id)

@@ -124,8 +124,27 @@ def test_total_in_the_document_matches_the_table():
 def test_migration_topics_match_the_table():
     rows = _rows()
     assert seed_topics() == [
-        (r.id, r.name, r.stage, str(r.minutes), str((n + 1) * 10)) for n, r in enumerate(rows)
+        (r.id, r.name, r.stage, str(r.minutes), str((n + 1) * 10), str(r.week)) for n, r in enumerate(rows)
     ]
+    assert "sort_order, target_week)" in seed_sql()  # the week really is the target_week column
+
+
+def test_weeks_are_the_planned_soft_weeks():
+    weeks = {r.key: r.week for r in _rows()}
+    expected = {**{f"F{i}": 1 for i in range(1, 6)}, **{f"F{i}": 2 for i in range(6, 10)},
+                **{f"F{i}": 3 for i in range(10, 13)}, **{f"I{i}": 4 for i in range(1, 4)},
+                **{f"I{i}": 5 for i in range(4, 7)}}
+    assert weeks == expected
+    from tests.os_curriculum import TABLE
+
+    assert "counted from the day the student starts the track" in TABLE.read_text(encoding="utf-8")
+
+
+def test_no_topic_has_an_earlier_week_than_a_prerequisite():
+    by_key = _by_key()
+    for r in _rows():
+        for p in r.prereqs:
+            assert by_key[p].week <= r.week, f"{r.key} (week {r.week}) needs {p} (week {by_key[p].week})"
 
 
 def test_migration_prerequisites_match_the_table():

@@ -21,6 +21,7 @@ class Row:
     id: str
     name: str
     stage: str
+    week: int  # soft target week, counted from the student's start date
     prereqs: tuple[str, ...]  # keys
     minutes: int
     basis: str
@@ -35,10 +36,10 @@ def table_rows() -> list[Row]:
         if not re.match(r"^\| [FI]\d+ \|", line):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        assert len(cells) == 10, line
-        key, tid, name, stage, pre, minutes, basis, primary, backup, checked = cells
+        assert len(cells) == 11, line
+        key, tid, name, stage, week, pre, minutes, basis, primary, backup, checked = cells
         prereqs = () if pre == "-" else tuple(p.strip() for p in pre.split(","))
-        rows.append(Row(key, tid, name, stage, prereqs, int(minutes), basis, primary, backup, checked))
+        rows.append(Row(key, tid, name, stage, int(week), prereqs, int(minutes), basis, primary, backup, checked))
     return rows
 
 
@@ -60,7 +61,7 @@ def seed_sql() -> str:
 
 
 def seed_topics() -> list[tuple[str, ...]]:
-    """(id, name, stage, est_minutes, sort_order)"""
+    """(id, name, stage, est_minutes, sort_order, target_week)"""
     return _values(seed_sql(), "study_topics")
 
 
@@ -82,11 +83,11 @@ def planner_rows(progress: dict[str, str] | None = None, user_id: str | None = N
         links.setdefault(topic_id, []).append(prereq_id)
     progress = progress or {}
     rows = []
-    for tid, name, stage, minutes, sort in seed_topics():
+    for tid, name, stage, minutes, sort, week in seed_topics():
         rows.append({
             "id": tid, "scope": "base", "campus_id": None, "user_id": None, "subject_id": None,
             "custom_subject_id": None, "track": "os", "name": name, "est_minutes": int(minutes),
-            "sort_order": int(sort), "target_week": None, "exam_type": None, "counter_total": None,
+            "sort_order": int(sort), "target_week": int(week), "exam_type": None, "counter_total": None,
             "is_optional": False, "is_active": True, "stage": stage,
             "study_topic_prereqs": [{"prereq_id": p} for p in links.get(tid, [])],
             "study_progress": (

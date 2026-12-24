@@ -66,6 +66,15 @@ SELECT pg_temp.ok((SELECT count(*) FROM public.study_topics WHERE track = 'os'
 SELECT pg_temp.ok((SELECT count(*) FILTER (WHERE stage = 'foundation') = 12
     AND count(*) FILTER (WHERE stage = 'interview') = 6 FROM public.study_topics WHERE track = 'os'),
     '12 foundation and 6 interview topics');
+-- Soft weeks, counted from student_tracks.started_on: F1-F5 1, F6-F9 2, F10-F12 3, I1-I3 4, I4-I6 5.
+SELECT pg_temp.ok((SELECT string_agg(target_week::text, ',' ORDER BY sort_order)
+    FROM public.study_topics WHERE track = 'os') = '1,1,1,1,1,2,2,2,2,3,3,3,4,4,4,5,5,5',
+    'every topic has its soft week');
+SELECT pg_temp.ok(NOT EXISTS (
+    SELECT 1 FROM public.study_topic_prereqs p
+    JOIN public.study_topics t ON t.id = p.topic_id JOIN public.study_topics f ON f.id = p.prereq_id
+    WHERE t.track = 'os' AND f.target_week > t.target_week),
+    'no topic is in an earlier week than a prerequisite');
 SELECT pg_temp.ok((SELECT count(*) FROM public.study_resources r JOIN public.study_topics t
     ON t.id = r.study_topic_id WHERE t.track = 'os' AND r.is_active AND r.url LIKE 'https://%') = 36,
     'a primary and a backup https link per topic');

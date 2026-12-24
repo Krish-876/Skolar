@@ -23,6 +23,7 @@ from tests.test_study_planner_service import (  # noqa: F401 - api is a fixture
     api,
     build,
     call,
+    hours,
     profile,
     raw,
     topic,
@@ -210,3 +211,55 @@ def test_levels_used_lists_every_track_read_or_used():
     assert sps.levels_used(r, ME) == {"os": None}
     r.knowledge_loaded = False
     assert sps.levels_used(r, ME) is None
+
+
+# --------------------------------------------------------------------------- #
+# Soft target weeks (target_week counts from the student's started_on)
+# --------------------------------------------------------------------------- #
+
+
+def _just_started(minutes: int, level: str = "learning"):
+    """The real OS track, started today, at ``level``, with ``minutes`` every day."""
+    started = {"user_id": ME, "track": "os", "started_on": TODAY.isoformat(), "paused_at": None}
+    r = _raw(level, tracks=[started])
+    r.config = hours(minutes)
+    return r
+
+
+def test_seeded_weeks_reach_the_planner():
+    weeks = {row["id"]: row["target_week"] for row in planner_rows()}
+    assert [weeks[t] for t in FOUNDATIONS] == [1] * 5 + [2] * 4 + [3] * 3
+    assert [weeks[t] for t in INTERVIEW] == [4] * 3 + [5] * 3
+
+
+def test_fifteen_minutes_a_day_just_started_is_at_risk_with_track_dates_missed():
+    week = build(_just_started(15))
+    assert week.status == "at_risk"
+    assert any(w["code"] == "track_dates_missed" and w["tracks"] == ["os"] for w in week.warnings), week.warnings
+    assert _planned(week) and _planned(week)[0] == F1  # the work is still planned, basics first
+
+
+def test_sixty_minutes_a_day_just_started_is_on_track():
+    week = build(_just_started(60))
+    assert week.status == "on_track", week.warnings
+    assert not any(w["code"] == "track_dates_missed" for w in week.warnings)
+
+
+def test_no_topic_has_an_earlier_week_than_any_of_its_prerequisites():
+    rows = planner_rows()
+    weeks = {row["id"]: row["target_week"] for row in rows}
+    for row in rows:
+        for link in row["study_topic_prereqs"]:
+            assert weeks[link["prereq_id"]] <= weeks[row["id"]], (NAMES[row["id"]], NAMES[link["prereq_id"]])
+
+
+@pytest.mark.parametrize("tracks", [[], [_track(paused=True)]], ids=["not_started", "paused"])
+def test_with_weeks_and_level_learning_a_student_without_the_track_has_an_unchanged_plan(tracks):
+    mine = [topic(est=90, name="Arrays"), topic(est=60, name="Heaps")]
+    before = raw(mine, prof=profile(tracks=tracks), config=hours(15))
+    with_os = raw([*mine, *planner_rows()], prof=profile(tracks=tracks), config=hours(15))
+    with_os.knowledge = [{"user_id": ME, "track": "os", "level": "learning"}]
+    assert all(row["target_week"] for row in planner_rows())  # the weeks really are there
+    assert build(with_os).as_response() == build(before).as_response()
+    assert build(with_os).payload == build(before).payload
+    assert not any(w["code"] == "track_dates_missed" for w in build(with_os).warnings)
