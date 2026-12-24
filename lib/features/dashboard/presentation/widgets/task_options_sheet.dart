@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
+import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
@@ -48,6 +50,16 @@ class RemovableTaskTile extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Whether [task] is a weekly-goal task of one of [goals]: a Nova task with
+/// no study topic whose title is a goal's title (trimmed, ignoring case), the
+/// way the planner matches them.
+bool isGoalTask(DashboardTask task, Iterable<StudentGoal> goals) {
+  if (!task.fromNova || task.studyTopicId != null) return false;
+  final key = task.title.trim().toLowerCase();
+  return key.isNotEmpty &&
+      goals.any((g) => g.title.trim().toLowerCase() == key);
 }
 
 /// The menu for [task]: what can be removed, or why nothing can.
@@ -136,6 +148,14 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
     final blocked = taskRemovalBlockedReason(ref.watch, task) ?? _refused;
     final topicName = task.studyTopicName;
     final linked = task.fromNova && task.studyTopicId != null;
+    // Goals are read only for a task that could be a goal's.
+    final goalTask =
+        task.fromNova &&
+        task.studyTopicId == null &&
+        isGoalTask(
+          task,
+          ref.watch(studentGoalsProvider).valueOrNull ?? const [],
+        );
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
       child: SingleChildScrollView(
@@ -174,6 +194,11 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
                     ? const Text(
                         'It can come back in your next plan, because its '
                         'topic is not finished yet.',
+                      )
+                    : goalTask
+                    ? const Text(
+                        'It can come back in your next plan while its goal '
+                        'is active.',
                       )
                     : null,
                 onTap: () => _choose(TaskRemovalKind.removeJustThis),

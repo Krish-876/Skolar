@@ -186,6 +186,25 @@ class KnowledgeGap {
       heldTopics.where((t) => !t.hasKeptTask).toList(growable: false);
 }
 
+/// The latest day the student can start dated work (exam and target dates),
+/// doing none of it before, and the plan stays on track (`start_by`). Based on
+/// the time estimates.
+class StartBy {
+  /// ISO yyyy-MM-dd.
+  final String date;
+
+  /// The date at risk when starting a day later: its name ("DSA Quiz 1", or a
+  /// topic's name for its own target date) and its day (ISO yyyy-MM-dd).
+  final String limitedByLabel;
+  final String limitedByDate;
+
+  const StartBy({
+    required this.date,
+    required this.limitedByLabel,
+    required this.limitedByDate,
+  });
+}
+
 class WeekPlan {
   final WeekPlanStatus status;
 
@@ -216,6 +235,10 @@ class WeekPlan {
   /// (or there are no goals).
   final List<GoalShort> goalShorts;
 
+  /// Null when the plan is not on track, has no exam or target dates, or
+  /// there are no study hours.
+  final StartBy? startBy;
+
   const WeekPlan({
     required this.status,
     required this.today,
@@ -231,6 +254,7 @@ class WeekPlan {
     this.knowledgeGaps = const [],
     this.heldNotCounted = 0,
     this.goalShorts = const [],
+    this.startBy,
   });
 
   bool get hasTasks => days.values.any((d) => d.isNotEmpty);

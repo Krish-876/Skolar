@@ -438,6 +438,11 @@ class _PlanView extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(planStatusMessage(plan, hasGoals: goals.isNotEmpty), style: _body),
+        if (startByMessage(plan) case final startBy?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(startBy, style: _body),
+          ),
         for (final e in plan.behindWeeks.entries)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -479,6 +484,23 @@ class _PlanView extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// How long dated work can wait (`start_by`), or null to show nothing.
+String? startByMessage(WeekPlan plan) {
+  final s = plan.startBy;
+  if (s == null) return null;
+  final day = DateTime.tryParse(s.date);
+  final today = DateTime.tryParse(plan.today);
+  if (day == null || today == null || !day.isAfter(today)) {
+    return 'Your dated work needs study time from today.';
+  }
+  final what = s.limitedByLabel.isEmpty
+      ? 'some of your dated work'
+      : s.limitedByLabel;
+  return 'Your dated work can wait until ${DateFormat('EEE d MMM').format(day)}. '
+      'Start after that and $what is at risk. This relies on the time '
+      'estimates.';
 }
 
 /// [track] is shown by its name when it is a known track id, never as the id.

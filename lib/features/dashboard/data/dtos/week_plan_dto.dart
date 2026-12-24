@@ -49,6 +49,24 @@ WeekPlan weekPlanFromJson(Map<String, dynamic> json) {
     knowledgeGaps: _knowledgeGaps(json['knowledge_gaps']),
     heldNotCounted: _heldNotCounted(json['warnings']),
     goalShorts: _goalShorts(json['warnings']),
+    startBy: _startBy(json['start_by']),
+  );
+}
+
+/// `start_by`, best effort: missing or malformed means nothing is shown.
+StartBy? _startBy(Object? raw) {
+  if (raw is! Map) return null;
+  final date = raw['date'];
+  final limit = raw['limited_by'];
+  if (date is! String || DateTime.tryParse(date) == null || limit is! Map) {
+    return null;
+  }
+  final label = limit['label'];
+  final day = limit['date'];
+  return StartBy(
+    date: date,
+    limitedByLabel: label is String ? label.trim() : '',
+    limitedByDate: day is String ? day : '',
   );
 }
 

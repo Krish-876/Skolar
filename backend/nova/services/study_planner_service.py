@@ -62,6 +62,14 @@ goal, day)``. A minimum that does not fit is reported (``goal_minimum_short``); 
 infeasible and :func:`evaluate` proves it works without the reserved blocks, the option
 ``pause_goal_minimums`` is offered. A minimum is never removed by the planner.
 
+Latest safe start (``start_by`` in the response, never saved): when the plan is on_track and has
+hard-dated work, the latest day the student can start dated topics, doing none before it, and the
+planner still returns on_track (see :func:`start_by`). Hard dates only, judged on
+``dated_prerequisites(hard_view(topics))`` with every topic kept. Waiting is modelled by in-memory
+blocks that fill each earlier day; the student's tasks, today's frozen tasks and goal blocks stay.
+``limited_by`` is the earliest hard date missed or at risk when starting a day later. Computing it
+changes nothing in the plan, ids, payload or status.
+
 Knowledge levels: only topics with ``stage = 'interview'`` are affected; a NULL stage plans exactly
 as above. See :func:`apply_knowledge`. When an interview topic that could be planned is loaded (one
 without a track, or in a track the student started and has not paused), two more reads run:
@@ -94,12 +102,15 @@ from typing import Any, cast
 
 from nova.services.knowledge_tracks import track_name, track_short_name
 from nova.services.placement_planner import (
+    DEFAULT_CONFIG,
     ExistingTask,
     PlacementPlan,
     PlannedTask,
     PlannerInput,
     PlannerValidationError,
     Topic,
+    estimate_pace,
+    remaining_minutes,
     replan_missed,
 )
 
@@ -1323,6 +1334,177 @@ def infeasible_options(topics: Sequence[StudyTopic], setup: PlanSetup, ev: Evalu
     return options
 
 
+def binding_deadlines(topics: Sequence[StudyTopic]) -> dict[str, Deadline]:
+    """For each topic: the earliest hard date among itself and the topics that need it, directly or
+    indirectly. Ties go to the topic first in sort order, as in :func:`needed_before`."""
+    by_id = {t.id: t for t in topics}
+    out: dict[str, Deadline] = {}
+    for t in sorted(topics, key=lambda x: (x.sort_order, x.id)):
+        d = t.deadline
+        if d is None or not d.hard:
+            continue
+        if d.kind == "target" and not d.label:
+            d = replace(d, label=t.name)
+        stack, seen = [t.id], set()
+        while stack:
+            p = stack.pop()
+            if p in seen or p not in by_id:
+                continue
+            seen.add(p)
+            if p not in out or d.day < out[p].day:
+                out[p] = d
+            stack.extend(by_id[p].prereqs)
+    return out
+
+
+def _with_waiting(setup: PlanSetup, start: date) -> PlanSetup:
+    """``setup`` with every day before ``start`` filled up: one block per day takes the minutes its
+    fixed tasks (and today's used-up time) leave free, so the planner places nothing there. The
+    blocks have no topic and ids that sort after every real id, so the status run counts the real
+    tasks of a day first. In memory only: never saved or returned."""
+    taken: dict[date, int] = {setup.today: elapsed_block_minutes(setup, setup.stated)}
+    for f in setup.fixed:
+        taken[f.planned_for] = taken.get(f.planned_for, 0) + f.minutes
+    filler: list[ExistingTask] = []
+    day = setup.today
+    while day < start:
+        free = setup.stated.get(day.weekday(), 0) - taken.get(day, 0)
+        if free > 0:
+            filler.append(ExistingTask(f"~waiting~{day.isoformat()}", None, day, free))
+        day += timedelta(days=1)
+    return replace(setup, fixed=setup.fixed + tuple(filler))
+
+
+def _latest_start_bound(view: Sequence[StudyTopic], setup: PlanSetup) -> date:
+    """A day the start can never be later than, from minutes alone: all work due by a hard date must
+    fit in the minutes the status run has free (85% of a day) from the start to that date. Work is
+    counted low (every fixed minute of a topic counts as done) and room high (no piece sizes), so a
+    start after this day misses a date in every planner run. It only narrows the search; every
+    answer is still proved by :func:`evaluate`. ``today - 1`` when even today cannot fit."""
+    cfg = DEFAULT_CONFIG
+    planner_topics = [
+        Topic(id=t.id, subject=t.group, est_minutes=t.est_minutes, status=t.status, focused_minutes=t.focused_minutes,
+              counter_done=t.counter_done, counter_total=t.counter_total)
+        for t in view
+    ]
+    pace = estimate_pace(planner_topics, cfg)
+    fixed_on_topic: dict[str, int] = {}
+    fixed_on_day: dict[date, int] = {setup.today: elapsed_block_minutes(setup, setup.stated)}
+    for f in setup.fixed:
+        if f.planned_for < setup.today:
+            continue
+        fixed_on_day[f.planned_for] = fixed_on_day.get(f.planned_for, 0) + f.minutes
+        if f.topic_id is not None:
+            fixed_on_topic[f.topic_id] = fixed_on_topic.get(f.topic_id, 0) + f.minutes
+    due: dict[date, int] = {}
+    for t, pt in zip(view, planner_topics, strict=True):
+        if t.deadline is None:
+            continue
+        work = max(0, remaining_minutes(pt, pace, cfg) - fixed_on_topic.get(t.id, 0))
+        if work:
+            due[t.deadline.day] = due.get(t.deadline.day, 0) + work
+    if not due:
+        return max(setup.today, max((t.deadline.day for t in view if t.deadline), default=setup.today))
+
+    def room(day: date) -> int:
+        usable = math.floor(setup.stated.get(day.weekday(), 0) * cfg.status_fraction + 1e-9)
+        return max(0, usable - fixed_on_day.get(day, 0))
+
+    # Per date: the latest start whose room up to that date holds all work due by it.
+    bound = max(due)
+    total = 0
+    for dl in sorted(due):
+        total += due[dl]
+        start, have = dl, room(dl)
+        while have < total and start >= setup.today:
+            start -= timedelta(days=1)
+            have += room(start)
+        if start < setup.today:
+            return setup.today - timedelta(days=1)
+        bound = min(bound, start)
+    return bound
+
+
+@dataclass(frozen=True)
+class StartBy:
+    day: date
+    limited_by: Deadline
+
+
+def start_by(topics: Sequence[StudyTopic], setup: PlanSetup) -> StartBy | None:
+    """The latest day the student can start dated work, doing none of it before, and the plan is
+    still on_track; and the earliest hard date at risk when starting a day later.
+
+    Judged on hard dates only: track dates are taken away and prerequisites dated early
+    (:func:`dated_prerequisites`), with every topic kept so the learned pace is the same. Waiting is
+    modelled by blocks that fill each earlier day (see :func:`_with_waiting`); the student's tasks,
+    today's frozen tasks and goal blocks stay. The day is found by search up to the last hard date,
+    each try run through :func:`evaluate`. None when there is no hard-dated work or no study hours.
+    Pure: the plan that is returned is never touched.
+    """
+    view = dated_prerequisites(hard_view(topics))
+    hard = [t.deadline for t in hard_view(topics) if t.deadline is not None]
+    if not hard or sum(setup.stated.values()) <= 0:
+        return None
+    binding = binding_deadlines(topics)
+    last = max(d.day for d in hard)
+    tried: dict[date, Evaluation] = {}
+
+    def run(start: date) -> Evaluation:
+        if start not in tried:
+            tried[start] = evaluate(view, _with_waiting(setup, start))
+        return tried[start]
+
+    def works(start: date) -> bool:
+        return run(start).status == "on_track"
+
+    # Largest start in today..hi that works: try the bound first, then step down in doubling steps
+    # and bisect. A later start never makes the plan easier, so the answer is the last day that works.
+    hi = min(last, _latest_start_bound(view, setup))
+    found: date | None = None
+    if hi >= setup.today:
+        if works(hi):
+            found = hi
+        else:
+            bad, step = hi, 1
+            while found is None:
+                probe = max(setup.today, hi - timedelta(days=step))
+                if works(probe):
+                    found = probe
+                elif probe == setup.today:
+                    break
+                else:
+                    bad, step = probe, step * 2
+            if found is not None:
+                lo = found
+                while (bad - lo).days > 1:
+                    mid = lo + timedelta(days=(bad - lo).days // 2)
+                    if works(mid):
+                        lo = mid
+                    else:
+                        bad = mid
+                found = lo
+    day = found or setup.today
+
+    after = run(day + timedelta(days=1))
+    late = set(after.hard_missed) | set(after.soft_missed) | set(after.plan.affected_topics)
+    at_risk = [binding[t] for t in late if t in binding]
+    if at_risk:
+        limit = min(at_risk, key=lambda d: (d.day, d.label))
+    else:  # not expected: a later start that fails names some hard date; take the next one due
+        upcoming = sorted(set(binding.values()), key=lambda d: (d.day < day, d.day, d.label))
+        limit = upcoming[0]
+    return StartBy(day, limit)
+
+
+def start_by_response(found: StartBy | None) -> dict[str, Any] | None:
+    if found is None:
+        return None
+    d = found.limited_by
+    shown = d.exam_date if d.kind == "exam" and d.exam_date is not None else d.day
+    return {"date": found.day.isoformat(), "limited_by": {"label": d.label, "date": shown.isoformat()}}
+
+
 def merge_small_pieces(pieces: Sequence[PlannedTask]) -> list[PlannedTask]:
     """Fold a planned piece under 25 minutes into the nearest piece of the same topic on the same
     day (the one before it, else the one after), when the result is at most 75 minutes.
@@ -1611,6 +1793,8 @@ class WeekPlan:
     # The levels this plan was made with (track -> level, None = unknown), when they were read; the
     # save then refuses to apply the plan if any changed (apply_study_plan_checked). Not returned.
     levels_used: dict[str, str | None] | None = None
+    # The latest day dated work can wait until (see start_by_response); None when not on_track.
+    start_by: dict[str, Any] | None = None
 
     def as_response(self) -> dict[str, Any]:
         return {
@@ -1625,6 +1809,7 @@ class WeekPlan:
             "warnings": self.warnings,
             "minutes_short": self.minutes_short,
             "knowledge_gaps": self.knowledge_gaps,
+            "start_by": self.start_by,
         }
 
 
@@ -2046,6 +2231,8 @@ def build_week_plan(
         behind_weeks=dict(choice.behind_weeks),
         knowledge_gaps=knowledge_gaps,
         levels_used=levels_used(raw, uid),
+        # Computed on copies after everything above, so it never changes the plan, ids or payload.
+        start_by=start_by_response(start_by(choice.topics, setup)) if ev is not None and status == "on_track" else None,
     )
 
 

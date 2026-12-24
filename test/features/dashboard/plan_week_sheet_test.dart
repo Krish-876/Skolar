@@ -250,6 +250,70 @@ void main() {
     expect(w.repo.calls.where((c) => !c.dryRun), isEmpty);
   });
 
+  group('latest safe start', () {
+    Map<String, dynamic> startBy(String date) => {
+      'date': date,
+      'limited_by': {'label': 'DSA Quiz 1', 'date': '2027-01-06'},
+    };
+    const later =
+        'Your dated work can wait until Thu 31 Dec. Start after that and '
+        'DSA Quiz 1 is at risk. This relies on the time estimates.';
+    const today = 'Your dated work needs study time from today.';
+
+    testWidgets('a later day: how long it can wait and what is at risk', (
+      tester,
+    ) async {
+      final w = _World()
+        ..repo.onPreview = () => plan(startBy: startBy('2026-12-31'));
+      await _pump(tester, w);
+      await _open(tester);
+      expect(_inSheet(find.text(later)), findsOneWidget);
+      expect(find.text(today), findsNothing);
+    });
+
+    testWidgets('today: it needs study time from today', (tester) async {
+      final w = _World()
+        ..repo.onPreview = () => plan(startBy: startBy('2026-12-22'));
+      await _pump(tester, w);
+      await _open(tester);
+      expect(_inSheet(find.text(today)), findsOneWidget);
+      expect(find.textContaining('can wait until'), findsNothing);
+    });
+
+    testWidgets('null: nothing is shown', (tester) async {
+      final w = _World();
+      await _pump(tester, w);
+      await _open(tester);
+      expect(find.text(today), findsNothing);
+      expect(find.textContaining('can wait until'), findsNothing);
+      expect(find.textContaining('time estimates'), findsNothing);
+    });
+
+    test('parsing: missing or malformed start_by is null, never an error', () {
+      expect(plan().startBy, isNull);
+      expect(plan(startBy: {'date': 'soon'}).startBy, isNull);
+      expect(plan(startBy: {'date': '2026-12-31'}).startBy, isNull);
+      final s = plan(startBy: startBy('2026-12-31')).startBy!;
+      expect(s.date, '2026-12-31');
+      expect(s.limitedByLabel, 'DSA Quiz 1');
+      expect(s.limitedByDate, '2027-01-06');
+    });
+
+    test('an unnamed date still reads as a sentence', () {
+      final p = plan(
+        startBy: {
+          'date': '2026-12-31',
+          'limited_by': {'label': '', 'date': '2027-01-06'},
+        },
+      );
+      expect(
+        startByMessage(p),
+        'Your dated work can wait until Thu 31 Dec. Start after that and some '
+        'of your dated work is at risk. This relies on the time estimates.',
+      );
+    });
+  });
+
   testWidgets('behind_weeks says what moved, without guilt', (tester) async {
     final w = _World()
       ..repo.onPreview = () =>

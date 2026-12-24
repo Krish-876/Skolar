@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -16,6 +18,289 @@ const double _dockBottomGap = 12;
 /// counting the system's own bottom inset.
 const double kDockInset = _dockHeight + _dockBottomGap;
 
+/// A bottom-nav tab of [AppShell].
+///
+/// Like any [StatefulShellBranch], go_router builds its Navigator the first
+/// time the tab is visited ([SwipeTabs] builds it a moment earlier when a
+/// swipe is about to show it). The branch also tells the shell whether a
+/// sub-page is open on top of the tab's own page, which turns swiping off.
+class TabBranch extends StatefulShellBranch {
+  factory TabBranch({
+    required List<RouteBase> routes,
+    GlobalKey<NavigatorState>? navigatorKey,
+  }) => TabBranch._(routes, navigatorKey, _BranchStackObserver());
+
+  TabBranch._(
+    List<RouteBase> routes,
+    GlobalKey<NavigatorState>? navigatorKey,
+    this._stack,
+  ) : super(routes: routes, navigatorKey: navigatorKey, observers: [_stack]);
+
+  final _BranchStackObserver _stack;
+
+  /// Whether a page is open on top of the tab's own page.
+  ValueListenable<bool> get hasSubPage => _stack.hasSubPage;
+}
+
+class _BranchStackObserver extends NavigatorObserver {
+  final ValueNotifier<bool> hasSubPage = ValueNotifier(false);
+
+  // Navigators report pushes while they build, so read the stack afterwards.
+  void _changed() {
+    SchedulerBinding.instance
+      ..addPostFrameCallback((_) {
+        hasSubPage.value = navigator?.canPop() ?? false;
+      })
+      ..ensureVisualUpdate();
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _changed();
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _changed();
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _changed();
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) =>
+      _changed();
+}
+
+/// [StatefulShellRoute.navigatorContainerBuilder] that lays the tabs side by
+/// side, so they can be swiped between.
+Widget swipeTabsContainer(
+  BuildContext context,
+  StatefulNavigationShell navigationShell,
+  List<Widget> children,
+) => SwipeTabs(navigationShell: navigationShell, children: children);
+
+/// The tabs of [AppShell] in a [PageView]: the page follows the finger and
+/// snaps to a tab, and the settled tab becomes the shell's branch.
+///
+/// The shell's branch stays the one source of truth: a nav tap, deep link or
+/// `context.go` moves the pages straight to its tab, and a swipe ends by
+/// switching the branch.
+class SwipeTabs extends ConsumerStatefulWidget {
+  const SwipeTabs({
+    super.key,
+    required this.navigationShell,
+    required this.children,
+  });
+
+  final StatefulNavigationShell navigationShell;
+  final List<Widget> children;
+
+  @override
+  ConsumerState<SwipeTabs> createState() => _SwipeTabsState();
+}
+
+class _SwipeTabsState extends ConsumerState<SwipeTabs> {
+  late final PageController _controller = PageController(
+    initialPage: widget.navigationShell.currentIndex,
+  );
+
+  /// The user is dragging the pages, or they are still settling.
+  bool _scrolling = false;
+
+  /// The pages are being moved to the branch's tab, not by the user.
+  bool _jumping = false;
+
+  /// The branch a swipe asked for, until go_router reports it.
+  int? _requested;
+
+  /// The branch changed from elsewhere while the user was swiping.
+  bool _externalChange = false;
+
+  /// Tabs that have been the shell's branch, so go_router built their
+  /// Navigator.
+  late final Set<int> _visited = {_index};
+
+  /// Navigators built here for tabs a swipe is showing before their first
+  /// visit. go_router only builds a branch once it is visited (its preload
+  /// works only when the shell is first created), which would leave a blank
+  /// page under the finger.
+  final Map<int, Widget> _early = {};
+
+  int get _index => widget.navigationShell.currentIndex;
+
+  @override
+  void didUpdateWidget(covariant SwipeTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final index = _index;
+    // go_router has now built this tab's Navigator, under the branch's key.
+    // If one was built here, its state moves over to go_router's.
+    _visited.add(index);
+    _early.remove(index);
+    if (index == _requested) _requested = null;
+    if (index == oldWidget.navigationShell.currentIndex) return;
+    // A swipe's switch is still on its way: this is a step towards it.
+    if (_requested != null) return;
+    if (_scrolling) {
+      _externalChange = true;
+    } else {
+      // Moving the pages sends scroll notifications, so not while building.
+      SchedulerBinding.instance.addPostFrameCallback((_) => _jumpToBranch());
+    }
+  }
+
+  /// Moves the pages straight to the branch's tab, past any in between.
+  void _jumpToBranch() {
+    if (!mounted || !_controller.hasClients || _scrolling) return;
+    if (_controller.page == _index.toDouble()) return;
+    _jumping = true;
+    _controller.jumpToPage(_index);
+    _jumping = false;
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    // Only the pages themselves; tabs' own scroll views are deeper.
+    if (notification.depth != 0 || _jumping) return false;
+    if (notification is ScrollStartNotification) {
+      if (!_scrolling) setState(() => _scrolling = true);
+    } else if (notification is ScrollUpdateNotification) {
+      final page = _controller.page;
+      if (page != null) {
+        // Build a tab as soon as the swipe starts to show it.
+        _buildEarly(page.floor());
+        _buildEarly(page.ceil());
+      }
+    } else if (notification is ScrollEndNotification) {
+      setState(() => _scrolling = false);
+      if (_externalChange) {
+        _externalChange = false;
+        SchedulerBinding.instance.addPostFrameCallback((_) => _jumpToBranch());
+        return false;
+      }
+      final page = _controller.page?.round();
+      if (page != null && page != (_requested ?? _index)) {
+        _requested = page;
+        widget.navigationShell.goBranch(page);
+      }
+    }
+    return false;
+  }
+
+  /// Builds tab [index]'s Navigator, as go_router's own preload would, if
+  /// neither go_router nor this has built it yet.
+  void _buildEarly(int index) {
+    final shell = widget.navigationShell;
+    final branches = shell.route.branches;
+    if (index < 0 ||
+        index >= branches.length ||
+        _visited.contains(index) ||
+        _early.containsKey(index)) {
+      return;
+    }
+    final branch = branches[index];
+    final defaultRoute = branch.defaultRoute;
+    final configuration = GoRouter.of(context).configuration;
+    final location =
+        branch.initialLocation ??
+        (defaultRoute == null
+            ? null
+            : configuration.locationForRoute(defaultRoute));
+    if (location == null) return;
+    final matchList = configuration.findMatch(Uri.parse(location));
+    final match = _shellMatch(matchList.matches, shell.route);
+    if (match == null) return;
+    setState(() {
+      _early[index] = _KeptAlive(
+        child: shell.shellRouteContext.navigatorBuilder(
+          branch.navigatorKey,
+          match,
+          matchList,
+          branch.observers,
+          branch.restorationScopeId,
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dockVisible = ref.watch(dockVisibilityProvider);
+    final branch = widget.navigationShell.route.branches[_index];
+    final hasSubPage = branch is TabBranch ? branch.hasSubPage : _noSubPage;
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: hasSubPage,
+      builder: (context, subPageOpen, _) {
+        final canSwipe = dockVisible && !subPageOpen;
+        return NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: PageView(
+            controller: _controller,
+            // Clamped: no swiping past the first or last tab on any platform.
+            physics: canSwipe
+                ? const PageScrollPhysics(parent: ClampingScrollPhysics())
+                : const NeverScrollableScrollPhysics(),
+            scrollBehavior: ScrollConfiguration.of(
+              context,
+            ).copyWith(overscroll: false, scrollbars: false),
+            children: [
+              for (var i = 0; i < widget.children.length; i++)
+                TickerMode(
+                  // Off-screen tabs stay alive but paused, as before.
+                  enabled:
+                      i == _index || (_scrolling && (i - _index).abs() == 1),
+                  child: _early[i] ?? widget.children[i],
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The match for [route] among [matches], at any depth.
+ShellRouteMatch? _shellMatch(List<RouteMatchBase> matches, RouteBase route) {
+  for (final m in matches) {
+    if (m is! ShellRouteMatch) continue;
+    if (m.route == route) return m;
+    final inner = _shellMatch(m.matches, route);
+    if (inner != null) return inner;
+  }
+  return null;
+}
+
+/// Keeps a tab built early alive while the pages move away from it, as
+/// go_router's own branch pages are.
+class _KeptAlive extends StatefulWidget {
+  const _KeptAlive({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeptAlive> createState() => _KeptAliveState();
+}
+
+class _KeptAliveState extends State<_KeptAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+/// For a branch that is not a [TabBranch]: never has a sub-page.
+final ValueListenable<bool> _noSubPage = ValueNotifier(false);
+
 class AppShell extends ConsumerStatefulWidget {
   final StatefulNavigationShell navigationShell;
 
@@ -31,10 +316,11 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.navigationShell.currentIndex !=
-        widget.navigationShell.currentIndex) {
+    final index = widget.navigationShell.currentIndex;
+    if (oldWidget.navigationShell.currentIndex != index) {
       // Always show bottom nav when switching tabs
       _isNavBarVisible = true;
+      FocusManager.instance.primaryFocus?.unfocus();
     }
   }
 
@@ -54,6 +340,10 @@ class _AppShellState extends ConsumerState<AppShell> {
             onNotification: (notification) {
               // Do not scroll-hide in chat tab where input dock is docked
               if (widget.navigationShell.currentIndex == 2) {
+                return false;
+              }
+              // Swiping tabs, or any sideways scroll, leaves the bar alone.
+              if (notification.metrics.axis != Axis.vertical) {
                 return false;
               }
               if (notification is ScrollUpdateNotification) {

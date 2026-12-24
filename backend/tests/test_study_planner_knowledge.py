@@ -85,6 +85,7 @@ def gaps(r: RawPlanData) -> list[dict]:
 def _without_gaps(body: dict) -> dict:
     out = dict(body)
     assert out.pop("knowledge_gaps") == []
+    out.pop("start_by")  # added later, beside the plan; the plan itself must stay identical
     return json.loads(json.dumps(out, sort_keys=True, default=str))
 
 
