@@ -16,6 +16,10 @@ import 'gate_sheet.dart';
 
 const _shownOnCard = 3;
 
+/// The half-width dashboard tile only has room for two; tapping it opens
+/// the full card with the rest.
+const _shownOnTile = 2;
+
 TextStyle _style(double size, Color color, [FontWeight? weight]) => TextStyle(
   fontFamily: 'GoogleSans',
   fontSize: size,
@@ -213,7 +217,7 @@ class _TileEventRow extends StatelessWidget {
   }
 }
 
-/// Half-width summary of [UpcomingEventsCard] showing the next few events,
+/// Half-width summary of [UpcomingEventsCard] showing the next two events,
 /// shaped like the closed progress card it sits beside. Tapping it opens the full card.
 class UpcomingEventsTile extends ConsumerWidget {
   const UpcomingEventsTile({super.key});
@@ -288,7 +292,7 @@ class UpcomingEventsTile extends ConsumerWidget {
                   const SizedBox(height: 14),
                   if (next != null)
                     for (final (i, event)
-                        in events!.take(_shownOnCard).indexed) ...[
+                        in events!.take(_shownOnTile).indexed) ...[
                       if (i > 0) _ruledLine,
                       _TileEventRow(event: event, today: today),
                     ]

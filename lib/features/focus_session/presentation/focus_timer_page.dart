@@ -4,6 +4,7 @@ import 'package:Skolar/core/services/activity_log_service.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/finished_topic_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/streak_celebration_provider.dart';
 import 'package:Skolar/features/focus_session/services/focus_haptic_service.dart';
 import 'package:Skolar/features/focus_session/services/focus_notification_service.dart';
 import 'package:Skolar/features/focus_session/services/focus_pip_service.dart';
@@ -425,11 +426,13 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     final messenger = ScaffoldMessenger.of(context);
     final plan = ref.read(dashboardPlanProvider.notifier);
     final topicQuestion = ref.read(finishedTopicQuestionProvider.notifier);
-    final finishedTask = ref
-        .read(dashboardPlanProvider)
-        .valueOrNull
-        ?.tasks
-        .where((t) => t.id == timer.taskId)
+    final celebration = ref.read(streakCelebrationProvider);
+    final router = GoRouter.of(context);
+    // Today's plan as it was before this completion, to tell whether this is
+    // the first task finished today.
+    final tasksBefore = ref.read(dashboardPlanProvider).valueOrNull?.tasks;
+    final finishedTask = tasksBefore
+        ?.where((t) => t.id == timer.taskId)
         .firstOrNull;
     final completion = await timer.finish();
     _task = null;
@@ -467,9 +470,22 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
         duration: const Duration(seconds: 3),
       ),
     );
+    // The first task of a (non-rest) day is what moves the streak, so show
+    // it then: only once it has reached the server, since the streak is
+    // counted there.
+    if (!synced) debugPrint('Streak page skipped: completion not synced yet');
+    final celebrate =
+        synced &&
+        await celebration.claim(
+          day: completion.completedOn,
+          tasksBefore: tasksBefore,
+          finishedTaskId: completion.taskId,
+        );
     if (mounted && context.canPop()) context.pop();
-    // Asked only after the task is complete and the timer has closed, so the
-    // question never holds up the completion or sits on top of the timer.
+    if (celebrate) await router.push<void>(AppRoutes.streak);
+    // Asked only after the task is complete and the timer (and streak page)
+    // has closed, so the question never holds up the completion or sits on
+    // top of either.
     unawaited(topicQuestion.offerFor(finishedTask));
   }
 
