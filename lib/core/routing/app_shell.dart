@@ -20,10 +20,10 @@ const double kDockInset = _dockHeight + _dockBottomGap;
 
 /// A bottom-nav tab of [AppShell].
 ///
-/// Like any [StatefulShellBranch], its Navigator is built the first time the
-/// tab is visited. A swipe that is about to show the tab builds it a moment
-/// earlier, and the branch tells the shell whether a sub-page is open on top
-/// of the tab's own page, which turns swiping off.
+/// Like any [StatefulShellBranch], go_router builds its Navigator the first
+/// time the tab is visited ([SwipeTabs] builds it a moment earlier when a
+/// swipe is about to show it). The branch also tells the shell whether a
+/// sub-page is open on top of the tab's own page, which turns swiping off.
 class TabBranch extends StatefulShellBranch {
   factory TabBranch({
     required List<RouteBase> routes,
@@ -38,20 +38,12 @@ class TabBranch extends StatefulShellBranch {
 
   final _BranchStackObserver _stack;
 
-  /// True for one frame when [AppShell] has go_router build this branch
-  /// before it is visited (its preload runs whenever the shell updates).
-  @override
-  bool get preload => _stack.warm;
-
   /// Whether a page is open on top of the tab's own page.
   ValueListenable<bool> get hasSubPage => _stack.hasSubPage;
 }
 
 class _BranchStackObserver extends NavigatorObserver {
   final ValueNotifier<bool> hasSubPage = ValueNotifier(false);
-
-  /// See [TabBranch.preload]. Kept here because branches are immutable.
-  bool warm = false;
 
   // Navigators report pushes while they build, so read the stack afterwards.
   void _changed() {
@@ -124,12 +116,26 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
   /// The branch changed from elsewhere while the user was swiping.
   bool _externalChange = false;
 
+  /// Tabs that have been the shell's branch, so go_router built their
+  /// Navigator.
+  late final Set<int> _visited = {_index};
+
+  /// Navigators built here for tabs a swipe is showing before their first
+  /// visit. go_router only builds a branch once it is visited (its preload
+  /// works only when the shell is first created), which would leave a blank
+  /// page under the finger.
+  final Map<int, Widget> _early = {};
+
   int get _index => widget.navigationShell.currentIndex;
 
   @override
   void didUpdateWidget(covariant SwipeTabs oldWidget) {
     super.didUpdateWidget(oldWidget);
     final index = _index;
+    // go_router has now built this tab's Navigator, under the branch's key.
+    // If one was built here, its state moves over to go_router's.
+    _visited.add(index);
+    _early.remove(index);
     if (index == _requested) _requested = null;
     if (index == oldWidget.navigationShell.currentIndex) return;
     // A swipe's switch is still on its way: this is a step towards it.
@@ -159,10 +165,9 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
     } else if (notification is ScrollUpdateNotification) {
       final page = _controller.page;
       if (page != null) {
-        // Build a tab just before the swipe shows it.
-        final shell = context.findAncestorStateOfType<_AppShellState>();
-        shell?._warmUp(page.floor());
-        shell?._warmUp(page.ceil());
+        // Build a tab as soon as the swipe starts to show it.
+        _buildEarly(page.floor());
+        _buildEarly(page.ceil());
       }
     } else if (notification is ScrollEndNotification) {
       setState(() => _scrolling = false);
@@ -178,6 +183,42 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
       }
     }
     return false;
+  }
+
+  /// Builds tab [index]'s Navigator, as go_router's own preload would, if
+  /// neither go_router nor this has built it yet.
+  void _buildEarly(int index) {
+    final shell = widget.navigationShell;
+    final branches = shell.route.branches;
+    if (index < 0 ||
+        index >= branches.length ||
+        _visited.contains(index) ||
+        _early.containsKey(index)) {
+      return;
+    }
+    final branch = branches[index];
+    final defaultRoute = branch.defaultRoute;
+    final configuration = GoRouter.of(context).configuration;
+    final location =
+        branch.initialLocation ??
+        (defaultRoute == null
+            ? null
+            : configuration.locationForRoute(defaultRoute));
+    if (location == null) return;
+    final matchList = configuration.findMatch(Uri.parse(location));
+    final match = _shellMatch(matchList.matches, shell.route);
+    if (match == null) return;
+    setState(() {
+      _early[index] = _KeptAlive(
+        child: shell.shellRouteContext.navigatorBuilder(
+          branch.navigatorKey,
+          match,
+          matchList,
+          branch.observers,
+          branch.restorationScopeId,
+        ),
+      );
+    });
   }
 
   @override
@@ -213,13 +254,47 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
                   // Off-screen tabs stay alive but paused, as before.
                   enabled:
                       i == _index || (_scrolling && (i - _index).abs() == 1),
-                  child: widget.children[i],
+                  child: _early[i] ?? widget.children[i],
                 ),
             ],
           ),
         );
       },
     );
+  }
+}
+
+/// The match for [route] among [matches], at any depth.
+ShellRouteMatch? _shellMatch(List<RouteMatchBase> matches, RouteBase route) {
+  for (final m in matches) {
+    if (m is! ShellRouteMatch) continue;
+    if (m.route == route) return m;
+    final inner = _shellMatch(m.matches, route);
+    if (inner != null) return inner;
+  }
+  return null;
+}
+
+/// Keeps a tab built early alive while the pages move away from it, as
+/// go_router's own branch pages are.
+class _KeptAlive extends StatefulWidget {
+  const _KeptAlive({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeptAlive> createState() => _KeptAliveState();
+}
+
+class _KeptAliveState extends State<_KeptAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 
@@ -238,48 +313,15 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   bool _isNavBarVisible = true;
 
-  /// Tabs already built: visited, or warmed up by a swipe.
-  late final Set<int> _built = {widget.navigationShell.currentIndex};
-
-  /// A copy of [AppShell.navigationShell], made so go_router's shell updates
-  /// and preloads a tab a swipe is about to show.
-  StatefulNavigationShell? _refreshedShell;
-
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _refreshedShell = null;
     final index = widget.navigationShell.currentIndex;
-    _built.add(index);
     if (oldWidget.navigationShell.currentIndex != index) {
       // Always show bottom nav when switching tabs
       _isNavBarVisible = true;
       FocusManager.instance.primaryFocus?.unfocus();
     }
-  }
-
-  /// Builds tab [index] now if it has not been built yet.
-  void _warmUp(int index) {
-    final shell = widget.navigationShell;
-    final branches = shell.route.branches;
-    if (index < 0 || index >= branches.length || _built.contains(index)) {
-      return;
-    }
-    final branch = branches[index];
-    if (branch is! TabBranch) return;
-    _built.add(index);
-    branch._stack.warm = true;
-    setState(() {
-      _refreshedShell = StatefulNavigationShell(
-        shellRouteContext: shell.shellRouteContext,
-        router: GoRouter.of(context),
-        containerBuilder: shell.containerBuilder,
-      );
-    });
-    // go_router preloads it once; a later shell must not build it eagerly.
-    SchedulerBinding.instance.addPostFrameCallback(
-      (_) => branch._stack.warm = false,
-    );
   }
 
   @override
@@ -334,7 +376,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               }
               return false;
             },
-            child: _refreshedShell ?? widget.navigationShell,
+            child: widget.navigationShell,
           ),
           Positioned(
             left: 0,

@@ -153,6 +153,29 @@ void main() {
     expect(find.text('Tab 0'), findsOneWidget);
   });
 
+  testWidgets('a tab built by a peek is kept when it is opened', (
+    tester,
+  ) async {
+    final router = await pumpApp(tester);
+    await swipe(tester, -150);
+    expect(_path(router), '/t0');
+    expect(_built, [0, 1]);
+
+    await tester.tap(find.byIcon(Icons.assignment_rounded));
+    await tester.pumpAndSettle();
+    expect(_path(router), '/t1');
+    expect(find.text('Tab 1'), findsOneWidget);
+    // go_router took over the Navigator built for the peek, not a new one.
+    expect(_built, [0, 1]);
+    expect(tester.takeException(), isNull);
+
+    await swipe(tester, 500);
+    expect(_path(router), '/t0');
+    await swipe(tester, -500);
+    expect(_path(router), '/t1');
+    expect(_built, [0, 1]);
+  });
+
   testWidgets('no swipe past the first or last tab', (tester) async {
     final router = await pumpApp(tester);
     await swipe(tester, 500);
