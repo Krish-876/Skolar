@@ -1893,17 +1893,17 @@ def build_week_plan(
     gen_index = {id(p): i for i, p in enumerate(generated)}
     for p in pieces:
         key = p.day.isoformat()
-        block = goal_blocks.get(p.task_id or "") if not p.fixed else None
-        if block is not None:
+        goal_block = goal_blocks.get(p.task_id or "") if not p.fixed else None
+        if goal_block is not None:
             gid = str(p.task_id)
             goal_item = {
                 "id": gid,
                 "planned_for": key,
-                "title": block.goal.title,
-                "topic": block.goal.title,
-                "timer_seconds": goal_timer(block.minutes),
+                "title": goal_block.goal.title,
+                "topic": goal_block.goal.title,
+                "timer_seconds": goal_timer(goal_block.minutes),
                 "priority": len(days[key]) + 1,
-                "reason": goal_reason(block.goal),
+                "reason": goal_reason(goal_block.goal),
                 "user_subject_id": None,
                 "study_topic_id": None,
             }
@@ -1912,10 +1912,10 @@ def build_week_plan(
                 {
                     "id": gid,
                     "day": key,
-                    "title": block.goal.title,
-                    "subject": block.goal.title,
+                    "title": goal_block.goal.title,
+                    "subject": goal_block.goal.title,
                     "study_topic_id": None,
-                    "minutes": block.minutes,
+                    "minutes": goal_block.minutes,
                     "fixed": False,
                     "source": "nova",
                     "reason": goal_item["reason"],
