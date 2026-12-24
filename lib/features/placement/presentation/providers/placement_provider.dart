@@ -15,8 +15,7 @@ final placementDataSourceProvider = Provider<PlacementDataSource>(
 
 const placementOfflineError =
     'You seem to be offline. Check your connection and try again.';
-const placementServerError =
-    "That didn't save. Please try again.";
+const placementServerError = "That didn't save. Please try again.";
 const placementSignedOutError = 'You are signed out. Sign in and try again.';
 const placementLoadError = "We couldn't load placement prep. Please try again.";
 
