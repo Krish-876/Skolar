@@ -18,6 +18,7 @@ Back to [README](README.md).
 - [Model Answer Structure](#model-answer-structure)
 - [Supabase Storage](#supabase-storage)
 - [RLS Conventions](#rls-conventions)
+- [Placement Tracks](#placement-tracks-20261225100000-20261225110000)
 - [Migrations](#migrations)
 - [Planned Tables](#planned-tables)
 
@@ -439,6 +440,31 @@ RLS policies:
 
 The baseline migrations set no grants, so a local database built from
 migrations alone differs from production until this migration is applied.
+
+## Placement Tracks (`20261225100000`, `20261225110000`)
+
+- **`20261225100000_os_track_seed.sql`** seeds the Operating Systems track
+  from `docs/curriculum/os.md`: 18 `study_topics` (`scope 'base'`,
+  `track 'os'`, stages `foundation` and `interview`, fixed ids
+  `b05e0000-…`), their `study_topic_prereqs` and a primary and backup
+  `study_resources` link each. Every insert is `ON CONFLICT DO NOTHING`, so
+  running it twice changes nothing and a later fix to a row is never
+  overwritten; it touches no student table.
+- **`20261225110000_apply_study_plan_checked.sql`** adds:
+  - `apply_study_plan_checked(p_user_id, p_today, p_until, p_tasks,
+    p_why_log_id, p_levels, p_allow_empty)`: service role only. Takes the
+    same per-user advisory lock as `apply_study_plan`
+    (`'apply_study_plan:' || user_id`), compares `p_levels` (track → the level
+    the planner used, or null for none) with `student_knowledge`, raises
+    `SP003` when one differs, else returns `apply_study_plan(...)`, which is
+    unchanged.
+  - Triggers on `student_knowledge` (statement and row, `BEFORE INSERT OR
+    UPDATE OR DELETE`) that take that lock for every write, so a level cannot
+    change between the planner's read and its save. The migration's header
+    explains the lock order.
+- Students start, pause (`paused_at`) and resume tracks through their own
+  `student_tracks` rows and set levels in their own `student_knowledge` rows
+  (RLS: own rows only). SQL checks: `scripts/test_os_track.sql`.
 
 ## Migrations
 

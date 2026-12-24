@@ -9,6 +9,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/exam_dates.dart';
+import 'package:Skolar/features/placement/presentation/widgets/placement_widgets.dart'
+    show PlacementPrepLine;
 import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.dart'
     show MyTopicsLine;
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
@@ -422,6 +424,8 @@ class SubjectsBody extends StatelessWidget {
               ),
             ),
           ),
+
+        if (!state.editMode) const PlacementPrepLine(),
 
         Expanded(
           child: state.subjects.isEmpty

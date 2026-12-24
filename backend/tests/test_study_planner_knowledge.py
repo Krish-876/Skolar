@@ -530,7 +530,8 @@ def test_same_worlds_save_when_the_reads_work():
     """Control for the two tests above: without the failure the plan is saved."""
     db = FakeSupabase(_knowledge_world([level("os", "comfortable")], extra_topics=[foundation()]))
     assert call(db)["saved"]
-    assert ("nova_why_log", "insert") in db.log and ("apply_study_plan", "rpc") in db.log
+    # Made with a level, so saved through the checked RPC (the levels must still match).
+    assert ("nova_why_log", "insert") in db.log and ("apply_study_plan_checked", "rpc") in db.log
 
 
 # --------------------------------------------------------------------------- #
