@@ -7,7 +7,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// A fake PostgREST that records requests and can be offline or failing.
 class FakeServer {
-  final String userId;
+  /// Null means signed out.
+  final String? userId;
   FakeServer({this.userId = 'user-1'});
 
   final requests = <http.Request>[];
@@ -19,7 +20,12 @@ class FakeServer {
   List<Map<String, dynamic>> configRows = [];
   List<Map<String, dynamic>> examRows = [];
 
-  /// Overrides the canned GET rows when set.
+  /// Rows of `student_gates`. Filters are not applied: put only the rows the
+  /// query should return.
+  List<Map<String, dynamic>> gateRows = [];
+
+  /// Overrides the canned GET rows when set, except for `student_gates`,
+  /// which always answers with [gateRows].
   List<Object> Function(http.Request)? respond;
 
   /// Told of every write (not a GET) that succeeds.
@@ -36,7 +42,11 @@ class FakeServer {
     if (!failing && r.method == 'GET') {
       if (r.url.path.endsWith('/nova_config')) body = configRows;
       if (r.url.path.endsWith('/user_subject_exams')) body = examRows;
-      body = respond?.call(r) ?? body;
+      if (r.url.path.endsWith('/student_gates')) {
+        body = gateRows;
+      } else {
+        body = respond?.call(r) ?? body;
+      }
     }
     if (!failing && r.method != 'GET') onWrite?.call(r);
     return http.Response(

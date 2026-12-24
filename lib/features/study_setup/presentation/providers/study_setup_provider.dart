@@ -45,7 +45,7 @@ final examDatesProvider = FutureProvider.autoDispose<ExamDates>((ref) async {
 /// [savedAt] is set when refreshing failed and [data] is the copy saved then.
 typedef LoadedEvents = ({UpcomingEvents data, DateTime? savedAt});
 
-/// Exams from today onwards, refetched when the date changes. Saved upcoming
+/// Exams from today onwards and every open gate (missed ones too), refetched when the date changes. Saved upcoming
 /// events are shown straight away while the server is asked; they are also the
 /// fallback if that fails, which is an error only when nothing was saved.
 final upcomingEventsProvider = StreamProvider.autoDispose<LoadedEvents>((
@@ -63,14 +63,14 @@ final upcomingEventsProvider = StreamProvider.autoDispose<LoadedEvents>((
   var superseded = false;
   ref.onDispose(() => superseded = true);
 
-  final request = repository.getUpcomingExams(today);
+  final request = repository.getUpcomingEvents(today);
   final saved = userId == null ? null : await cache.load(userId);
   final UpcomingEvents? fallback = saved == null
       ? null
       : (
           events: [
             for (final e in saved.data.events)
-              if (daysUntil(e.date, today) >= 0) e,
+              if (isShown(e, today)) e,
           ],
           hasPast: saved.data.hasPast,
         );

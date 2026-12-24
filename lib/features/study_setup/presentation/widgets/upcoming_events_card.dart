@@ -12,9 +12,9 @@ import '../../domain/entities/study_setup.dart';
 import '../../domain/entities/upcoming_event.dart';
 import '../providers/study_setup_provider.dart';
 import 'exam_dates.dart';
+import 'gate_sheet.dart';
 
 const _shownOnCard = 3;
-const _urgentDays = 3;
 
 TextStyle _style(double size, Color color, [FontWeight? weight]) => TextStyle(
   fontFamily: 'GoogleSans',
@@ -23,11 +23,30 @@ TextStyle _style(double size, Color color, [FontWeight? weight]) => TextStyle(
   fontWeight: weight,
 );
 
-String _countdown(int days) => switch (days) {
-  0 => 'Today',
-  1 => 'Tomorrow',
-  _ => 'in $days days',
-};
+/// How long is left for [event], in the row's [size]: "Missed" for a gate
+/// past its date, never a negative count. Urgent and missed are emphasised.
+Text _countdown(UpcomingEvent event, DateTime today, double size) {
+  if (isMissed(event, today)) {
+    return Text(
+      'Missed',
+      style: _style(size, AppTheme.wishlist, FontWeight.bold),
+    );
+  }
+  final days = daysUntil(event.date, today);
+  final urgent = isUrgent(event, today);
+  return Text(
+    switch (days) {
+      0 => 'Today',
+      1 => 'Tomorrow',
+      _ => 'in $days days',
+    },
+    style: _style(
+      size,
+      urgent ? AppTheme.accent : AppTheme.onBackground2,
+      urgent ? FontWeight.bold : FontWeight.w500,
+    ),
+  );
+}
 
 /// The permanent dashboard card for what is coming up.
 class UpcomingEventsCard extends ConsumerWidget {
@@ -39,9 +58,8 @@ class UpcomingEventsCard extends ConsumerWidget {
     final today = ref.watch(todayProvider);
     // Guards against yesterday's list while the new day is still loading.
     final savedAt = async.valueOrNull?.savedAt;
-    final events = async.valueOrNull?.data.events
-        .where((e) => daysUntil(e.date, today) >= 0)
-        .toList();
+    final loaded = async.valueOrNull?.data.events;
+    final events = loaded == null ? null : cardOrder(loaded, today);
 
     // Loading and errors come first: neither may look like "no dates set".
     if (async.isLoading && (events == null || events.isEmpty)) {
@@ -56,7 +74,7 @@ class UpcomingEventsCard extends ConsumerWidget {
       return _CardShell(
         child: ListTile(
           title: Text(
-            'Could not load your exam dates.',
+            'Could not load your exams and deadlines.',
             style: _style(13, AppTheme.onBackground),
           ),
           trailing: TextButton(
@@ -76,7 +94,7 @@ class UpcomingEventsCard extends ConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
               child: Text(
-                'No upcoming exams saved.',
+                'No upcoming exams or deadlines saved.',
                 style: _style(13, AppTheme.onBackground),
               ),
             ),
@@ -100,9 +118,11 @@ class UpcomingEventsCard extends ConsumerWidget {
             style: _style(15, AppTheme.onBackground, FontWeight.w600),
           ),
           subtitle: Text(
-            'See how many days you have left to prepare.',
+            'See how many days you have left to prepare, or add a '
+            'registration or form deadline.',
             style: _style(12, AppTheme.onBackground2),
           ),
+          trailing: const _AddGateButton(),
           onTap: () => context.push(AppRoutes.subjects),
         ),
       );
@@ -130,6 +150,7 @@ class UpcomingEventsCard extends ConsumerWidget {
                   ),
                   onPressed: () => context.push(AppRoutes.subjects),
                 ),
+                const _AddGateButton(),
               ],
             ),
           ),
@@ -172,9 +193,6 @@ class _TileEventRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final days = daysUntil(event.date, today);
-    final urgent = days <= _urgentDays;
-
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Row(
@@ -188,14 +206,7 @@ class _TileEventRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Text(
-            _countdown(days),
-            style: _style(
-              11,
-              urgent ? AppTheme.accent : AppTheme.onBackground2,
-              urgent ? FontWeight.bold : FontWeight.w500,
-            ),
-          ),
+          _countdown(event, today, 11),
         ],
       ),
     );
@@ -211,9 +222,8 @@ class UpcomingEventsTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(upcomingEventsProvider);
     final today = ref.watch(todayProvider);
-    final events = async.valueOrNull?.data.events
-        .where((e) => daysUntil(e.date, today) >= 0)
-        .toList();
+    final loaded = async.valueOrNull?.data.events;
+    final events = loaded == null ? null : cardOrder(loaded, today);
     final next = events == null || events.isEmpty ? null : events.first;
 
     void openCard() => showModalBottomSheet<void>(
@@ -245,7 +255,7 @@ class UpcomingEventsTile extends ConsumerWidget {
       onTap = () => ref.invalidate(upcomingEventsProvider);
     } else if (next == null) {
       headline = async.valueOrNull?.savedAt != null
-          ? 'No exams saved'
+          ? 'Nothing saved'
           : 'Set exam dates';
     } else {
       headline = next.title;
@@ -335,6 +345,17 @@ class _OfflineNote extends ConsumerWidget {
   }
 }
 
+class _AddGateButton extends StatelessWidget {
+  const _AddGateButton();
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Add deadline',
+    icon: const Icon(Icons.flag_outlined, color: AppTheme.accentPurple),
+    onPressed: () => showGateSheet(context),
+  );
+}
+
 /// Same background as the All-Round Development card.
 class _CardShell extends StatelessWidget {
   final Widget child;
@@ -364,19 +385,19 @@ class _EventRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final days = daysUntil(event.date, today);
-    final urgent = days <= _urgentDays;
-
     return InkWell(
-      onTap: () => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: AppTheme.surface,
-        builder: (_) => ExamDatesSheet(
-          userSubjectId: event.sourceId,
-          subjectName: event.title,
+      onTap: () => switch (event.type) {
+        UpcomingEventType.exam => showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: AppTheme.surface,
+          builder: (_) => ExamDatesSheet(
+            userSubjectId: event.sourceId,
+            subjectName: event.title,
+          ),
         ),
-      ),
+        UpcomingEventType.gate => showGateSheet(context, gate: event.gate),
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
         child: Row(
@@ -399,14 +420,7 @@ class _EventRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Text(
-              _countdown(days),
-              style: _style(
-                13,
-                urgent ? AppTheme.accent : AppTheme.onBackground2,
-                urgent ? FontWeight.bold : FontWeight.w500,
-              ),
-            ),
+            _countdown(event, today, 13),
           ],
         ),
       ),
@@ -421,7 +435,10 @@ class _AllEventsSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(upcomingEventsProvider);
     final today = ref.watch(todayProvider);
-    final events = async.valueOrNull?.data.events ?? const <UpcomingEvent>[];
+    final events = cardOrder(
+      async.valueOrNull?.data.events ?? const <UpcomingEvent>[],
+      today,
+    );
     final savedAt = async.valueOrNull?.savedAt;
 
     return ListView(
@@ -429,11 +446,10 @@ class _AllEventsSheet extends ConsumerWidget {
       padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
         if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
-        for (final event in events)
-          if (daysUntil(event.date, today) >= 0) ...[
-            _EventRow(event: event, today: today),
-            _ruledLine,
-          ],
+        for (final event in events) ...[
+          _EventRow(event: event, today: today),
+          _ruledLine,
+        ],
       ],
     );
   }

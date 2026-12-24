@@ -466,6 +466,21 @@ migrations alone differs from production until this migration is applied.
   `student_tracks` rows and set levels in their own `student_knowledge` rows
   (RLS: own rows only). SQL checks: `scripts/test_os_track.sql`.
 
+## Student Gates (`20261226090000`)
+
+`20261226090000_student_gates.sql` adds `student_gates`: deadlines the student
+enters themselves (`kind` is `registration`, `proposal`, `form` or `other`).
+`user_id` defaults to `auth.uid()`; `title` is 1 to 120 characters after
+trimming; `due_date` is the last open day; `lead_days` (0 to 180, default 7)
+is how early the app flags it; `source_url` and `checked_on` record where and
+when the date was confirmed; `done_at` set means done. Indexed on
+`(user_id, due_date)`. RLS: `authenticated` may select, insert, update and
+delete its own rows only; `PUBLIC` and `anon` get nothing. The app shows every
+open gate (`done_at` null) beside exams on the dashboard's Upcoming events
+card, whatever its `due_date`: one whose date has passed stays, labelled
+"Missed", until the student marks it done or deletes it. Past exams are not
+shown. SQL checks: `scripts/test_student_gates.sql`.
+
 ## Migrations
 
 Migrations live under `supabase/migrations/`, timestamp-prefixed, applied in

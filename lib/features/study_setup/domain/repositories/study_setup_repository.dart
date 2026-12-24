@@ -20,4 +20,13 @@ abstract class StudySetupRepository {
     required DateTime? date,
   });
   Future<Either<Failure, UpcomingEvents>> getUpcomingExams(DateTime today);
+
+  /// Upcoming exams and every open gate (missed ones too) together, by date. Fails if either fails,
+  /// so a missing half never looks like "nothing coming up".
+  Future<Either<Failure, UpcomingEvents>> getUpcomingEvents(DateTime today);
+
+  /// Inserts [gate] when it has no id, else updates it.
+  Future<Either<Failure, void>> saveGate(StudentGate gate);
+  Future<Either<Failure, void>> markGateDone(String gateId);
+  Future<Either<Failure, void>> deleteGate(String gateId);
 }
