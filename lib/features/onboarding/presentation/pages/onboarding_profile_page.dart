@@ -4,7 +4,8 @@
 // Step 0 : Avatar customiser
 // Step 1 : Name / BITS ID
 // Step 2 : Confirm institution (auto-detected from email)
-// Step 3 : Academic details  (branch, dual-degree, year, semester)
+// Step 3 : Academic details  (branch, dual-degree, year, semester, and an
+//          optional collapsed CGPA target)
 // Step 4 : Study capacity    (Light / Normal / Packed)
 // Step 5 : Study minutes per weekday
 // Step 6 : Endgame goal      (single-select)
@@ -14,6 +15,8 @@
 
 import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:avatar_maker/avatar_maker.dart';
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
@@ -23,6 +26,10 @@ import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/onboarding/presentation/providers/onboarding_provider.dart';
+import 'package:Skolar/features/profile/data/datasources/cgpa_target_datasource.dart';
+import 'package:Skolar/features/profile/domain/cgpa_target.dart';
+import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
+import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_form.dart';
 import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/week_minutes_editor.dart';
@@ -159,6 +166,35 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
   int? _currentYear;
   int? _currentSemester;
 
+  // Optional CGPA target (collapsed until opened; never required).
+  final _cgpa = CgpaFormControllers();
+  bool _cgpaOpen = false;
+
+  bool get _firstSemester => _currentYear == 1 && _currentSemester == 1;
+
+  CgpaValidation _cgpaValidation() => validateCgpaEntries(
+    _cgpa.entries,
+    firstSemester: _firstSemester,
+    requireSemesterCredits: true,
+  );
+
+  /// Saves the CGPA target only when every entry shown is filled in and
+  /// valid: blanks never replace saved values. Not awaited, and a failure
+  /// is only logged, so it never holds up onboarding.
+  void _saveCgpaTarget() {
+    if (_cgpa.entries.isBlank(firstSemester: _firstSemester)) return;
+    final v = _cgpaValidation();
+    if (!v.isValid) return;
+    final repo = ref.read(cgpaTargetRepositoryProvider);
+    unawaited(
+      Future(() => saveCgpaTarget(repo, v)).then<void>(
+        (_) {},
+        onError: (Object e) =>
+            debugPrint('[onboarding] CGPA target not saved: $e'),
+      ),
+    );
+  }
+
   // ── Step 4 : Study capacity ───────────────────────────────────────────────
   String? _studyCapacity;
 
@@ -194,6 +230,7 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
     _progressCtrl.dispose();
     _nameCtrl.dispose();
     _idCtrl.dispose();
+    _cgpa.dispose();
     super.dispose();
   }
 
@@ -279,6 +316,7 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
         n.setDualBranch(_dualBranch);
         if (_currentYear != null) n.setCurrentYear(_currentYear!);
         if (_currentSemester != null) n.setCurrentSemester(_currentSemester!);
+        _saveCgpaTarget();
       case 4:
         if (_studyCapacity != null) n.setStudyCapacity(_studyCapacity!);
       case 5:
@@ -452,6 +490,16 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
           onDualBranchChanged: (v) => setState(() => _dualBranch = v),
           onYearChanged: (v) => setState(() => _currentYear = v),
           onSemesterChanged: (v) => setState(() => _currentSemester = v),
+          cgpaSection: _CgpaTargetSection(
+            controllers: _cgpa,
+            open: _cgpaOpen,
+            firstSemester: _firstSemester,
+            errors: _cgpa.entries.isBlank(firstSemester: _firstSemester)
+                ? const {}
+                : _cgpaValidation().errors,
+            onToggle: () => setState(() => _cgpaOpen = !_cgpaOpen),
+            onChanged: () => setState(() {}),
+          ),
         );
       case 4:
         return _CapacityStep(
@@ -1421,6 +1469,7 @@ class _AcademicStep extends StatelessWidget {
   final ValueChanged<String?> onDualBranchChanged;
   final ValueChanged<int?> onYearChanged;
   final ValueChanged<int?> onSemesterChanged;
+  final Widget cgpaSection;
 
   const _AcademicStep({
     required this.branch,
@@ -1434,6 +1483,7 @@ class _AcademicStep extends StatelessWidget {
     required this.onDualBranchChanged,
     required this.onYearChanged,
     required this.onSemesterChanged,
+    required this.cgpaSection,
   });
 
   static const _branches = [
@@ -1576,7 +1626,119 @@ class _AcademicStep extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 16),
+          cgpaSection,
           const SizedBox(height: 100),
+        ],
+      ),
+    );
+  }
+}
+
+// Optional, collapsed. Saved on leaving the step only when complete and valid.
+class _CgpaTargetSection extends StatelessWidget {
+  final CgpaFormControllers controllers;
+  final bool open;
+  final bool firstSemester;
+  final Map<CgpaField, String> errors;
+  final VoidCallback onToggle;
+  final VoidCallback onChanged;
+
+  const _CgpaTargetSection({
+    required this.controllers,
+    required this.open,
+    required this.firstSemester,
+    required this.errors,
+    required this.onToggle,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.white.withValues(alpha: 0.08)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const ValueKey('cgpa-section-toggle'),
+            borderRadius: BorderRadius.circular(14),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Set a CGPA target',
+                          style: TextStyle(
+                            fontFamily: _kFontFamily,
+                            color: AppTheme.onBackground,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                          ),
+                        ),
+                        Text(
+                          'Optional. See the SGPA you need this semester.',
+                          style: TextStyle(
+                            fontFamily: _kFontFamily,
+                            color: AppTheme.textMuted,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    open
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: AppTheme.textMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeInOutCubic,
+            child: open
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        CgpaTargetFields(
+                          controllers: controllers,
+                          firstSemester: firstSemester,
+                          errors: errors,
+                          onChanged: onChanged,
+                        ),
+                        if (errors.isNotEmpty)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              'Not saved until every field is filled in. '
+                              'You can leave it all empty.',
+                              style: TextStyle(
+                                fontFamily: _kFontFamily,
+                                color: AppTheme.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ],
       ),
     );

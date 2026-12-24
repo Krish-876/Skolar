@@ -7,6 +7,8 @@ import 'package:Skolar/features/dashboard/domain/entities/weekly_analysis.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/weekly_analysis_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_section_header.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_line_chart.dart';
+import 'package:Skolar/features/profile/domain/cgpa_target.dart';
+import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 
 /// Height of the chart area, the same as the radar chart this card replaced,
 /// so the card keeps its size.
@@ -120,13 +122,27 @@ class _WeekView extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text(
-            series.summary,
-            style: const TextStyle(
-              fontFamily: 'GoogleSans',
-              fontSize: 16,
-              color: AppTheme.onBackground,
-            ),
+          // One line, so the fixed-height body never overflows: with the
+          // CGPA beside it, a long summary or large text shrinks to fit.
+          child: Row(
+            children: [
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    series.summary,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      fontFamily: 'GoogleSans',
+                      fontSize: 16,
+                      color: AppTheme.onBackground,
+                    ),
+                  ),
+                ),
+              ),
+              const _CurrentCgpa(),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -152,6 +168,36 @@ class _WeekView extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The student's current CGPA (from the Profile page's CGPA target), at the
+/// right edge of the summary line. Nothing while loading, on an error, or
+/// when there is no CGPA yet (no target, or no credits completed).
+class _CurrentCgpa extends ConsumerWidget {
+  const _CurrentCgpa();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final target = ref.watch(cgpaCardProvider).valueOrNull?.target;
+    final cgpa = target?.currentCgpa;
+    if (target == null || cgpa == null || target.creditsCompleted == 0) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 12),
+      child: Text(
+        'CGPA ${formatHundredths((cgpa * 100).round())}',
+        key: const ValueKey('weekly-analysis-cgpa'),
+        maxLines: 1,
+        style: const TextStyle(
+          fontFamily: 'GoogleSans',
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+          color: AppTheme.accent,
+        ),
+      ),
     );
   }
 }
