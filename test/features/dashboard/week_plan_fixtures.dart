@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:Skolar/features/dashboard/data/dtos/week_plan_dto.dart';
+import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
+import 'package:Skolar/features/dashboard/domain/repositories/student_goals_repository.dart';
 import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
 import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
 
@@ -13,6 +15,7 @@ Map<String, dynamic> planJson({
   List<Map<String, dynamic>> examsWithoutTopics = const [],
   Map<String, int> behindWeeks = const {},
   List<Map<String, dynamic>> options = const [],
+  List<Map<String, dynamic>> warnings = const [],
   bool saved = false,
   bool dryRun = true,
 }) => {
@@ -52,7 +55,7 @@ Map<String, dynamic> planJson({
   'exams_without_topics': examsWithoutTopics,
   'behind_weeks': behindWeeks,
   'options': options,
-  'warnings': <Map<String, dynamic>>[],
+  'warnings': warnings,
   'minutes_short': 0,
   'saved': saved,
   'dry_run': dryRun,
@@ -95,6 +98,7 @@ WeekPlan plan({
   List<Map<String, dynamic>> examsWithoutTopics = const [],
   Map<String, int> behindWeeks = const {},
   List<Map<String, dynamic>> options = const [],
+  List<Map<String, dynamic>> warnings = const [],
   bool saved = false,
   bool dryRun = true,
 }) => weekPlanFromJson(
@@ -105,6 +109,7 @@ WeekPlan plan({
     examsWithoutTopics: examsWithoutTopics,
     behindWeeks: behindWeeks,
     options: options,
+    warnings: warnings,
     saved: saved,
     dryRun: dryRun,
   ),
@@ -138,3 +143,45 @@ class FakeWeekPlanRepository implements WeekPlanRepository {
 }
 
 Never failWith(WeekPlanErrorKind kind) => throw WeekPlanException(kind);
+
+/// Weekly goals in memory. [fail] makes every call throw it.
+class FakeStudentGoalsRepository implements StudentGoalsRepository {
+  FakeStudentGoalsRepository([List<StudentGoal>? goals])
+    : goals = goals ?? <StudentGoal>[];
+
+  final List<StudentGoal> goals;
+  final saved = <StudentGoal>[];
+  final deleted = <String>[];
+  StudentGoalException? fail;
+  var _ids = 0;
+
+  @override
+  Future<List<StudentGoal>> getGoals() async {
+    if (fail != null) throw fail!;
+    return List.of(goals);
+  }
+
+  @override
+  Future<void> saveGoal(StudentGoal goal) async {
+    if (fail != null) throw fail!;
+    saved.add(goal);
+    final i = goals.indexWhere((g) => g.id != null && g.id == goal.id);
+    final stored = StudentGoal(
+      id: goal.id ?? 'goal-${++_ids}',
+      title: goal.title,
+      weeklyMinutes: goal.weeklyMinutes,
+    );
+    if (i >= 0) {
+      goals[i] = stored;
+    } else {
+      goals.add(stored);
+    }
+  }
+
+  @override
+  Future<void> deleteGoal(String goalId) async {
+    if (fail != null) throw fail!;
+    deleted.add(goalId);
+    goals.removeWhere((g) => g.id == goalId);
+  }
+}

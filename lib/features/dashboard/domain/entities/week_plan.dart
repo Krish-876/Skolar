@@ -118,6 +118,21 @@ class MoveDateOption extends PlanOption {
   const MoveDateOption({required this.days, required this.topics});
 }
 
+/// The plan would fit without the weekly goal minimums of [goals]. Nova
+/// never pauses them itself: the student can change or delete a goal.
+class PauseGoalMinimumsOption extends PlanOption {
+  final List<String> goals;
+  const PauseGoalMinimumsOption(this.goals);
+}
+
+/// A weekly goal whose minimum did not fully fit in the plan's 7 days (the
+/// `goal_minimum_short` warning).
+class GoalShort {
+  final String goal;
+  final int minutesShort;
+  const GoalShort({required this.goal, required this.minutesShort});
+}
+
 /// Why an interview topic is waiting (from the plan's `knowledge_gaps`).
 enum HeldReason {
   /// Its basics (foundation topics) are not done yet.
@@ -197,6 +212,10 @@ class WeekPlan {
   /// (the `held_topics_not_counted` warning); 0 when none.
   final int heldNotCounted;
 
+  /// Weekly goals whose minimum did not fully fit. Empty when every goal fit
+  /// (or there are no goals).
+  final List<GoalShort> goalShorts;
+
   const WeekPlan({
     required this.status,
     required this.today,
@@ -211,6 +230,7 @@ class WeekPlan {
     this.dryRun = true,
     this.knowledgeGaps = const [],
     this.heldNotCounted = 0,
+    this.goalShorts = const [],
   });
 
   bool get hasTasks => days.values.any((d) => d.isNotEmpty);

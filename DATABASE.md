@@ -481,6 +481,26 @@ card, whatever its `due_date`: one whose date has passed stays, labelled
 "Missed", until the student marks it done or deletes it. Past exams are not
 shown. SQL checks: `scripts/test_student_gates.sql`.
 
+## Student Goals (`20261227090000`)
+
+`20261227090000_student_goals.sql` adds `student_goals`: weekly goal minimums
+the student sets themselves (for example "Research, 180 min/week").
+`user_id` defaults to `auth.uid()`; `title` is 1 to 60 characters after
+trimming and unique per student ignoring case (unique index on
+`(user_id, lower(btrim(title)))`); `weekly_minutes` (15 to 3000) is the
+minimum per calendar week, Monday to Sunday. `updated_at` is kept by the
+shared `set_updated_at` trigger. RLS: `authenticated` may select, insert,
+update and delete its own rows only; `PUBLIC` and `anon` get nothing. Rows
+go with their user (`ON DELETE CASCADE`).
+
+The study planner reads a student's goals (service role, embedded in its
+`users` read, so filtered to that user) and reserves their time before it
+plans topics, as Nova tasks with `study_topic_id` null and `title` = `topic`
+= the goal's title. `apply_study_plan` is unchanged. A goal is matched to its
+tasks and focused time by title, so renaming a goal resets this week's
+count. With no goals the plan is exactly what it was before. SQL checks:
+`scripts/test_student_goals.sql`.
+
 ## Migrations
 
 Migrations live under `supabase/migrations/`, timestamp-prefixed, applied in

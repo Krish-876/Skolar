@@ -47,6 +47,21 @@ the same ids and changes nothing. A task not reused is left as it is: overdue on
 (until apply_study_plan marks them missed), future ones in the week are dropped. Done, dropped and
 missed ids are never sent.
 
+Weekly goal minimums: the student's ``student_goals`` rows, embedded in the profile read (so no
+extra query, and only this student's rows). With no goals the plan is exactly as above. Goal time is
+reserved before topics are planned (see :func:`reserve_goal_time`): per calendar week (Monday to
+Sunday), ``weekly_minutes`` minus the focused minutes on the goal's tasks that week, spread over the
+remaining study days in 15-minute steps (blocks of at least 25 minutes where possible), never more
+than a day's minutes left after the student's tasks. Today's pending goal tasks are frozen and count,
+so nothing is reserved twice. Reserved blocks are fixed tasks to the planner, so they count in the
+status. Goal tasks are Nova tasks with ``study_topic_id`` null and ``title`` = ``topic`` = the goal's
+title; a goal is matched to its tasks and focused time by title (trimmed, ignoring case), so renaming
+a goal resets the current week's count. A block reuses the id of a pending task of the same goal on
+the same day when its timer stays the same or gets shorter; otherwise ``uuid5(user, request_id,
+goal, day)``. A minimum that does not fit is reported (``goal_minimum_short``); when the plan is
+infeasible and :func:`evaluate` proves it works without the reserved blocks, the option
+``pause_goal_minimums`` is offered. A minimum is never removed by the planner.
+
 Knowledge levels: only topics with ``stage = 'interview'`` are affected; a NULL stage plans exactly
 as above. See :func:`apply_knowledge`. When an interview topic that could be planned is loaded (one
 without a track, or in a track the student started and has not paused), two more reads run:
@@ -288,7 +303,8 @@ _PROFILE_SELECT = (
     "student_tracks(user_id, track, started_on, paused_at), "
     "user_subjects(id, user_id, semester, subject_id, custom_subject_id, "
     "subjects(name, short_name), custom_subjects(name, course_code), "
-    "user_subject_exams(exam_type, exam_date))"
+    "user_subject_exams(exam_type, exam_date)), "
+    "student_goals(id, user_id, title, weekly_minutes, created_at)"
 )
 _TOPIC_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, "
@@ -300,7 +316,7 @@ _TASK_SELECT = (
     "id, user_id, planned_for, status, origin, study_topic_id, user_subject_id, timer_seconds, "
     "title, topic, reason, priority"
 )
-_ACTIVITY_SELECT = "id, user_id, duration_seconds, completed_on, task_id, tasks(study_topic_id)"
+_ACTIVITY_SELECT = "id, user_id, duration_seconds, completed_on, task_id, tasks(study_topic_id, origin, title)"
 _PREREQ_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, stage, is_active, "
     "study_progress(user_id, status)"
@@ -1390,6 +1406,188 @@ def reason_text(
 
 
 # --------------------------------------------------------------------------- #
+# Weekly goal minimums
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class Goal:
+    """A ``student_goals`` row of this student."""
+
+    id: str
+    title: str
+    weekly_minutes: int
+
+    @property
+    def key(self) -> str:
+        """How a goal is matched to its tasks: the title, trimmed, ignoring case."""
+        return goal_key(self.title)
+
+
+@dataclass(frozen=True)
+class GoalBlock:
+    goal: Goal
+    day: date
+    minutes: int
+
+
+@dataclass
+class GoalReservation:
+    blocks: list[GoalBlock] = field(default_factory=list)  # in goal order, then day order
+    short: dict[str, int] = field(default_factory=dict)  # goal id -> minutes of its minimum not placed
+
+
+def goal_key(title: Any) -> str:
+    return title.strip().lower() if isinstance(title, str) else ""
+
+
+def student_goals(profile: Mapping[str, Any] | None, user_id: str) -> list[Goal]:
+    """The student's goals from the profile read, oldest first. Rows of another student (or with no
+    owner) are never used; a row that breaks the table's checks is skipped, and so is a second row
+    with the same title ignoring case."""
+    if not profile or _uuid(profile.get("id")) not in (None, user_id):
+        return []
+    rows = [g for g in profile.get("student_goals") or [] if isinstance(g, Mapping) and _uuid(g.get("user_id")) == user_id]
+    rows.sort(key=lambda g: (str(g.get("created_at") or ""), str(_uuid(g.get("id")) or "")))
+    out: list[Goal] = []
+    seen: set[str] = set()
+    for g in rows:
+        gid, title, minutes = _uuid(g.get("id")), g.get("title"), _int(g.get("weekly_minutes"))
+        if gid is None or not isinstance(title, str) or minutes is None:
+            continue
+        title = title.strip()
+        if not 1 <= len(title) <= 60 or not 15 <= minutes <= 3000 or goal_key(title) in seen:
+            continue
+        seen.add(goal_key(title))
+        out.append(Goal(gid, title, minutes))
+    return out
+
+
+def goal_task_key(task: Mapping[str, Any] | None) -> str | None:
+    """The goal key of a task that may belong to a goal (a Nova task with no study topic); None
+    for any other task."""
+    if not task or task.get("origin") != "nova" or task.get("study_topic_id") is not None:
+        return None
+    return goal_key(task.get("title")) or None
+
+
+def _round_up_step(minutes: int) -> int:
+    return -(-max(0, minutes) // MINUTE_STEP) * MINUTE_STEP
+
+
+def _round_down_step(minutes: int) -> int:
+    return max(0, minutes) // MINUTE_STEP * MINUTE_STEP
+
+
+def spread_minutes(total: int, days: Sequence[date]) -> dict[date, int]:
+    """``total`` minutes (rounded up to 15) over ``days`` in 15-minute steps, earliest days first.
+    Each block is at least 30 minutes (the smallest step of 15 that is 25 or more) when ``total``
+    allows it: fewer days are used rather than blocks under 25."""
+    units = _round_up_step(total) // MINUTE_STEP
+    if units == 0 or not days:
+        return {}
+    per_block = -(-SMALL_PIECE_MINUTES // MINUTE_STEP)
+    k = min(len(days), max(1, units // per_block))
+    q, r = divmod(units, k)
+    return {d: (q + (1 if i < r else 0)) * MINUTE_STEP for i, d in enumerate(days[:k])}
+
+
+def reserve_goal_time(
+    goals: Sequence[Goal],
+    today: date,
+    stated: Mapping[int, int],
+    free: Mapping[date, int],
+    focused_before: Mapping[str, int],
+    held_today: Mapping[str, int],
+) -> GoalReservation:
+    """Time for each goal, before any topic is planned. Pure.
+
+    Per calendar week (Monday to Sunday) in the plan's 7 days, a goal needs ``weekly_minutes`` minus
+    its focused minutes earlier that week (``focused_before``, current week only). Today counts what
+    is already done or planned today (``held_today``: focused today plus today's pending goal tasks,
+    which are frozen), so a repeated request adds nothing. The need is spread over the week's
+    remaining study days (see :func:`spread_minutes`); a day never gets more than ``free``, its
+    minutes left after the student's own tasks (and today's fixed tasks and used-up time), shared by
+    the goals in order. What does not fit on its day moves to another day of the same week; what fits
+    nowhere is ``short``. Days of next week after the plan's last day keep their share for a later
+    plan. Goals with nothing left this week get no blocks.
+    """
+    until = today + timedelta(days=HORIZON_DAYS - 1)
+    room = {d: max(0, m) for d, m in free.items()}
+    mondays = sorted({today + timedelta(days=i - (today + timedelta(days=i)).weekday()) for i in range(HORIZON_DAYS)})
+    out = GoalReservation()
+    for goal in goals:
+        placed: dict[date, int] = {}
+        short = 0
+        for monday in mondays:
+            current = monday <= today
+            study = [
+                d for d in (monday + timedelta(days=i) for i in range(7))
+                if d >= today and stated.get(d.weekday(), 0) > 0
+            ]
+            base = max(0, goal.weekly_minutes - (focused_before.get(goal.key, 0) if current else 0))
+            have = held_today.get(goal.key, 0) if current else 0
+            need = max(0, base - have)
+            if need == 0:
+                continue
+            got: dict[date, int] = {}
+
+            def put(day: date, minutes: int, small_ok: bool = False) -> int:
+                """Place up to ``minutes`` on ``day``. A block cut below 25 minutes by the day's room
+                is left out unless ``small_ok``: the time goes to another day instead."""
+                p = min(minutes, _round_down_step(room.get(day, 0)))
+                if p < minutes and p < SMALL_PIECE_MINUTES and not small_ok and day not in got:
+                    return 0
+                if p > 0:
+                    got[day] = got.get(day, 0) + p
+                    room[day] -= p
+                return p
+
+            later = study
+            if today in study:
+                # Today's share of the whole week, less what today already holds.
+                want = _round_up_step(spread_minutes(base, study).get(today, 0) - have)
+                put(today, want)
+                later = [d for d in study if d != today]
+            rest = max(0, need - sum(got.values()))
+            deferred = 0
+            leftover = 0
+            for d, share in spread_minutes(rest, later).items():
+                if d > until:
+                    deferred += share  # planned by a later request
+                else:
+                    leftover += share - put(d, share)
+            inside = [d for d in later if d <= until]
+            # Days that already have a block first, then new blocks of 25 minutes or more, and only
+            # then short blocks: meeting the minimum comes before the block size.
+            for small_ok in (False, True):
+                for d in [d for d in inside if d in got] + [d for d in inside if d not in got]:
+                    if leftover <= 0:
+                        break
+                    leftover -= put(d, leftover, small_ok)
+            if leftover > 0 and any(d > until for d in later):
+                deferred += leftover
+                leftover = 0
+            short += max(0, need - sum(got.values()) - deferred)
+            for d, m in got.items():
+                placed[d] = placed.get(d, 0) + m
+        out.blocks.extend(GoalBlock(goal, d, m) for d, m in sorted(placed.items()))
+        if short > 0:
+            out.short[goal.id] = short
+    return out
+
+
+def goal_task_id(user_id: str, request_id: str, goal_id: str, day: date, attempt: int = 0) -> str:
+    name = f"{user_id}:{request_id}:goal:{goal_id}:{day.isoformat()}" + (f":{attempt}" if attempt else "")
+    return str(uuid.uuid5(ID_NAMESPACE, name))
+
+
+def goal_reason(goal: Goal) -> str:
+    """Fixed text: it changes only when the goal's minutes change."""
+    return f"Weekly goal: {goal.weekly_minutes} min a week"
+
+
+# --------------------------------------------------------------------------- #
 # Building the week
 # --------------------------------------------------------------------------- #
 
@@ -1527,7 +1725,71 @@ def build_week_plan(
         tid = str(_uuid(t.get("id")))
         fixed.append(ExistingTask(tid, topic_id if topic_id in by_id else None, day, _task_minutes(t), is_student))
         fixed_rows[tid] = t
-    setup = PlanSetup(today, stated, tuple(fixed), focused_today_min, minutes_left_today(local_now))
+    base_setup = PlanSetup(today, stated, tuple(fixed), focused_today_min, minutes_left_today(local_now))
+
+    def goal_timer(minutes: int) -> int:
+        return min(86400, max(floor, minutes * 60))
+
+    # --- weekly goal minimums: reserved before topics, as fixed blocks the planner works around ---
+    goals = student_goals(raw.profile, uid)
+    reservation = GoalReservation()
+    goal_blocks: dict[str, GoalBlock] = {}  # task id -> block
+    used: set[str] = set()  # task ids already given out in this plan
+    if goals:
+        keys = {g.key for g in goals}
+        monday = today - timedelta(days=today.weekday())
+        focused_before: dict[str, int] = {}  # seconds, this week before today
+        held_today: dict[str, int] = {}  # minutes: focused today, then today's pending goal tasks
+        for a in raw.activity:
+            day = _date(a.get("completed_on"))
+            task_row = a.get("tasks") if isinstance(a.get("tasks"), Mapping) else None
+            key = goal_task_key(task_row)
+            if _uuid(a.get("user_id")) != uid or key not in keys or day is None or not monday <= day <= today:
+                continue
+            secs = min(86400, max(0, _int(a.get("duration_seconds")) or 0))
+            bucket = held_today if day == today else focused_before
+            bucket[str(key)] = bucket.get(str(key), 0) + secs
+        focused_before = {k: v // 60 for k, v in focused_before.items()}
+        held_today = {k: v // 60 for k, v in held_today.items()}
+        for t in pending_nova:
+            key = goal_task_key(t)
+            if key in keys and t["_day"] == today:
+                held_today[str(key)] = held_today.get(str(key), 0) + _task_minutes(t)
+        elapsed = elapsed_block_minutes(base_setup, stated)
+        free: dict[date, int] = {}
+        for i in range(HORIZON_DAYS):
+            day = today + timedelta(days=i)
+            taken = sum(f.minutes for f in fixed if f.planned_for == day) + (elapsed if day == today else 0)
+            free[day] = max(0, stated.get(day.weekday(), 0) - taken)
+        reservation = reserve_goal_time(goals, today, stated, free, focused_before, held_today)
+
+        # Ids: a pending goal task of the same goal on the same day (not today's: those are frozen),
+        # when its timer stays the same or gets shorter; else uuid5(user, request_id, goal, day).
+        goal_candidates: dict[tuple[str, date], list[Mapping[str, Any]]] = {}
+        for t in pending_nova:
+            key = goal_task_key(t)
+            if key in keys and today < t["_day"] <= until:
+                goal_candidates.setdefault((str(key), t["_day"]), []).append(t)
+        for block in reservation.blocks:
+            fits = sorted(
+                (r for r in goal_candidates.get((block.goal.key, block.day), [])
+                 if str(_uuid(r.get("id"))) not in used and goal_timer(block.minutes) <= (_int(r.get("timer_seconds")) or 0)),
+                key=lambda r: (abs(_task_minutes(r) - block.minutes), str(r.get("id"))),
+            )
+            if fits:
+                gid = str(_uuid(fits[0].get("id")))
+            else:
+                attempt = 0
+                gid = goal_task_id(uid, request_id, block.goal.id, block.day)
+                while gid in known_ids or gid in used:
+                    attempt += 1
+                    gid = goal_task_id(uid, request_id, block.goal.id, block.day, attempt)
+            used.add(gid)
+            goal_blocks[gid] = block
+    setup = replace(
+        base_setup,
+        fixed=base_setup.fixed + tuple(ExistingTask(gid, None, b.day, b.minutes) for gid, b in goal_blocks.items()),
+    )
 
     ev: Evaluation | None = None
     if not choice.topics:
@@ -1548,7 +1810,10 @@ def build_week_plan(
 
     # Pieces inside the week, without the elapsed block. Fixed tasks of a day keep their saved
     # order (the planner lists them by id); planned pieces keep the planner's order after them.
-    pieces = [p for p in planned if p.task_id != ELAPSED_BLOCK_ID and today <= p.day <= until]
+    pieces = [
+        p for p in planned
+        if p.task_id != ELAPSED_BLOCK_ID and p.task_id not in goal_blocks and today <= p.day <= until
+    ]
 
     def fixed_key(p: PlannedTask) -> tuple[int, str]:
         row = fixed_rows.get(p.task_id or "", {})
@@ -1574,7 +1839,6 @@ def build_week_plan(
         if topic_id and t["_day"] != today:
             candidates.setdefault(topic_id, []).append(t)
     assigned: dict[int, Mapping[str, Any]] = {}
-    used: set[str] = set()
 
     def take(i: int, rows: list[Mapping[str, Any]]) -> None:
         for row in rows:
@@ -1612,12 +1876,52 @@ def build_week_plan(
         used.add(new)
         ids[i] = new
 
+    # Goal blocks go after the day's fixed tasks and before its topic pieces (a stable sort keeps
+    # the order inside each group).
+    if goal_blocks:
+        pieces = sorted(
+            pieces + [
+                PlannedTask(b.day, None, b.goal.title, b.minutes, False, False, gid, {"kind": "goal"})
+                for gid, b in goal_blocks.items()
+            ],
+            key=lambda p: (p.day, 0 if p.fixed else (1 if p.task_id in goal_blocks else 2)),
+        )
+
     # --- output and payload ----------------------------------------------------------------------
     days: dict[str, list[dict[str, Any]]] = {k: [] for k in day_keys}
     payload: list[dict[str, Any]] = []
     gen_index = {id(p): i for i, p in enumerate(generated)}
     for p in pieces:
         key = p.day.isoformat()
+        goal_block = goal_blocks.get(p.task_id or "") if not p.fixed else None
+        if goal_block is not None:
+            gid = str(p.task_id)
+            goal_item = {
+                "id": gid,
+                "planned_for": key,
+                "title": goal_block.goal.title,
+                "topic": goal_block.goal.title,
+                "timer_seconds": goal_timer(goal_block.minutes),
+                "priority": len(days[key]) + 1,
+                "reason": goal_reason(goal_block.goal),
+                "user_subject_id": None,
+                "study_topic_id": None,
+            }
+            payload.append(goal_item)
+            days[key].append(
+                {
+                    "id": gid,
+                    "day": key,
+                    "title": goal_block.goal.title,
+                    "subject": goal_block.goal.title,
+                    "study_topic_id": None,
+                    "minutes": goal_block.minutes,
+                    "fixed": False,
+                    "source": "nova",
+                    "reason": goal_item["reason"],
+                }
+            )
+            continue
         priority = len(days[key]) + 1
         if p.fixed:
             row = fixed_rows.get(p.task_id or "", {})
@@ -1699,6 +2003,12 @@ def build_week_plan(
     options: list[dict[str, Any]] = []
     if ev is not None and status == "infeasible":
         options = infeasible_options(choice.topics, setup, ev)
+        # The minimums are never removed here; the student is only told that pausing them would
+        # make the plan fit, proved by the same evaluate() that judged this plan.
+        if goal_blocks and _works(evaluate(choice.topics, base_setup)):
+            paused = sorted({b.goal.id: b.goal for b in goal_blocks.values()}.values(), key=lambda g: goals.index(g))
+            options.append({"kind": "pause_goal_minimums", "goal_ids": [g.id for g in paused],
+                            "goals": [g.title for g in paused]})
 
     knowledge_gaps, warnings = knowledge_report(days)
     behind = {k: v for k, v in choice.behind_weeks.items() if v}
@@ -1712,6 +2022,10 @@ def build_week_plan(
         warnings.append({"code": "plan_variant", "variant": ev.variant})
     if plan is not None:
         warnings.extend(w for w in plan.warnings if w.get("code") != "above_usual_pace")
+    for goal in goals:
+        if reservation.short.get(goal.id):
+            warnings.append({"code": "goal_minimum_short", "goal_id": goal.id, "goal": goal.title,
+                             "minutes_short": reservation.short[goal.id]})
     if len(payload) > MAX_PLAN_TASKS:
         warnings.append({"code": "too_many_tasks", "tasks": len(payload), "limit": MAX_PLAN_TASKS})
         should_save = False
