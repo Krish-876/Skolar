@@ -415,6 +415,52 @@ def test_not_enrolled_unfinished_foundation_holds_through_the_full_load():
     assert gap["missing_foundations"][0]["status"] == "not_enrolled"
 
 
+class _RecordingKnowledge(FakeSupabase):
+    """Records how student_knowledge is queried: select's count, order columns and ranges."""
+
+    def __init__(self, tables, max_rows: int = 1000):
+        super().__init__(tables, max_rows=max_rows)
+        self.knowledge_calls: list[tuple[str, Any]] = []
+
+    def table(self, name):
+        q = super().table(name)
+        if name != "student_knowledge":
+            return q
+        calls = self.knowledge_calls
+        real_select, real_range = q.select, q.range
+
+        def select(*a, count=None, **k):
+            calls.append(("count", count))
+            return real_select(*a, count=count, **k)
+
+        def order(col, *_a, **_k):
+            calls.append(("order", col))
+            return q
+
+        def range_(start, end):
+            calls.append(("range", (start, end)))
+            return real_range(start, end)
+
+        q.select, q.order, q.range = select, order, range_  # type: ignore[method-assign]
+        return q
+
+
+@pytest.mark.parametrize("max_rows", [1000, 300])
+def test_knowledge_read_takes_every_page(max_rows):
+    # 2500 rows: the one that matters comes last, past the first page (and past max_rows).
+    rows = [level(f"t{i:04d}", "learning") for i in range(2499)] + [level("os", "comfortable")]
+    tables = _knowledge_world(rows, extra_topics=[foundation()])
+    db = _RecordingKnowledge(tables, max_rows=max_rows)
+    r = load_plan_data(db, ME, TODAY)
+    assert len(r.knowledge) == 2500 and r.knowledge[-1] == level("os", "comfortable")
+    assert ("count", "exact") in db.knowledge_calls and ("order", "track") in db.knowledge_calls
+    ranges = [v for k, v in db.knowledge_calls if k == "range"]
+    assert ranges[0] == (0, 999) and len(ranges) > 1
+    body = call(_RecordingKnowledge(tables, max_rows=max_rows), dry_run=True)
+    assert body["knowledge_gaps"][0]["level"] == "comfortable"
+    assert body["knowledge_gaps"][0]["held_topics"] == []  # comfortable: not held
+
+
 def test_knowledge_read_with_no_row_means_unknown():
     db = FakeSupabase(_knowledge_world([level("os", "comfortable", user=OTHER)]))
     r = load_plan_data(db, ME, TODAY)
@@ -633,7 +679,7 @@ def _held_count(body: dict) -> int | None:
         {"origin": "nova", "day": TODAY},  # today's nova task
         {"origin": "student", "day": TODAY},  # the student's own task, today
         {"origin": "student", "day": TODAY + timedelta(days=3)},  # ... or later in the week
-        {"origin": "student", "day": TODAY + timedelta(days=30)},  # ... or after it
+        {"origin": "student", "day": TODAY + timedelta(days=6)},  # ... up to the last returned day
     ],
 )
 def test_held_topic_with_a_kept_task_is_counted_and_marked(kept):
@@ -643,9 +689,9 @@ def test_held_topic_with_a_kept_task_is_counted_and_marked(kept):
     assert _held_count(body) is None  # count 0: no warning
     assert _held_flags(body) == {I1: True}
     assert body["knowledge_gaps"][0]["held_topics"][0]["reason"] == "foundations_not_done"
-    if kept["day"] <= week.until:  # the kept task stays where it was, untouched
-        [shown] = [x for x in all_tasks(week) if x["id"] == t["id"]]
-        assert shown["day"] == kept["day"].isoformat() and shown["fixed"] is True and shown["minutes"] == 45
+    assert kept["day"] <= week.until
+    [shown] = [x for x in all_tasks(week) if x["id"] == t["id"]]  # the kept task stays where it was, untouched
+    assert shown["day"] == kept["day"].isoformat() and shown["fixed"] is True and shown["minutes"] == 45
     assert t["id"] not in {p["id"] for p in week.payload}
     assert t["id"] not in week.changes["dropped"] + week.changes["missed"]
     assert all(m["id"] != t["id"] for m in week.changes["moved"])
@@ -684,13 +730,52 @@ def test_only_held_topics_without_a_kept_task_are_counted():
 
 
 @pytest.mark.parametrize("config", [None, []], ids=["needs_topics", "needs_hours"])
-def test_kept_task_counts_on_the_empty_plans_too(config):
+def test_kept_task_counts_only_when_it_is_in_the_returned_days(config):
+    """needs_topics still returns the student's own tasks; needs_hours returns no days at all, so
+    nothing there has a kept task."""
     t = task(topic_id=I1, origin="student", day=TODAY)
-    body = build(plan_raw([interview()], tasks=[t], config=config)).as_response()
-    assert body["status"] == ("needs_hours" if config == [] else "needs_topics")
-    assert _held_count(body) is None and _held_flags(body) == {I1: True}
+    week = build(plan_raw([interview()], tasks=[t], config=config))
+    body = week.as_response()
+    if config == []:
+        assert body["status"] == "needs_hours" and all_tasks(week) == []
+        assert _held_count(body) == 1 and _held_flags(body) == {I1: False}
+    else:
+        assert body["status"] == "needs_topics" and [x["id"] for x in all_tasks(week)] == [t["id"]]
+        assert _held_count(body) is None and _held_flags(body) == {I1: True}
     without = build(plan_raw([interview()], config=config)).as_response()
     assert _held_count(without) == 1 and _held_flags(without) == {I1: False}
+
+
+def test_kept_task_after_until_does_not_count_and_is_not_touched():
+    t = task(topic_id=I1, origin="student", day=TODAY + timedelta(days=30), title="Later OS questions")
+    r = plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")], tasks=[t])
+    week = build(r)
+    body = week.as_response()
+    assert TODAY + timedelta(days=30) > week.until
+    assert t["id"] not in {x["id"] for x in all_tasks(week)}
+    assert _held_count(body) == 1 and _held_flags(body) == {I1: False}
+    # The task is neither sent nor dropped: the same as without it.
+    assert t["id"] not in {p["id"] for p in week.payload}
+    assert t["id"] not in week.changes["dropped"] + week.changes["missed"]
+    without = build(plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")]))
+    assert week.payload == without.payload and week.days == without.days
+
+
+def test_kept_task_in_and_after_the_week_counts_once():
+    later = task(topic_id=I1, origin="student", day=TODAY + timedelta(days=30))
+    now = task(topic_id=I1, origin="nova", day=TODAY)
+    body = build(plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")],
+                          tasks=[later, now])).as_response()
+    assert _held_count(body) is None and _held_flags(body) == {I1: True}
+
+
+def test_needs_hours_with_todays_nova_task_has_no_kept_task():
+    t = task(topic_id=I1, origin="nova", day=TODAY)
+    week = build(plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")], tasks=[t], config=[]))
+    body = week.as_response()
+    assert body["status"] == "needs_hours"
+    assert _held_count(body) == 1 and _held_flags(body) == {I1: False}
+    assert week.payload == [] and not week.should_save
 
 
 def test_marking_kept_tasks_does_not_change_the_topic_choice():

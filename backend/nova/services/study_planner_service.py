@@ -413,9 +413,11 @@ def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
 def _load_knowledge(supabase: Any, uid: str) -> list[dict[str, Any]]:
     """The student's student_knowledge rows; a track with no row is unknown. A failed read raises,
     like the planner's other reads, so a plan is never saved from levels it could not read."""
-    rows = cast(
-        list[dict[str, Any]],
-        supabase.table("student_knowledge").select("user_id, track, level").eq("user_id", uid).execute().data or [],
+    rows = _fetch_all(
+        lambda: supabase.table("student_knowledge")
+        .select("user_id, track, level", count="exact")
+        .eq("user_id", uid)
+        .order("track")  # unique per student: (user_id, track) is the key
     )
     return [r for r in rows if _uuid(r.get("user_id")) == uid]
 
@@ -1450,24 +1452,31 @@ def build_week_plan(
     stated = _capacity(raw.config, uid)
     floor = _focus_floor(raw.config, uid)
 
-    # A held topic can still have a pending task that stays in the plan as a fixed task (below):
-    # today's nova task or the student's own task from today on. Such a topic is counted, so the
-    # warning names only held topics with nothing in the plan; the kept tasks are not touched.
-    kept_topics = {
-        str(_uuid(t.get("study_topic_id")))
-        for t in own_tasks
-        if _is_fixed(t, today) and str(_uuid(t.get("study_topic_id"))) in choice.held_topics
-    }
-    knowledge_gaps = _mark_kept_tasks(choice.knowledge_gaps, kept_topics)
-    base_warnings = list(choice.warnings)
-    not_counted = len(choice.held_topics - kept_topics)
-    if not_counted:
-        base_warnings.append({"code": "held_topics_not_counted", "count": not_counted})
+    def knowledge_report(
+        days: Mapping[str, Sequence[Mapping[str, Any]]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The gaps and the warnings, given the days returned. A held topic can still have a
+        pending fixed task in those days (today's nova task, or the student's own task): such a
+        topic is counted, so the warning names only held topics with nothing in the returned
+        days. Only the report changes; which tasks are kept, saved or dropped does not."""
+        kept_topics = {
+            str(item.get("study_topic_id"))
+            for day in days.values()
+            for item in day
+            if item.get("fixed") and item.get("study_topic_id") in choice.held_topics
+        }
+        report_warnings = list(choice.warnings)
+        not_counted = len(choice.held_topics - kept_topics)
+        if not_counted:
+            report_warnings.append({"code": "held_topics_not_counted", "count": not_counted})
+        return _mark_kept_tasks(choice.knowledge_gaps, kept_topics), report_warnings
 
     def empty(status: str) -> WeekPlan:
-        return WeekPlan(status, today, until, {k: [] for k in day_keys}, [], _empty_changes(), False,
-                        choice.exams_without_topics, [], base_warnings, 0, {"topics": len(choice.topics)},
-                        dict(choice.behind_weeks), knowledge_gaps)
+        no_days: dict[str, list[dict[str, Any]]] = {k: [] for k in day_keys}
+        gaps, report_warnings = knowledge_report(no_days)
+        return WeekPlan(status, today, until, no_days, [], _empty_changes(), False,
+                        choice.exams_without_topics, [], report_warnings, 0, {"topics": len(choice.topics)},
+                        dict(choice.behind_weeks), gaps)
 
     if not stated or sum(stated.values()) == 0:
         return empty("needs_hours")
@@ -1657,7 +1666,7 @@ def build_week_plan(
     if ev is not None and status == "infeasible":
         options = infeasible_options(choice.topics, setup, ev)
 
-    warnings = list(base_warnings)
+    knowledge_gaps, warnings = knowledge_report(days)
     behind = {k: v for k, v in choice.behind_weeks.items() if v}
     if behind:
         warnings.append({"code": "track_behind", "behind_weeks": behind})
