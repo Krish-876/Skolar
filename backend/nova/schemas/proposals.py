@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit"]
+ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit", "knowledge_level"]
 
 
 class RawProposedFact(BaseModel):
@@ -13,7 +13,10 @@ class RawProposedFact(BaseModel):
     resolves these against the already-fetched snapshot."""
 
     kind: ProposalKind
-    text: str = Field(..., description="instruction_text / flag_text / content / career unit name.")
+    text: str = Field(
+        default="",
+        description="instruction_text / flag_text / content / career unit name. Required for every kind but knowledge_level.",
+    )
     description: str | None = Field(
         default=None, description="career_unit only - short description of the interest."
     )
@@ -23,6 +26,23 @@ class RawProposedFact(BaseModel):
     target_career_unit_name: str | None = Field(
         default=None, description="Career unit name this attaches to, if any (not used for kind=career_unit itself)."
     )
+    track: str | None = Field(
+        default=None, description="knowledge_level only - the area as named in the chat, e.g. 'operating systems'."
+    )
+    level: str | None = Field(
+        default=None, description="knowledge_level only - plain words: never learnt | still learning | comfortable."
+    )
+    student_words: str | None = Field(
+        default=None,
+        description="knowledge_level only - the student's own words in this message that state the level.",
+    )
+
+    @model_validator(mode="after")
+    def _text_required_except_knowledge_level(self) -> "RawProposedFact":
+        # Same rule as before knowledge_level existed: other kinds must carry a text field.
+        if self.kind != "knowledge_level" and "text" not in self.model_fields_set:
+            raise ValueError("text is required")
+        return self
 
 
 class ProposalSummary(BaseModel):
@@ -43,3 +63,10 @@ class ProposalResolution(BaseModel):
     kind: ProposalKind
     status: Literal["confirmed", "rejected"]
     resulting_row_id: str | None = None
+    superseded: bool = Field(
+        default=False,
+        description=(
+            "knowledge_level only: a newer level was saved after this proposal was made, so it "
+            "was kept and this proposal was resolved as rejected."
+        ),
+    )

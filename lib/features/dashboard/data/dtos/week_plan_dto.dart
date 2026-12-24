@@ -46,7 +46,68 @@ WeekPlan weekPlanFromJson(Map<String, dynamic> json) {
     minutesShort: (json['minutes_short'] as num?)?.toInt() ?? 0,
     saved: json['saved'] == true,
     dryRun: json['dry_run'] != false,
+    knowledgeGaps: _knowledgeGaps(json['knowledge_gaps']),
+    heldNotCounted: _heldNotCounted(json['warnings']),
   );
+}
+
+/// `knowledge_gaps`, best effort: a missing or malformed value (or entry) is
+/// left out, never a reason to refuse the plan.
+List<KnowledgeGap> _knowledgeGaps(Object? raw) {
+  if (raw is! List) return const [];
+  final out = <KnowledgeGap>[];
+  for (final g in raw) {
+    if (g is! Map) continue;
+    final held = <HeldTopic>[];
+    for (final h in g['held_topics'] is List ? g['held_topics'] as List : []) {
+      if (h is! Map) continue;
+      final name = h['name'];
+      if (name is! String || name.trim().isEmpty) continue;
+      held.add(
+        HeldTopic(
+          name: name.trim(),
+          reason: _heldReason(h['reason']),
+          hasKeptTask: h['has_kept_task'] == true,
+        ),
+      );
+    }
+    final missing = <String>[
+      for (final f
+          in g['missing_foundations'] is List
+              ? g['missing_foundations'] as List
+              : [])
+        if (f is Map && f['name'] is String && (f['name'] as String).isNotEmpty)
+          (f['name'] as String).trim(),
+    ];
+    final area = g['track_name'];
+    out.add(
+      KnowledgeGap(
+        areaName: area is String && area.trim().isNotEmpty ? area.trim() : null,
+        heldTopics: held,
+        missingFoundations: missing,
+      ),
+    );
+  }
+  return out;
+}
+
+HeldReason _heldReason(Object? v) => switch (v) {
+  'foundations_not_done' => HeldReason.foundationsNotDone,
+  'prerequisite_held' => HeldReason.prerequisiteHeld,
+  'level_unknown' => HeldReason.levelUnknown,
+  'level_not_started' => HeldReason.levelNotStarted,
+  _ => HeldReason.other,
+};
+
+int _heldNotCounted(Object? warnings) {
+  if (warnings is! List) return 0;
+  for (final w in warnings) {
+    if (w is Map && w['code'] == 'held_topics_not_counted') {
+      final n = w['count'];
+      return n is num && n > 0 ? n.toInt() : 0;
+    }
+  }
+  return 0;
 }
 
 WeekPlanStatus _status(Object? v) => switch (v) {

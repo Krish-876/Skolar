@@ -102,9 +102,21 @@ class _RecordingNovaRepository implements INovaChatRepository {
   Future<StudyPlanEntity> generateStudyPlan({
     required String userId,
     String triggerType = 'full_pass',
+    String? question,
   }) async {
     backendCalls++;
     throw UnimplementedError();
+  }
+
+  @override
+  Future<ChatHistoryEntity> loadHistory({required String userId}) async {
+    backendCalls++;
+    return const ChatHistoryEntity();
+  }
+
+  @override
+  Future<void> clearHistory({required String userId}) async {
+    backendCalls++;
   }
 
   @override

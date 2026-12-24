@@ -15,6 +15,9 @@ class NovaChatState {
   // Keyed by ChatMessageEntity.proposalTurnId - tracks each proposed turn's
   // confirm/reject lifecycle independently of the (immutable) message list.
   final Map<String, ProposalTurnStatus> proposalTurnStatus;
+  final bool isLoadingHistory;
+  final bool hasSavedHistory;
+  final bool isClearing;
 
   const NovaChatState({
     this.messages = const [],
@@ -26,6 +29,9 @@ class NovaChatState {
     this.suggestions = const [],
     this.latestStudyPlan,
     this.proposalTurnStatus = const {},
+    this.isLoadingHistory = false,
+    this.hasSavedHistory = false,
+    this.isClearing = false,
   });
 
   ProposalTurnStatus statusForTurn(String turnId) =>
@@ -41,6 +47,9 @@ class NovaChatState {
     List<String>? suggestions,
     StudyPlanEntity? latestStudyPlan,
     Map<String, ProposalTurnStatus>? proposalTurnStatus,
+    bool? isLoadingHistory,
+    bool? hasSavedHistory,
+    bool? isClearing,
   }) {
     return NovaChatState(
       messages: messages ?? this.messages,
@@ -52,6 +61,9 @@ class NovaChatState {
       suggestions: suggestions ?? this.suggestions,
       latestStudyPlan: latestStudyPlan ?? this.latestStudyPlan,
       proposalTurnStatus: proposalTurnStatus ?? this.proposalTurnStatus,
+      isLoadingHistory: isLoadingHistory ?? this.isLoadingHistory,
+      hasSavedHistory: hasSavedHistory ?? this.hasSavedHistory,
+      isClearing: isClearing ?? this.isClearing,
     );
   }
 }

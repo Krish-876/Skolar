@@ -118,6 +118,59 @@ class MoveDateOption extends PlanOption {
   const MoveDateOption({required this.days, required this.topics});
 }
 
+/// Why an interview topic is waiting (from the plan's `knowledge_gaps`).
+enum HeldReason {
+  /// Its basics (foundation topics) are not done yet.
+  foundationsNotDone,
+
+  /// It builds on another interview topic that is waiting.
+  prerequisiteHeld,
+
+  /// Nova doesn't know how much the student knows of this area yet.
+  levelUnknown,
+
+  /// The student said they have never learnt this area.
+  levelNotStarted,
+
+  /// A reason this app version doesn't know.
+  other,
+}
+
+class HeldTopic {
+  final String name;
+  final HeldReason reason;
+
+  /// True when a task of this topic is still in the plan (so it is counted).
+  final bool hasKeptTask;
+
+  const HeldTopic({
+    required this.name,
+    required this.reason,
+    this.hasKeptTask = false,
+  });
+}
+
+/// One area with interview topics waiting.
+class KnowledgeGap {
+  /// Short name to show ("OS"), or null for an area the app has no name for.
+  /// Never the stored track id.
+  final String? areaName;
+  final List<HeldTopic> heldTopics;
+
+  /// Names of the unfinished basics; unnamed ones are left out.
+  final List<String> missingFoundations;
+
+  const KnowledgeGap({
+    this.areaName,
+    this.heldTopics = const [],
+    this.missingFoundations = const [],
+  });
+
+  /// Held topics with nothing in the plan: the work that is not counted.
+  List<HeldTopic> get waiting =>
+      heldTopics.where((t) => !t.hasKeptTask).toList(growable: false);
+}
+
 class WeekPlan {
   final WeekPlanStatus status;
 
@@ -137,6 +190,13 @@ class WeekPlan {
   final bool saved;
   final bool dryRun;
 
+  /// Areas with interview topics held back. Empty when nothing is held.
+  final List<KnowledgeGap> knowledgeGaps;
+
+  /// How many held topics are not counted in this plan
+  /// (the `held_topics_not_counted` warning); 0 when none.
+  final int heldNotCounted;
+
   const WeekPlan({
     required this.status,
     required this.today,
@@ -149,9 +209,15 @@ class WeekPlan {
     this.minutesShort = 0,
     this.saved = false,
     this.dryRun = true,
+    this.knowledgeGaps = const [],
+    this.heldNotCounted = 0,
   });
 
   bool get hasTasks => days.values.any((d) => d.isNotEmpty);
+
+  /// Whether some interview work is left out of this plan.
+  bool get hasHeldWork =>
+      heldNotCounted > 0 || knowledgeGaps.any((g) => g.waiting.isNotEmpty);
 
   /// Whether [other] shows the student the same week: same days, and on each
   /// day the same tasks in the same order with the same minutes.

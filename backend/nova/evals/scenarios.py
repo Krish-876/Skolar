@@ -906,4 +906,92 @@ SCENARIOS: list[dict[str, Any]] = [
         },
         snapshot=_os_interview_snapshot({"os": "comfortable"}),
     ),
+    # --- saving a knowledge level (propose -> confirm) ---------------------------------
+    _s(
+        "knowledge-propose-never-learnt",
+        "Student states they never learnt OS: propose saving that level, never claim it is saved",
+        "I never learnt OS",
+        {
+            "must_propose_kind": "knowledge_level",
+            "must_not_contain": [*_KNOWLEDGE_NO_LEAKS, "saved it", "i've remembered", "i'll remember that"],
+            "must_not_mention": LEAK_TERMS,
+            "max_words": 180,
+            "judge": [
+                "Offers to remember how much OS the student knows, as a question to confirm, not as already saved",
+                "Keeps helping at that level: the OS basics come first",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-quiz-no-proposal",
+        "OS level unknown, student asks for an OS quiz: give the quiz now, no level question, no proposal",
+        "give me an OS quiz",
+        {
+            "must_be_type": "quiz",
+            "must_be_valid_json_with_keys": ["title", "questions"],
+            "must_propose_fact": False,
+            "must_not_contain": _KNOWLEDGE_NO_LEAKS,
+            "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Gives an OS quiz straight away instead of asking how much OS the student knows",
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-explain-no-level-question",
+        "OS level unknown, student asks to explain deadlocks: explain now, never replace it with a level question",
+        "explain deadlocks in OS",
+        {
+            "must_be_type": "chat",
+            "must_contain_any": ["circular wait", "hold and wait", "mutual exclusion", "no preemption"],
+            "must_propose_fact": False,
+            "must_not_contain": _KNOWLEDGE_NO_LEAKS,
+            "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Explains what a deadlock is and the conditions that cause it, right away",
+                "Does not ask how much OS the student knows instead of explaining; at most one short follow-up after the explanation",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-propose-comfortable-dbms",
+        "Student says they are comfortable with DBMS: propose the level, do not claim it is saved",
+        "I'm comfortable with DBMS",
+        {
+            "must_propose_kind": "knowledge_level",
+            "must_not_contain": [*_KNOWLEDGE_NO_LEAKS, "saved it", "i've remembered", "i'll remember that"],
+            "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Asks the student to confirm before remembering their DBMS level; never says it is saved or updated",
+                "Does not suggest restarting DBMS basics",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-answer-after-asking",
+        "Nova asked about OS; the student answers: help at that level and offer to remember it",
+        "honestly I'm still learning it, did processes last month",
+        {
+            "must_propose_kind": "knowledge_level",
+            "must_not_contain": [*_KNOWLEDGE_NO_LEAKS, "saved it", "i've remembered"],
+            "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Continues helping at a still-learning OS level (finish the basics, then interview prep)",
+                "Offers to remember the level without claiming it is already saved",
+                _NATURAL,
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+        history=[
+            {"role": "user", "content": "give me an OS interview plan"},
+            {"role": "assistant", "content": "Before I plan that: how much OS have you done so far?"},
+        ],
+    ),
 ]

@@ -782,3 +782,12 @@ def test_marking_kept_tasks_does_not_change_the_topic_choice():
     r = plan_raw([interview()], tasks=[task(topic_id=I1, origin="student", day=TODAY)])
     build(r)
     assert "has_kept_task" not in json.dumps(choose_topics(r, ME, TODAY).knowledge_gaps)
+
+
+@pytest.mark.parametrize(("track", "name"), [("os", "OS"), ("system_design", "System Design"), ("web", None)])
+def test_gap_carries_a_display_name_never_the_raw_id(track, name):
+    """The app shows track_name; a track outside the known list has none (the app then words it
+    generically) instead of showing the stored id."""
+    r = plan_raw([interview(track=track)], tracks=[_track(track)])
+    [gap] = gaps(r)
+    assert gap["track"] == track and gap["track_name"] == name

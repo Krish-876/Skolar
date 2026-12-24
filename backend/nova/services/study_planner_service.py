@@ -73,6 +73,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, cast
 
+from nova.services.knowledge_tracks import track_short_name
 from nova.services.placement_planner import (
     ExistingTask,
     PlacementPlan,
@@ -973,7 +974,8 @@ def apply_knowledge(
         track, row = i["track"], i["row"]
         gap = gaps.setdefault(
             track,
-            {"track": track, "level": i["level"] or "unknown", "held_topics": [], "missing_foundations": []},
+            {"track": track, "track_name": track_short_name(track), "level": i["level"] or "unknown",
+             "held_topics": [], "missing_foundations": []},
         )
         if reason is not None:
             entry: dict[str, Any] = {"id": tid, "name": str(row.get("name") or "").strip() or "Study topic",

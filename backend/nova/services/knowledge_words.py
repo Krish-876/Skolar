@@ -16,6 +16,32 @@ LEVEL_WORDS = {
 }
 MAX_TRACK_NAME_LENGTH = 40
 
+# What the model may write for a level, in plain words -> the stored value. Code, never the model,
+# does this conversion; anything else is not a level and the proposal is dropped.
+WORDS_TO_LEVEL = {
+    "never learnt": "not_started",
+    "never learned": "not_started",
+    "not started": "not_started",
+    "haven't started": "not_started",
+    "have not started": "not_started",
+    "not learnt": "not_started",
+    "not learned": "not_started",
+    "new to it": "not_started",
+    "still learning": "learning",
+    "learning": "learning",
+    "in progress": "learning",
+    "comfortable": "comfortable",
+}
+
+
+def level_from_words(words: Any) -> str | None:
+    """The stored level for the plain words the model used ("never learnt" -> "not_started"),
+    or None when they are not one of WORDS_TO_LEVEL."""
+    if not isinstance(words, str):
+        return None
+    key = " ".join(words.strip().lower().replace("’", "'").split())
+    return WORDS_TO_LEVEL.get(key)
+
 
 def _safe_track_name(track: Any) -> bool:
     """sanitize_for_external redacts values, never dictionary keys, so a track name goes out only

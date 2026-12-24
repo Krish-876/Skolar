@@ -1,18 +1,22 @@
 import 'package:Skolar/features/nova_chat/domain/entities/proposal_entity.dart';
 
 /// backend/nova/schemas/proposals.py's ProposalKind is a plain string enum
-/// on the wire ("standing_flag" | "situation_flag" | "nova_history" | "career_unit").
+/// on the wire ("standing_flag" | "situation_flag" | "nova_history" |
+/// "career_unit" | "knowledge_level"). Anything else is [ProposalKind.unknown].
 ProposalKind proposalKindFromWire(String? raw) {
   switch (raw) {
+    case 'standing_flag':
+      return ProposalKind.standingFlag;
     case 'situation_flag':
       return ProposalKind.situationFlag;
     case 'nova_history':
       return ProposalKind.history;
     case 'career_unit':
       return ProposalKind.careerUnit;
-    case 'standing_flag':
+    case 'knowledge_level':
+      return ProposalKind.knowledgeLevel;
     default:
-      return ProposalKind.standingFlag;
+      return ProposalKind.unknown;
   }
 }
 
@@ -84,11 +88,15 @@ class ProposalResolutionDto {
   final String status; // "confirmed" | "rejected"
   final String? resultingRowId;
 
+  /// knowledge_level only: a newer level was already saved, so it was kept.
+  final bool superseded;
+
   const ProposalResolutionDto({
     required this.id,
     required this.kind,
     required this.status,
     this.resultingRowId,
+    this.superseded = false,
   });
 
   factory ProposalResolutionDto.fromJson(Map<String, dynamic> json) {
@@ -97,6 +105,7 @@ class ProposalResolutionDto {
       kind: proposalKindFromWire(json['kind'] as String?),
       status: json['status'] as String? ?? 'rejected',
       resultingRowId: json['resulting_row_id'] as String?,
+      superseded: json['superseded'] == true,
     );
   }
 
@@ -105,5 +114,6 @@ class ProposalResolutionDto {
     kind: kind,
     confirmed: status == 'confirmed',
     resultingRowId: resultingRowId,
+    superseded: superseded,
   );
 }

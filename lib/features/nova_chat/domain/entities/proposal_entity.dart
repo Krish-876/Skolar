@@ -1,5 +1,14 @@
 /// Mirrors backend/nova/schemas/proposals.py's ProposalKind literal.
-enum ProposalKind { standingFlag, situationFlag, history, careerUnit }
+/// [unknown] is a kind this app version does not know yet: it is shown with
+/// a neutral icon, never as one of the known kinds.
+enum ProposalKind {
+  standingFlag,
+  situationFlag,
+  history,
+  careerUnit,
+  knowledgeLevel,
+  unknown,
+}
 
 /// Local-only UI state for a proposed turn's resolution - the backend has
 /// no such concept, this just tracks what the confirm/reject buttons should
@@ -43,10 +52,14 @@ class ProposalResolutionEntity {
   final bool confirmed;
   final String? resultingRowId;
 
+  /// A newer saved level was kept instead (knowledge levels only).
+  final bool superseded;
+
   const ProposalResolutionEntity({
     required this.id,
     required this.kind,
     required this.confirmed,
     this.resultingRowId,
+    this.superseded = false,
   });
 }

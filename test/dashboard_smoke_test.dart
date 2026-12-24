@@ -21,6 +21,9 @@ void main() {
     await Supabase.initialize(
       url: 'https://example.supabase.co',
       anonKey: 'test-anon-key',
+      // No deep-link listener: tests have no app_links plugin, and its failed
+      // `listen` call lands later, in whichever test then runs real async code.
+      authOptions: const FlutterAuthClientOptions(detectSessionInUri: false),
     );
   });
 

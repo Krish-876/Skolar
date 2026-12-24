@@ -8,12 +8,20 @@ Only confirm_proposal()/confirm_turn() ever touch the real destination
 tables, and only in response to an explicit student action - never inferred
 from free text.
 
+knowledge_level proposals (a student's own level in a track) follow the same
+gate. Code, not the model, maps the track name and the plain-words level to
+stored values, and a proposal is kept only when the student's own words in
+this message state it; anything that does not match is dropped, never guessed.
+Confirming runs nova_confirm_knowledge_level, which upserts student_knowledge
+in one transaction unless a newer level was saved after the proposal was made.
+
 Supersession (spec §2a's contradiction rule) is resolved at confirm time,
 not at proposal-creation time, so a proposal sitting unconfirmed for a while
 never goes stale against facts that changed in the meantime.
 """
 
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, cast
@@ -26,6 +34,8 @@ from nova.schemas.proposals import (
     ProposalSummary,
     RawProposedFact,
 )
+from nova.services.knowledge_tracks import track_for, track_name
+from nova.services.knowledge_words import LEVEL_WORDS, level_from_words
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +75,50 @@ def _resolve_career_unit_id(snapshot: dict, name: str | None) -> str | None:
     return None
 
 
+_MIN_STUDENT_WORDS = 3  # characters, after normalising
+
+
+def _normalise_words(text: str) -> str:
+    text = text.lower().replace("\u2019", "'").replace("\u2018", "'")
+    text = re.sub(r"[^\w' ]+", " ", text)
+    return " ".join(text.split())
+
+
+def _stated_in(student_words: str | None, question: str | None) -> bool:
+    """The model must quote the student's own words from this message; they must really be there."""
+    if not student_words or not question:
+        return False
+    words = _normalise_words(student_words)
+    return len(words) >= _MIN_STUDENT_WORDS and words in _normalise_words(question)
+
+
+def _knowledge_level_payload(
+    fact: RawProposedFact, snapshot: dict, question: str | None, seen: set[str]
+) -> tuple[dict[str, Any], str] | None:
+    """(payload, summary) for a knowledge_level proposal, or None to drop it. Logs only why,
+    never any chat text."""
+    track = track_for(fact.track)
+    level = level_from_words(fact.level)
+    reason = None
+    if track is None:
+        reason = "unknown track"
+    elif level is None:
+        reason = "unknown level"
+    elif not _stated_in(fact.student_words, question):
+        reason = "not stated by the student in this message"
+    elif track in seen:
+        reason = "duplicate track in one turn"
+    else:
+        levels = snapshot.get("knowledge_levels")
+        if isinstance(levels, dict) and levels.get(track) == level:
+            reason = "level already saved"
+    if reason is not None or track is None or level is None:
+        logger.info("Dropped a knowledge_level proposal: %s", reason)
+        return None
+    seen.add(track)
+    return {"track": track, "level": level}, f"{track_name(track)}: {LEVEL_WORDS[level]}"
+
+
 def _summarize(fact: RawProposedFact, subject_name: str | None, career_name: str | None) -> str:
     target = subject_name or career_name
     suffix = f" ({target})" if target else ""
@@ -83,23 +137,35 @@ def create_proposals(
     turn_id: str,
     raw_facts: list[RawProposedFact],
     snapshot: dict,
+    question: str | None = None,
 ) -> list[ProposalSummary]:
     """Stages each candidate fact as a pending row. Never writes to the
-    real destination tables - that only happens on confirm."""
+    real destination tables - that only happens on confirm.
+
+    ``question`` is the student's message of this turn: a knowledge_level
+    proposal is kept only when its student_words are found in it."""
     created: list[ProposalSummary] = []
+    seen_tracks: set[str] = set()
 
     for fact in raw_facts:
-        user_subject_id = _resolve_subject_id(snapshot, fact.target_subject_name)
-        career_unit_id = (
-            None if fact.kind == "career_unit" else _resolve_career_unit_id(snapshot, fact.target_career_unit_name)
-        )
-
-        if fact.kind == "career_unit":
-            payload: dict[str, Any] = {"name": fact.text, "description": fact.description}
+        if fact.kind == "knowledge_level":
+            staged = _knowledge_level_payload(fact, snapshot, question, seen_tracks)
+            if staged is None:
+                continue
+            payload, summary = staged
+            user_subject_id = career_unit_id = None
         else:
-            payload = {_TEXT_FIELD_FOR_KIND[fact.kind]: fact.text}
+            user_subject_id = _resolve_subject_id(snapshot, fact.target_subject_name)
+            career_unit_id = (
+                None if fact.kind == "career_unit" else _resolve_career_unit_id(snapshot, fact.target_career_unit_name)
+            )
 
-        summary = _summarize(fact, fact.target_subject_name, fact.target_career_unit_name)
+            if fact.kind == "career_unit":
+                payload = {"name": fact.text, "description": fact.description}
+            else:
+                payload = {_TEXT_FIELD_FOR_KIND[fact.kind]: fact.text}
+
+            summary = _summarize(fact, fact.target_subject_name, fact.target_career_unit_name)
 
         row = cast(
             dict[str, Any],
@@ -322,6 +388,22 @@ def _confirm_career_unit(
     return new_row["id"]
 
 
+def _confirm_knowledge_level(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
+    """One transaction in the database (nova_confirm_knowledge_level): lock the pending proposal,
+    upsert the level unless a newer one was saved after the proposal was made, resolve it."""
+    result = supabase.rpc(
+        "nova_confirm_knowledge_level", {"p_user_id": user_id, "p_proposal_id": proposal_id}
+    ).execute()
+    outcome = result.data
+    if isinstance(outcome, list):
+        outcome = outcome[0] if outcome else None
+    if outcome == "confirmed":
+        return ProposalResolution(id=proposal_id, kind="knowledge_level", status="confirmed")
+    if outcome == "superseded":
+        return ProposalResolution(id=proposal_id, kind="knowledge_level", status="rejected", superseded=True)
+    raise ValueError(f"No pending proposal {proposal_id} for this student")
+
+
 def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
     now = datetime.now(timezone.utc).isoformat()
 
@@ -342,6 +424,9 @@ def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> Propos
     )
     if not peek:
         raise ValueError(f"No pending proposal {proposal_id} for this student")
+
+    if peek[0]["proposal_type"] == "knowledge_level":
+        return _confirm_knowledge_level(supabase, user_id, proposal_id)
 
     existing_unit: dict[str, Any] | None = None
     new_id = str(uuid.uuid4())
@@ -415,4 +500,5 @@ PROPOSAL_KIND_TO_DIRTY_TABLE: dict[str, str] = {
     "situation_flag": "situation_flags",
     "nova_history": "nova_history",
     "career_unit": "career_units",
+    "knowledge_level": "student_knowledge",
 }

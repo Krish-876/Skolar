@@ -33,6 +33,10 @@ class NovaProposalCard extends StatelessWidget {
         return Icons.history_rounded;
       case ProposalKind.careerUnit:
         return Icons.trending_up_rounded;
+      case ProposalKind.knowledgeLevel:
+        return Icons.school_rounded;
+      case ProposalKind.unknown:
+        return Icons.bookmark_border_rounded;
     }
   }
 

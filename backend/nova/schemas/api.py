@@ -92,6 +92,35 @@ class ChatResponse(BaseModel):
     )
 
 
+class HistoryProposal(BaseModel):
+    """A proposal made in a saved turn, with its real state now."""
+    id: str
+    turn_id: str
+    kind: str
+    summary: str
+    status: Literal["pending", "confirmed", "rejected"]
+
+
+class HistoryMessage(BaseModel):
+    """One saved chat message. Rebuilds the same card as the original reply."""
+    id: str
+    turn_id: str
+    role: Literal["user", "assistant"]
+    content: str
+    type: NovaResponseType = "chat"
+    data: dict[str, Any] | None = None
+    created_at: str | None = None
+    proposals: list[HistoryProposal] = Field(default_factory=list)
+
+
+class ChatHistoryResponse(BaseModel):
+    messages: list[HistoryMessage] = Field(default_factory=list, description="Oldest first.")
+    has_more: bool = Field(default=False, description="True when older messages exist.")
+    next_before: str | None = Field(
+        default=None, description="Pass as `before` to load the next, older page."
+    )
+
+
 class FactsResponse(BaseModel):
     snapshot: dict = Field(..., description="Full current facts snapshot for the student.")
     patch: dict = Field(
@@ -110,6 +139,13 @@ class ReasoningRunRequest(BaseModel):
             "such as a new test score or a capacity update."
         ),
     )
+    question: str | None = Field(
+        default=None,
+        description=(
+            "The student's own words that asked for this plan; saved in the chat history with "
+            "the plan (long text is shortened). A default text is saved when it is missing."
+        ),
+    )
 
 
 class ReasoningRunResponse(BaseModel):
@@ -126,6 +162,10 @@ class ReasoningRunResponse(BaseModel):
             "Which snapshot compression tier was used: 1=full, 2=compressed, 3=skeleton. "
             "Higher tier means the snapshot was too large and was trimmed before sending to the model."
         ),
+    )
+    rate_limited: bool = Field(
+        default=False,
+        description="True when the plan could not be refreshed because Nova's AI request limit was reached.",
     )
 
 

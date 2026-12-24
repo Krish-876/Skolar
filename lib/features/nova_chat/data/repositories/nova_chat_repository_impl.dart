@@ -32,13 +32,32 @@ class NovaChatRepositoryImpl implements INovaChatRepository {
   Future<StudyPlanEntity> generateStudyPlan({
     required String userId,
     String triggerType = 'full_pass',
+    String? question,
   }) async {
     final planDto = await _remoteDatasource.runReasoning(
       userId: userId,
       triggerType: triggerType,
+      question: question,
     );
     return planDto.toEntity();
   }
+
+  @override
+  Future<ChatHistoryEntity> loadHistory({required String userId}) async {
+    final page = await _remoteDatasource.getHistory(userId: userId);
+    final statuses = <String, ProposalTurnStatus>{};
+    final messages = <ChatMessageEntity>[];
+    for (final m in page.messages) {
+      messages.add(m.toEntity());
+      final status = m.proposalTurnStatus;
+      if (status != null) statuses[m.turnId] = status;
+    }
+    return ChatHistoryEntity(messages: messages, proposalTurnStatus: statuses);
+  }
+
+  @override
+  Future<void> clearHistory({required String userId}) =>
+      _remoteDatasource.deleteHistory(userId: userId);
 
   @override
   Future<Map<String, dynamic>> getStudentFacts({required String userId}) async {

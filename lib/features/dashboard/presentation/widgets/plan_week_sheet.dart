@@ -272,6 +272,141 @@ String statusMessage(WeekPlanStatus status) => switch (status) {
         'much as it can.',
 };
 
+/// The status line. With no held work it is exactly [statusMessage]; when
+/// interview work is held it never says only "You're on track", and when
+/// every topic is held it does not ask the student to add topics.
+String planStatusMessage(WeekPlan plan) {
+  if (!plan.hasHeldWork) return statusMessage(plan.status);
+  const notCounted =
+      " Some topics aren't counted yet: see what's waiting below.";
+  return switch (plan.status) {
+    WeekPlanStatus.onTrack => 'Your planned work is on track.$notCounted',
+    WeekPlanStatus.needsTopics =>
+      "There's nothing Nova can plan this week yet, because your interview "
+          "topics are waiting. Here's why.",
+    WeekPlanStatus.atRisk ||
+    WeekPlanStatus.infeasible => '${statusMessage(plan.status)}$notCounted',
+    WeekPlanStatus.needsHours => statusMessage(plan.status),
+  };
+}
+
+/// One "what is waiting and why" line, in plain words.
+class HeldLine {
+  final String text;
+
+  /// Topic names that wait for this reason ("Waiting: …").
+  final List<String> topics;
+
+  /// True when Nova needs the student's level: show "Tell Nova".
+  final bool asksNova;
+
+  const HeldLine(this.text, {this.topics = const [], this.asksNova = false});
+}
+
+/// Plain-word lines for one area's waiting topics. Never shows stored values.
+List<HeldLine> heldLines(KnowledgeGap gap) {
+  final waiting = gap.waiting;
+  if (waiting.isEmpty) return const [];
+  final area = gap.areaName;
+  final questions = area == null
+      ? 'Some interview questions'
+      : '$area interview questions';
+  List<String> named(bool Function(HeldReason) test) => [
+    for (final t in waiting)
+      if (test(t.reason)) t.name,
+  ];
+
+  final lines = <HeldLine>[];
+  final unknown = named((r) => r == HeldReason.levelUnknown);
+  if (unknown.isNotEmpty) {
+    lines.add(
+      HeldLine(
+        area == null
+            ? 'Nova needs to know how much you already know here before it '
+                  'plans these interview questions.'
+            : 'Nova needs to know how much $area you already know before it '
+                  'plans $area interview questions.',
+        topics: unknown,
+        asksNova: true,
+      ),
+    );
+  }
+  final notStarted = named((r) => r == HeldReason.levelNotStarted);
+  if (notStarted.isNotEmpty) {
+    lines.add(
+      HeldLine(
+        area == null
+            ? '$questions are waiting until you learn the basics.'
+            : '$questions are waiting until you learn the $area basics.',
+        topics: notStarted,
+      ),
+    );
+  }
+  final basics = named(
+    (r) => r != HeldReason.levelUnknown && r != HeldReason.levelNotStarted,
+  );
+  if (basics.isNotEmpty) {
+    final missing = gap.missingFoundations;
+    lines.add(
+      HeldLine(
+        missing.isEmpty
+            ? '$questions are waiting until you finish the basics first.'
+            : '$questions are waiting until you finish: ${missing.join(', ')}.',
+        topics: basics,
+      ),
+    );
+  }
+  return lines;
+}
+
+class _HeldTopics extends StatelessWidget {
+  const _HeldTopics({required this.plan});
+
+  final WeekPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = [for (final g in plan.knowledgeGaps) ...heldLines(g)];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('WAITING FOR NOW', style: _label),
+        const SizedBox(height: 6),
+        if (lines.isEmpty)
+          Text(
+            "Some interview topics are waiting and aren't counted in this "
+            'plan yet.',
+            style: _body,
+          ),
+        for (final l in lines)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('• ${l.text}', style: _body),
+                if (l.topics.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 10, top: 2),
+                    child: Text(
+                      'Waiting: ${l.topics.join(', ')}',
+                      style: _muted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (lines.any((l) => l.asksNova))
+          const _LinkButton(
+            label: 'Tell Nova',
+            icon: Icons.chat_bubble_outline_rounded,
+            route: AppRoutes.novaChat,
+          ),
+      ],
+    );
+  }
+}
+
 class _PlanView extends StatelessWidget {
   const _PlanView({required this.plan});
 
@@ -284,12 +419,16 @@ class _PlanView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(statusMessage(plan.status), style: _body),
+        Text(planStatusMessage(plan), style: _body),
         for (final e in plan.behindWeeks.entries)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(behindMessage(e.key, e.value), style: _body),
           ),
+        if (plan.hasHeldWork) ...[
+          const SizedBox(height: 16),
+          _HeldTopics(plan: plan),
+        ],
         if (plan.status == WeekPlanStatus.needsHours) ...[
           const SizedBox(height: 12),
           const _LinkButton(
