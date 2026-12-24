@@ -29,7 +29,7 @@ from tests.nova_fake_db import FakeDB
 
 USER, OTHER = "user-a", "user-b"
 H = {"Authorization": "Bearer tok"}
-SECRET = "my-private-question-text"
+PRIVATE_TEXT = "my-private-question-text"
 WAIT = 5
 
 PLAN = {
@@ -176,18 +176,18 @@ def test_save_writes_question_and_answer_together(db):
 
 
 def test_save_failure_returns_false_and_logs_no_chat_text(db, caplog):
-    db.fail[hist.TABLE] = RuntimeError(f"Failing row contains ({SECRET})")
+    db.fail[hist.TABLE] = RuntimeError(f"Failing row contains ({PRIVATE_TEXT})")
     with caplog.at_level(logging.WARNING):
-        assert hist.save_turn(db, USER, "t1", SECRET, SECRET) is False
+        assert hist.save_turn(db, USER, "t1", PRIVATE_TEXT, PRIVATE_TEXT) is False
     assert "Saving a Nova chat turn failed (RuntimeError)" in caplog.text
-    assert SECRET not in caplog.text
+    assert PRIVATE_TEXT not in caplog.text
 
 
 def test_load_failure_starts_empty_with_a_warning(db, caplog):
-    db.fail[hist.TABLE] = RuntimeError(SECRET)
+    db.fail[hist.TABLE] = RuntimeError(PRIVATE_TEXT)
     with caplog.at_level(logging.WARNING):
         assert hist.load_recent_turns(db, USER) == []
-    assert "Loading Nova chat history failed" in caplog.text and SECRET not in caplog.text
+    assert "Loading Nova chat history failed" in caplog.text and PRIVATE_TEXT not in caplog.text
 
 
 def test_load_returns_only_this_students_whole_pairs_oldest_first(db):
@@ -306,10 +306,10 @@ def test_stale_or_failed_pass_is_not_saved(client, db, monkeypatch, result):
 def test_chat_reply_is_returned_when_saving_fails(client, db, caplog):
     db.fail[hist.TABLE] = RuntimeError("insert failed")
     with caplog.at_level(logging.WARNING):
-        r = client.post(f"/chat/{USER}", json={"question": SECRET}, headers=H)
+        r = client.post(f"/chat/{USER}", json={"question": PRIVATE_TEXT}, headers=H)
     assert r.status_code == 200 and r.json()["message"] == "Start with normalization."
-    assert SECRET not in caplog.text
-    assert sessions._STORE[USER].history[0].content == SECRET  # still remembered for this session
+    assert PRIVATE_TEXT not in caplog.text
+    assert sessions._STORE[USER].history[0].content == PRIVATE_TEXT  # still remembered for this session
 
 
 def test_new_session_starts_empty_when_history_cannot_load(client, db, groq):
@@ -367,9 +367,9 @@ def test_history_rebuilds_cards_and_proposal_states(client, db):
 
 
 def test_get_history_failure_is_a_generic_error(client, db):
-    db.fail[hist.TABLE] = RuntimeError(SECRET)
+    db.fail[hist.TABLE] = RuntimeError(PRIVATE_TEXT)
     r = client.get(f"/chat/{USER}/history", headers=H)
-    assert r.status_code == 500 and SECRET not in r.text
+    assert r.status_code == 500 and PRIVATE_TEXT not in r.text
 
 
 def test_history_routes_refuse_another_student(client):
