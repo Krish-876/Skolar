@@ -91,7 +91,12 @@ void main() {
     await Supabase.initialize(
       url: 'https://example.supabase.co',
       publishableKey: 'test-anon-key',
-      authOptions: const FlutterAuthClientOptions(autoRefreshToken: false),
+      authOptions: const FlutterAuthClientOptions(
+        autoRefreshToken: false,
+        // No deep-link listener: tests have no app_links plugin, and its failed
+        // `listen` call lands later, in whichever test then runs real async code.
+        detectSessionInUri: false,
+      ),
     );
   });
 
