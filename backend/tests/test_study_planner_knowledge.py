@@ -28,6 +28,7 @@ from tests.test_study_planner_service import (
     call,
     profile,
     raw,
+    task,
     topic,
     uid,
     world,
@@ -64,7 +65,7 @@ def level(track: str, lvl: str, user: str = ME) -> dict:
 def plan_raw(topics, knowledge=(), prereq_topics: list | None = None, tracks=None, **kw) -> RawPlanData:
     r = raw(topics, prof=profile(tracks=[_track("os")] if tracks is None else tracks), **kw)
     r.knowledge = list(knowledge)
-    r.prereq_topics = [] if prereq_topics is None else prereq_topics
+    r.prereq_topics = list(prereq_topics or [])
     return r
 
 
@@ -94,14 +95,12 @@ def test_null_stage_output_is_identical_to_before(name):
 
 
 @pytest.mark.parametrize("name", sorted(null_stage_scenarios()))
-def test_null_stage_ignores_levels_and_failed_reads(name):
-    """Explicit stage NULL on every topic, levels for every track and a failed prerequisite read
-    still give the same plan."""
+def test_null_stage_ignores_levels(name):
+    """Explicit stage NULL on every topic and levels for every track still give the same plan."""
     golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
     r = null_stage_scenarios()[name]
     r.topics = [{**t, "stage": None} for t in r.topics]
     r.knowledge = [level(tr, "not_started") for tr in ("dsa", "web", "ml")]
-    r.prereq_topics = None
     assert _without_gaps(build(r).as_response()) == golden[name]
 
 
@@ -234,23 +233,38 @@ def test_unreadable_foundation_is_not_met_and_reveals_nothing():
     r = plan_raw([interview(prereqs=(F1,))], [level("os", "learning")], prereq_topics=[f])
     assert I1 not in picked(r)
     [missing] = gaps(r)[0]["missing_foundations"]
-    assert missing == {"id": F1, "name": None, "status": "unreadable", "minutes": None, "in_plan": False}
+    assert missing == {"id": F1, "name": None, "status": "unavailable", "minutes": None, "in_plan": False}
     assert gaps(r)[0]["foundation_minutes"] is None
     assert "Secret" not in json.dumps(gaps(r))
 
 
-def test_inactive_foundation_is_not_met():
-    f = foundation(active=False)
+def test_inactive_foundation_is_not_met_and_reveals_nothing():
+    f = foundation(active=False, name="Retired topic", est=75)
     r = plan_raw([interview(prereqs=(F1,))], [level("os", "learning")], prereq_topics=[f])
     assert I1 not in picked(r)
-    assert gaps(r)[0]["missing_foundations"][0]["status"] == "inactive"
+    [missing] = gaps(r)[0]["missing_foundations"]
+    assert missing == {"id": F1, "name": None, "status": "unavailable", "minutes": None, "in_plan": False}
+    assert "Retired" not in json.dumps(gaps(r))
 
 
-def test_failed_prerequisite_read_counts_as_unmet():
-    r = plan_raw([interview(prereqs=(F1,))], [level("os", "learning")])
-    r.prereq_topics = None
-    assert I1 not in picked(r)
-    assert gaps(r)[0]["missing_foundations"][0]["status"] == "unknown"
+@pytest.mark.parametrize("hidden", [
+    {"active": False},
+    {"track": None, "scope": "college", "campus": OTHER_CAMPUS},
+    {"active": False, "track": None, "scope": "college", "campus": OTHER_CAMPUS},
+])
+@pytest.mark.parametrize("lvl", ["learning", "comfortable"])
+def test_inactive_and_unreadable_report_the_same_and_hold_as_before(hidden, lvl):
+    r = plan_raw([interview(prereqs=(F1,))], [level("os", lvl)], prereq_topics=[foundation(**hidden)])
+    assert (I1 in picked(r)) is (lvl == "comfortable")  # the hold decision does not change
+    [missing] = gaps(r)[0]["missing_foundations"]
+    assert missing == {"id": F1, "name": None, "status": "unavailable", "minutes": None, "in_plan": False}
+
+
+@pytest.mark.parametrize("hidden", [{"active": False}, {"track": None, "scope": "college", "campus": OTHER_CAMPUS}])
+def test_inactive_or_unreadable_but_done_is_still_met(hidden):
+    f = foundation(progress={"status": "done"}, **hidden)
+    r = plan_raw([interview(prereqs=(F1,))], [level("os", "learning")], prereq_topics=[f])
+    assert I1 in picked(r) and gaps(r) == []
 
 
 def test_non_foundation_prerequisites_keep_the_old_rule():
@@ -401,28 +415,76 @@ def test_not_enrolled_unfinished_foundation_holds_through_the_full_load():
     assert gap["missing_foundations"][0]["status"] == "not_enrolled"
 
 
-def test_failed_knowledge_read_means_unknown(caplog):
-    db = _FailingTables(_knowledge_world([level("os", "comfortable")]), {"student_knowledge"})
+def test_knowledge_read_with_no_row_means_unknown():
+    db = FakeSupabase(_knowledge_world([level("os", "comfortable", user=OTHER)]))
     r = load_plan_data(db, ME, TODAY)
-    assert r.knowledge == []
-    assert "student_knowledge" in caplog.text
+    assert ("student_knowledge", "select") in db.log and r.knowledge == []
+    body = call(FakeSupabase(_knowledge_world([])), dry_run=True)
+    assert body["knowledge_gaps"][0]["level"] == "unknown"
 
 
-def test_failed_prerequisite_read_is_none(monkeypatch):
+def _flaky_prereq_read(monkeypatch):
     calls = {"n": 0}
     real = sps._fetch_all
 
     def flaky(make_query):
         calls["n"] += 1
         if calls["n"] == 4:  # topics, tasks, activity, then the prerequisite read
-            raise RuntimeError("down")
+            raise RuntimeError("study_topics prerequisite read down")
         return real(make_query)
 
-    tables = _knowledge_world([level("os", "learning")])
-    tables["study_topics"] = [interview(prereqs=(F2,))]
     monkeypatch.setattr(sps, "_fetch_all", flaky)
-    r = load_plan_data(FakeSupabase(tables), ME, TODAY)
-    assert r.prereq_topics is None
+
+
+def _prereq_world() -> dict[str, list[dict]]:
+    tables = _knowledge_world([level("os", "learning")], extra_topics=[foundation()])
+    tables["study_topics"] = [interview(prereqs=(F2,)), foundation()]  # F2 is not loaded: a second read
+    return tables
+
+
+def test_failed_knowledge_read_raises():
+    db = _FailingTables(_knowledge_world([level("os", "comfortable")]), {"student_knowledge"})
+    with pytest.raises(RuntimeError, match="student_knowledge"):
+        load_plan_data(db, ME, TODAY)
+
+
+def test_failed_prerequisite_read_raises(monkeypatch):
+    _flaky_prereq_read(monkeypatch)
+    with pytest.raises(RuntimeError, match="prerequisite"):
+        load_plan_data(FakeSupabase(_prereq_world()), ME, TODAY)
+
+
+def _assert_nothing_saved(db: FakeSupabase) -> None:
+    assert ("nova_why_log", "insert") not in db.log
+    assert ("apply_study_plan", "rpc") not in db.log
+    assert "nova_why_log" not in db.tables
+
+
+def test_failed_knowledge_read_saves_nothing():
+    tables = _knowledge_world([level("os", "comfortable")], extra_topics=[foundation()])
+    tasks_before = json.dumps(tables["tasks"], sort_keys=True)
+    db = _FailingTables(tables, {"student_knowledge"})
+    with pytest.raises(RuntimeError, match="student_knowledge"):
+        call(db)
+    _assert_nothing_saved(db)
+    assert json.dumps(db.tables["tasks"], sort_keys=True) == tasks_before
+
+
+def test_failed_prerequisite_read_saves_nothing(monkeypatch):
+    _flaky_prereq_read(monkeypatch)
+    db = FakeSupabase(_prereq_world())
+    tasks_before = json.dumps(db.tables["tasks"], sort_keys=True)
+    with pytest.raises(RuntimeError, match="prerequisite"):
+        call(db)
+    _assert_nothing_saved(db)
+    assert json.dumps(db.tables["tasks"], sort_keys=True) == tasks_before
+
+
+def test_same_worlds_save_when_the_reads_work():
+    """Control for the two tests above: without the failure the plan is saved."""
+    db = FakeSupabase(_knowledge_world([level("os", "comfortable")], extra_topics=[foundation()]))
+    assert call(db)["saved"]
+    assert ("nova_why_log", "insert") in db.log and ("apply_study_plan", "rpc") in db.log
 
 
 # --------------------------------------------------------------------------- #
@@ -550,3 +612,88 @@ def test_null_stage_golden_still_matches_with_cascade_and_no_held_warning(name):
     body = build(null_stage_scenarios()[name]).as_response()
     assert "held_topics_not_counted" not in _codes(body)
     assert _without_gaps(body) == golden[name]
+
+
+# --------------------------------------------------------------------------- #
+# Held topics that still have a task in the plan
+# --------------------------------------------------------------------------- #
+
+
+def _held_flags(body: dict) -> dict[str, bool]:
+    return {h["id"]: h["has_kept_task"] for g in body["knowledge_gaps"] for h in g["held_topics"]}
+
+
+def _held_count(body: dict) -> int | None:
+    return next((w["count"] for w in body["warnings"] if w["code"] == "held_topics_not_counted"), None)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        {"origin": "nova", "day": TODAY},  # today's nova task
+        {"origin": "student", "day": TODAY},  # the student's own task, today
+        {"origin": "student", "day": TODAY + timedelta(days=3)},  # ... or later in the week
+        {"origin": "student", "day": TODAY + timedelta(days=30)},  # ... or after it
+    ],
+)
+def test_held_topic_with_a_kept_task_is_counted_and_marked(kept):
+    t = task(topic_id=I1, minutes=45, title="My OS questions", **kept)
+    week = build(plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")], tasks=[t]))
+    body = week.as_response()
+    assert _held_count(body) is None  # count 0: no warning
+    assert _held_flags(body) == {I1: True}
+    assert body["knowledge_gaps"][0]["held_topics"][0]["reason"] == "foundations_not_done"
+    if kept["day"] <= week.until:  # the kept task stays where it was, untouched
+        [shown] = [x for x in all_tasks(week) if x["id"] == t["id"]]
+        assert shown["day"] == kept["day"].isoformat() and shown["fixed"] is True and shown["minutes"] == 45
+    assert t["id"] not in {p["id"] for p in week.payload}
+    assert t["id"] not in week.changes["dropped"] + week.changes["missed"]
+    assert all(m["id"] != t["id"] for m in week.changes["moved"])
+
+
+@pytest.mark.parametrize(
+    "not_kept",
+    [
+        {"origin": "nova", "day": TODAY + timedelta(days=1)},  # a future nova task is not kept
+        {"origin": "nova", "day": TODAY - timedelta(days=1)},  # nor an overdue one
+        {"origin": "student", "day": TODAY - timedelta(days=1)},  # nor the student's own from before today
+        {"origin": "student", "day": TODAY, "status": "done"},  # nor a finished one
+        {"origin": "nova", "day": TODAY, "status": "dropped"},
+    ],
+)
+def test_held_topic_without_a_kept_task_is_still_not_counted(not_kept):
+    t = task(topic_id=I1, **not_kept)
+    body = build(plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")], tasks=[t])).as_response()
+    assert _held_count(body) == 1
+    assert _held_flags(body) == {I1: False}
+
+
+def test_another_students_task_does_not_keep_a_held_topic():
+    t = task(topic_id=I1, origin="student", day=TODAY, user=OTHER)
+    body = build(plan_raw([interview(prereqs=(F1,)), foundation()], [level("os", "learning")], tasks=[t])).as_response()
+    assert _held_count(body) == 1 and _held_flags(body) == {I1: False}
+
+
+def test_only_held_topics_without_a_kept_task_are_counted():
+    topics = [interview(prereqs=(F1,)), interview(tid=I2, prereqs=(I1,), name="OS round 2"),
+              interview(tid=I3, prereqs=(I2,), name="OS round 3"), foundation()]
+    kept = [task(topic_id=I2, origin="nova", day=TODAY), task(topic_id=I2, origin="student", day=TODAY)]
+    body = build(plan_raw(topics, [level("os", "learning")], tasks=kept)).as_response()
+    assert _held_count(body) == 2
+    assert _held_flags(body) == {I1: False, I2: True, I3: False}  # I2 stays reported
+
+
+@pytest.mark.parametrize("config", [None, []], ids=["needs_topics", "needs_hours"])
+def test_kept_task_counts_on_the_empty_plans_too(config):
+    t = task(topic_id=I1, origin="student", day=TODAY)
+    body = build(plan_raw([interview()], tasks=[t], config=config)).as_response()
+    assert body["status"] == ("needs_hours" if config == [] else "needs_topics")
+    assert _held_count(body) is None and _held_flags(body) == {I1: True}
+    without = build(plan_raw([interview()], config=config)).as_response()
+    assert _held_count(without) == 1 and _held_flags(without) == {I1: False}
+
+
+def test_marking_kept_tasks_does_not_change_the_topic_choice():
+    r = plan_raw([interview()], tasks=[task(topic_id=I1, origin="student", day=TODAY)])
+    build(r)
+    assert "has_kept_task" not in json.dumps(choose_topics(r, ME, TODAY).knowledge_gaps)

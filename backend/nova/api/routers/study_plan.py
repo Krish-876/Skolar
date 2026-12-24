@@ -72,8 +72,10 @@ class WeekPlanResponse(BaseModel):
         default_factory=list,
         description=(
             "Per track with interview topics held back or missing foundations: track, level ('unknown' "
-            "without a saved level), held_topics, missing_foundations and foundation_minutes (sum of the "
-            "known estimates). Empty when no interview-stage topic is involved."
+            "without a saved level), held_topics (each with has_kept_task: true when a pending task of it "
+            "stays in the plan and is counted), missing_foundations (an inactive or unreadable one has status "
+            "'unavailable', no name and no minutes) and foundation_minutes (sum of the known estimates). "
+            "Empty when no interview-stage topic is involved."
         ),
     )
     saved: bool
