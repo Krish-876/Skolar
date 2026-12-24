@@ -44,12 +44,14 @@ class StudyPlanDto {
   final String? summary;
   final bool stale;
   final String? note;
+  final bool rateLimited;
 
   const StudyPlanDto({
     required this.items,
     this.summary,
     this.stale = false,
     this.note,
+    this.rateLimited = false,
   });
 
   factory StudyPlanDto.fromJson(Map<String, dynamic> json) {
@@ -64,6 +66,7 @@ class StudyPlanDto {
       summary: planObj['summary'] as String?,
       stale: json['stale'] as bool? ?? false,
       note: json['note'] as String?,
+      rateLimited: json['rate_limited'] == true,
     );
   }
 
@@ -72,5 +75,6 @@ class StudyPlanDto {
     summary: summary,
     stale: stale,
     note: note,
+    rateLimited: rateLimited,
   );
 }

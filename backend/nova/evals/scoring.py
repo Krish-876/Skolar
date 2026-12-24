@@ -20,6 +20,8 @@ Rule semantics (all matching is case-insensitive):
 - max_words: int. The message has at most this many words.
 - must_propose_fact: bool. True = at least one proposed fact was emitted,
   False = none was.
+- must_propose_kind: str. At least one proposed fact has this kind (e.g.
+  "knowledge_level").
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ MECHANICAL_RULES = (
     "must_be_valid_json_with_keys",
     "max_words",
     "must_propose_fact",
+    "must_propose_kind",
 )
 JUDGE_KEY = "judge"
 VALID_EXPECT_KEYS = frozenset((*MECHANICAL_RULES, JUDGE_KEY))
@@ -112,6 +115,13 @@ def _check_must_propose_fact(expected: bool, response: dict[str, Any]) -> RuleRe
     return RuleResult("must_propose_fact", False, f"expected {want}, got {'one' if proposed else 'none'}")
 
 
+def _check_must_propose_kind(kind: str, response: dict[str, Any]) -> RuleResult:
+    kinds = [f.get("kind") for f in response.get("proposed_facts") or [] if isinstance(f, dict)]
+    if kind in kinds:
+        return RuleResult("must_propose_kind", True)
+    return RuleResult("must_propose_kind", False, f"expected a {kind!r} proposal, got {kinds}")
+
+
 def validate_expect(expect: dict[str, Any]) -> list[str]:
     """Return a list of problems with an `expect` block (empty if it is fine)."""
     problems: list[str] = []
@@ -127,6 +137,8 @@ def validate_expect(expect: dict[str, Any]) -> list[str]:
         problems.append("max_words must be a positive int")
     if "must_propose_fact" in expect and not isinstance(expect["must_propose_fact"], bool):
         problems.append("must_propose_fact must be a bool")
+    if "must_propose_kind" in expect and not (isinstance(expect["must_propose_kind"], str) and expect["must_propose_kind"]):
+        problems.append("must_propose_kind must be a non-empty string")
     return problems
 
 
@@ -148,4 +160,6 @@ def score_mechanical(expect: dict[str, Any], response: dict[str, Any]) -> list[R
         results.append(_check_max_words(expect["max_words"], response))
     if "must_propose_fact" in expect:
         results.append(_check_must_propose_fact(expect["must_propose_fact"], response))
+    if "must_propose_kind" in expect:
+        results.append(_check_must_propose_kind(expect["must_propose_kind"], response))
     return results

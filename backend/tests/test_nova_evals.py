@@ -38,7 +38,7 @@ def _by_rule(results):
 
 
 def test_scenarios_load_and_have_required_fields():
-    assert 25 <= len(SCENARIOS) <= 45
+    assert 25 <= len(SCENARIOS) <= 50
     for s in SCENARIOS:
         assert REQUIRED_KEYS <= set(s), s.get("id")
         assert s["message"].strip()

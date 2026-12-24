@@ -20,6 +20,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import StudyPlan, TriggerType
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.schemas.reasoning_why_log import DeferredPassEntry
+from nova.services.chat_service import NOVA_LIMIT_MESSAGE, is_rate_limit_error
 from nova.services.knowledge_words import levels_in_plain_words
 from shared.privacy import sanitize_for_external
 
@@ -83,6 +84,24 @@ except ImportError:
 def _pick(row: dict, keys: list[str]) -> dict:
     """Return a copy of `row` with only the specified keys present."""
     return {k: row[k] for k in keys if k in row}
+
+
+def _subject_names(row: dict, short_only: bool = False) -> dict:
+    """The subject's name(s) from the embedded subjects/custom_subjects rows, so a compressed
+    snapshot still says which subject a user_subject_id (and its exams and staleness) is."""
+    raw_subj, raw_custom = row.get("subjects"), row.get("custom_subjects")
+    subj: dict = raw_subj if isinstance(raw_subj, dict) else {}
+    custom: dict = raw_custom if isinstance(raw_custom, dict) else {}
+    name = subj.get("name") or custom.get("name")
+    short = subj.get("short_name")
+    if short_only:
+        return {"name": short or name} if (short or name) else {}
+    out = {}
+    if name:
+        out["name"] = name
+    if short and short != name:
+        out["short_name"] = short
+    return out
 
 
 def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
@@ -196,9 +215,9 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
             for t in facts.topics
         ]
 
-        # User subjects: navigation fields only
+        # User subjects: navigation fields plus the subject's name
         base["user_subjects"] = [
-            _pick(us, ["id", "subject_id", "custom_subject_id", "semester"])
+            {**_pick(us, ["id", "subject_id", "custom_subject_id", "semester"]), **_subject_names(us)}
             for us in facts.user_subjects
         ]
 
@@ -267,9 +286,10 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
         # Topics: id + name only
         base["topics"] = [_pick(t, ["id", "name"]) for t in facts.topics]
 
-        # User subjects: id + semester only
+        # User subjects: id + semester + one (short) name
         base["user_subjects"] = [
-            _pick(us, ["id", "semester"]) for us in facts.user_subjects
+            {**_pick(us, ["id", "semester"]), **_subject_names(us, short_only=True)}
+            for us in facts.user_subjects
         ]
 
         # Study plans: dropped
@@ -334,6 +354,8 @@ class ReasoningResult:
     note: str | None = None
     # Observability: which compression tier was used (1=full, 2=compressed, 3=skeleton)
     compression_tier: int = field(default=1)
+    # True when every model attempt failed on Groq's rate limit (per-minute or daily).
+    rate_limited: bool = False
 
 
 def _try_groq(
@@ -342,6 +364,7 @@ def _try_groq(
     model: str,
     reasoning_effort: ReasoningEffort,
     groq_backup: Groq | None = None,
+    errors: list[BaseException] | None = None,
 ) -> dict | None:
     kwargs = {
         "model": model,
@@ -367,7 +390,9 @@ def _try_groq(
         if not content:
             return None
         return StudyPlan.model_validate(json.loads(content)).model_dump()
-    except Exception:
+    except Exception as e:
+        if errors is not None:
+            errors.append(e)
         logger.exception("Groq reasoning request failed.")
         if groq_backup is None:
             return None
@@ -383,7 +408,9 @@ def _try_groq(
             if not content:
                 return None
             return StudyPlan.model_validate(json.loads(content)).model_dump()
-        except Exception:
+        except Exception as e:
+            if errors is not None:
+                errors.append(e)
             logger.exception("Backup reasoning request failed.")
             return None
 
@@ -429,16 +456,20 @@ def run_reasoning_pass(
     reasoning_effort = _REASONING_EFFORT[trigger_type]
     token_count = _count_tokens(messages, model)
     reason: str | None = None
+    errors: list[BaseException] = []
 
     if token_count > GROQ_TPM_CAP and tier_used == 3:
         # Even skeleton is too large — extremely unlikely in production
         reason = "tpm_cap_exceeded_all_tiers"
     else:
-        plan = _try_groq(groq, messages, model, reasoning_effort, groq_backup=groq_backup)
+        plan = _try_groq(groq, messages, model, reasoning_effort, groq_backup=groq_backup, errors=errors)
         if plan is not None:
             _try_nemotron_shadow(openrouter, messages)
             return ReasoningResult(plan=plan, stale=False, compression_tier=tier_used)
         reason = "groq_unavailable"
+    rate_limited = bool(errors) and all(is_rate_limit_error(e) for e in errors)
+    if rate_limited:
+        reason = "groq_rate_limited"
 
     _try_nemotron_shadow(openrouter, messages)
 
@@ -455,13 +486,18 @@ def run_reasoning_pass(
         return ReasoningResult(
             plan=last_good_plan,
             stale=True,
-            note="Couldn't refresh today's plan, showing yesterday's.",
+            note=(
+                f"{NOVA_LIMIT_MESSAGE} Here's your last plan." if rate_limited
+                else "Couldn't refresh today's plan, showing yesterday's."
+            ),
             compression_tier=tier_used,
+            rate_limited=rate_limited,
         )
 
     return ReasoningResult(
         plan={"items": [], "summary": "No study plan available yet."},
         stale=True,
-        note="Couldn't generate today's plan and no earlier plan exists yet.",
+        note=NOVA_LIMIT_MESSAGE if rate_limited else "Couldn't generate today's plan and no earlier plan exists yet.",
         compression_tier=tier_used,
+        rate_limited=rate_limited,
     )

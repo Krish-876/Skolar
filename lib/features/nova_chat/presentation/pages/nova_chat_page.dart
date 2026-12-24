@@ -4,6 +4,7 @@ import 'package:dotlottie_loader/dotlottie_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lottie/lottie.dart' as lottie;
+import 'package:Skolar/core/theme/app_snackbar_theme.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/auth/presentation/widgets/mascot_state.dart';
 import 'package:Skolar/features/nova_chat/domain/entities/chat_message_entity.dart';
@@ -49,6 +50,52 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
         );
       }
     });
+  }
+
+  /// Asks first; the screen is cleared only when the server delete succeeds.
+  Future<void> _confirmAndClear(NovaChatNotifier notifier) async {
+    if (ref.read(novaChatProvider).isClearing) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text(
+          'Clear this chat?',
+          style: TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.onBackground,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: const Text(
+          'This deletes your conversation with Nova. Things you asked Nova '
+          'to remember stay saved.',
+          style: TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.onBackground,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Clear chat'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    final ok = await notifier.clearChat();
+    if (!ok && mounted) {
+      AppSnackbarTheme.showError(
+        context,
+        "Couldn't clear the chat. Please try again.",
+      );
+    }
   }
 
   @override
@@ -168,7 +215,7 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
               isBackendOnline: chatState.isBackendOnline,
               isThinking: chatState.isThinking,
               mascotState: chatState.mascotState,
-              onClearChat: () => chatNotifier.clearChat(),
+              onClearChat: () => _confirmAndClear(chatNotifier),
             ),
           ),
 

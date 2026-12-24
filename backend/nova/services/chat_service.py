@@ -12,6 +12,7 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
+from nova.services.knowledge_tracks import names_for_prompt
 from nova.services.knowledge_words import levels_in_plain_words
 from shared.privacy import sanitize_for_external
 
@@ -23,6 +24,24 @@ CEREBRAS_CONTEXT_CAP = 8192
 GROQ_TPM_CAP = 8000
 MAX_INPUT_CHARS = GROQ_TPM_CAP * 4
 HISTORY_TOKEN_BUDGET = 2000  # caps the chat history sent to the model and kept in memory
+
+
+# Starter prompts that suit any student, used when the model can't make personal ones.
+FALLBACK_SUGGESTIONS = [
+    "What should I study today?",
+    "Help me prepare for my next exam",
+    "Quiz me on a topic I find hard",
+    "Explain a tricky concept simply",
+]
+
+NOVA_LIMIT_MESSAGE = (
+    "Nova has used up its AI requests for now. Please try again later - your chat and plans are safe."
+)
+
+
+def is_rate_limit_error(exc: BaseException) -> bool:
+    """True for Groq's 429 (per-minute or daily limit reached)."""
+    return type(exc).__name__ == "RateLimitError" or getattr(exc, "status_code", None) == 429
 
 
 def advisor_prompt_enabled() -> bool:
@@ -118,7 +137,25 @@ Each entry:
 These are proposals only - never announce them as already saved. Phrase your
 "message" as asking the student to confirm (e.g. "Want me to remember that?"),
 since nothing is written until they explicitly confirm.
+
+How much the student knows of an area (kind "knowledge_level"):
+Propose this ONLY when the student clearly states, in their latest message, how
+much they know of one of these areas: __AREAS__.
+Never infer it from their year, branch, subjects, marks or scores, and never from
+a question or request ("give me an OS quiz" says nothing about their level).
+Entry:
+{
+  "kind": "knowledge_level",
+  "track": "the area's name, from the list above",
+  "level": "never learnt" | "still learning" | "comfortable",
+  "student_words": "the student's own words from their latest message that state it, copied exactly"
+}
+Leave out "text". Keep helping at the level they gave you in the same reply, and
+offer to remember it ("Want me to remember that?") - never say it is saved.
 """
+
+
+STRUCTURED_FORMAT_INSTRUCTIONS = STRUCTURED_FORMAT_INSTRUCTIONS.replace("__AREAS__", names_for_prompt())
 
 
 def _estimate_tokens(messages: list[dict]) -> int:
@@ -180,7 +217,8 @@ def _extract_proposed_facts(parsed: dict) -> list[RawProposedFact]:
         try:
             facts.append(RawProposedFact.model_validate(entry))
         except Exception as e:
-            logger.warning(f"Dropping malformed proposed_facts entry: {e}")
+            # Only the type: a validation error repeats the entry's text.
+            logger.warning("Dropping malformed proposed_facts entry (%s).", type(e).__name__)
     return facts
 
 
@@ -243,7 +281,8 @@ def _parse_response_to_chat_response(raw_text: str) -> ParsedChatResponse:
                 raw_proposed_facts=_extract_proposed_facts(parsed),
             )
     except Exception as e:
-        logger.warning(f"Failed to parse structured JSON response: {e}. Falling back to chat.")
+        # Only the type: a validation error would repeat the reply's text.
+        logger.warning("Failed to parse structured JSON response (%s). Falling back to chat.", type(e).__name__)
 
     return ParsedChatResponse(
         response=ChatResponse(
@@ -265,11 +304,23 @@ def generate_initial_suggestions(
     groq_backup: Groq | None = None,
     model: str = GROQ_MODEL,
 ) -> list[str]:
-    """Generate 4 personalized initial starter prompts based on student facts."""
+    """Generate 4 personalized initial starter prompts based on student facts (the fallback list
+    when the model fails)."""
+    return generate_model_suggestions(groq, full_snapshot, groq_backup, model) or list(FALLBACK_SUGGESTIONS)
+
+
+def generate_model_suggestions(
+    groq: Groq,
+    full_snapshot: dict,
+    groq_backup: Groq | None = None,
+    model: str = GROQ_MODEL,
+) -> list[str] | None:
+    """The model's 4 personalized starter prompts, or None when it gave none (so a caller can tell
+    real suggestions, which may be cached, from the fallback list, which must not be)."""
     prompt = (
         "Based on this student's subjects and academic standing, output a JSON object with a key 'suggestions' "
         "containing exactly 4 concise, high-yield starter prompts the student might send to Nova today. "
-        "Each suggestion MUST be written from the student's perspective as a direct command (e.g. 'What should I study today?', 'Quiz me on Operating Systems', 'Explain Quantum Tunneling', 'Give me a practice problem on Calculus'). "
+        "Each suggestion MUST be written from the student's perspective as a direct command (e.g. 'What should I study today?', 'Quiz me on Operating Systems', 'Explain normalization in DBMS', 'Give me a practice problem on Calculus'). "
         "Do NOT ask questions to the student."
     )
 
@@ -292,7 +343,7 @@ def generate_initial_suggestions(
         if isinstance(suggestions, list) and suggestions:
             return [str(s) for s in suggestions[:4]]
     except Exception as e:
-        logger.warning(f"Failed to generate initial suggestions from model: {e}")
+        logger.warning("Failed to generate initial suggestions from model (%s).", type(e).__name__)
         if groq_backup:
             try:
                 resp = groq_backup.chat.completions.create(
@@ -307,14 +358,11 @@ def generate_initial_suggestions(
                 if isinstance(suggestions, list) and suggestions:
                     return [str(s) for s in suggestions[:4]]
             except Exception as e_backup:
-                logger.warning(f"Failed to generate initial suggestions from backup model: {e_backup}")
+                logger.warning(
+                    "Failed to generate initial suggestions from backup model (%s).", type(e_backup).__name__
+                )
 
-    return [
-        "What should I study today?",
-        "Explain Quantum Tunneling in simple terms",
-        "Review my weak areas in Thermodynamics",
-        "Give me a 30-minute high-yield practice quiz",
-    ]
+    return None
 
 
 def ask_nova(

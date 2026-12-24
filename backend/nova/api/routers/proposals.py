@@ -3,6 +3,7 @@ from pydantic import BaseModel
 
 from nova.api.deps import get_session, get_supabase_and_groq
 from nova.schemas.proposals import PendingProposal, ProposalResolution
+from nova.services import suggestions_cache
 from nova.services.proposals_service import (
     PROPOSAL_KIND_TO_DIRTY_TABLE,
     confirm_proposal,
@@ -23,13 +24,16 @@ class TurnResolutionResponse(BaseModel):
     resolutions: list[ProposalResolution]
 
 
-def _mark_dirty(session, resolution: ProposalResolution) -> None:
+def _mark_dirty(session, resolution: ProposalResolution, user_id: str) -> None:
     """Confirming a proposal writes a table facts_service reads (§8's
     staleness-tracked units live there too) - the session's cached
     FactsState has no other way to learn this happened, since Realtime
     isn't wired into the API app's sessions (separate, pre-existing gap)."""
     table = PROPOSAL_KIND_TO_DIRTY_TABLE[resolution.kind]
     session.facts_state.mark_dirty(table)
+    if resolution.kind == "knowledge_level" and resolution.status == "confirmed":
+        # Starter suggestions depend on knowledge levels (the fingerprint would also catch it).
+        suggestions_cache.clear(user_id)
 
 
 @router.get("/proposals/{user_id}/pending", response_model=PendingProposalsResponse)
@@ -53,7 +57,7 @@ def confirm_one(
         resolution = confirm_proposal(supabase, user_id, proposal_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
-    _mark_dirty(session, resolution)
+    _mark_dirty(session, resolution, user_id)
     return resolution
 
 
@@ -83,7 +87,7 @@ def confirm_whole_turn(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     for resolution in resolutions:
-        _mark_dirty(session, resolution)
+        _mark_dirty(session, resolution, user_id)
     return TurnResolutionResponse(resolutions=resolutions)
 
 

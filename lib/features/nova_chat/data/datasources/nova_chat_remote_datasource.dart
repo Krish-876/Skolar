@@ -2,10 +2,31 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:Skolar/core/config/environment.dart';
 import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
+import 'package:Skolar/features/nova_chat/data/models/chat_history_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/chat_message_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/proposal_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/study_plan_dto.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Starter prompts that suit any student, when Nova can't make personal ones.
+const novaFallbackSuggestions = [
+  'What should I study today?',
+  'Help me prepare for my next exam',
+  'Quiz me on a topic I find hard',
+  'Explain a tricky concept simply',
+];
+
+/// Nova's AI request limit (per minute or per day) was reached.
+class NovaLimitReachedException implements Exception {
+  const NovaLimitReachedException();
+
+  static const message =
+      "Nova has used up its AI requests for now. Please try again later. "
+      'Your chat and plans are safe.';
+
+  @override
+  String toString() => message;
+}
 
 abstract class INovaChatRemoteDatasource {
   Future<NovaChatResponseDto> sendMessage({
@@ -16,7 +37,14 @@ abstract class INovaChatRemoteDatasource {
   Future<StudyPlanDto> runReasoning({
     required String userId,
     String triggerType = 'full_pass',
+    String? question,
   });
+
+  /// The newest saved chat messages, oldest first. Throws when it fails.
+  Future<ChatHistoryPageDto> getHistory({required String userId});
+
+  /// Deletes the saved chat. Throws when it fails.
+  Future<void> deleteHistory({required String userId});
 
   Future<Map<String, dynamic>> getFacts({required String userId});
 
@@ -94,7 +122,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     final effectiveUserId = _authenticatedUserId();
     final fullUrl = '$_baseUrl/chat/$effectiveUserId';
     debugPrint('🔵 [NovaChatDatasource] Sending message to: $fullUrl');
-    debugPrint('🔵 [NovaChatDatasource] Payload: {question: "$question"}');
 
     try {
       final response = await _dio.post(
@@ -105,7 +132,6 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       debugPrint(
         '🟢 [NovaChatDatasource] Response status: ${response.statusCode}',
       );
-      debugPrint('🟢 [NovaChatDatasource] Response data: ${response.data}');
 
       if (response.statusCode == 200 && response.data != null) {
         final data = response.data;
@@ -118,6 +144,10 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       throw Exception('Unexpected server response: ${response.statusCode}');
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
+      if (e.response?.statusCode == 429 &&
+          e.response?.headers.value('x-nova-limit') != null) {
+        throw const NovaLimitReachedException();
+      }
       debugPrint('🔴 [NovaChatDatasource] DioException type: ${e.type}');
       debugPrint('🔴 [NovaChatDatasource] DioException message: ${e.message}');
       debugPrint('🔴 [NovaChatDatasource] DioException error: ${e.error}');
@@ -147,6 +177,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
   Future<StudyPlanDto> runReasoning({
     required String userId,
     String triggerType = 'full_pass',
+    String? question,
   }) async {
     final effectiveUserId = _authenticatedUserId();
     debugPrint(
@@ -156,7 +187,11 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
     try {
       final response = await _dio.post(
         '/reasoning/$effectiveUserId/run',
-        data: {'trigger_type': triggerType},
+        data: {
+          'trigger_type': triggerType,
+          if (question != null && question.trim().isNotEmpty)
+            'question': question.trim(),
+        },
       );
 
       debugPrint(
@@ -182,6 +217,39 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
         throw Exception('Reasoning request failed: $detail');
       }
       throw Exception('Reasoning request failed: ${e.message}');
+    }
+  }
+
+  @override
+  Future<ChatHistoryPageDto> getHistory({required String userId}) async {
+    final effectiveUserId = _authenticatedUserId();
+    try {
+      final response = await _dio.get('/chat/$effectiveUserId/history');
+      final data = response.data;
+      if (response.statusCode == 200 && data is Map) {
+        return ChatHistoryPageDto.fromJson(Map<String, dynamic>.from(data));
+      }
+      throw Exception('Unexpected history response: ${response.statusCode}');
+    } on DioException catch (e) {
+      rethrowIfSessionExpired(e);
+      debugPrint(
+        '🔴 [NovaChatDatasource] getHistory failed: ${e.response?.statusCode}',
+      );
+      throw Exception('Could not load chat history');
+    }
+  }
+
+  @override
+  Future<void> deleteHistory({required String userId}) async {
+    final effectiveUserId = _authenticatedUserId();
+    try {
+      await _dio.delete('/chat/$effectiveUserId/history');
+    } on DioException catch (e) {
+      rethrowIfSessionExpired(e);
+      debugPrint(
+        '🔴 [NovaChatDatasource] deleteHistory failed: ${e.response?.statusCode}',
+      );
+      throw Exception('Could not clear chat history');
     }
   }
 
@@ -216,12 +284,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       debugPrint('🔴 [NovaChatDatasource] getInitialSuggestions Error: $e');
     }
 
-    return const [
-      'What should I study today?',
-      'Explain Quantum Tunneling in simple terms',
-      'Review my weak areas in Thermodynamics',
-      'Give me a 30-minute high-yield practice quiz',
-    ];
+    return novaFallbackSuggestions;
   }
 
   @override

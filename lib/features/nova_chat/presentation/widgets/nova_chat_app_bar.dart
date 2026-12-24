@@ -162,7 +162,7 @@ class NovaChatAppBar extends StatelessWidget implements PreferredSizeWidget {
                               ),
                               const SizedBox(width: 10),
                               Text(
-                                'Clear conversation',
+                                'Clear chat',
                                 style: GoogleFonts.googleSans(
                                   color: Colors.white,
                                   fontSize: 14,

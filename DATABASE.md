@@ -420,9 +420,9 @@ RLS policies:
 - Cross-student RLS isolation is verified by `backend/tests/test_rls.py` — see
   [BACKEND.md](BACKEND.md#running-rls-isolation-tests) for how to run it and
   what it actually checks.
-- Nova's own RLS pattern (`user_id = auth.uid()` on every Nova table, plus a
-  stricter read-only policy on `nova_unconfirmed_proposals`) is documented in
-  [NOVA.md](NOVA.md#nova-schema-tables).
+- Nova's own RLS pattern (`user_id = auth.uid()` on every Nova table, plus
+  stricter read-only policies on `nova_unconfirmed_proposals` and
+  `nova_chat_messages`) is documented in [NOVA.md](NOVA.md#nova-schema-tables).
 
 ## Auth Hardening Migration (`20261220153017`)
 

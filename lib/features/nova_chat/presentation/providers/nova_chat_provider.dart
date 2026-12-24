@@ -25,13 +25,67 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   final Uuid _uuid = const Uuid();
   final String? Function() _currentUserId;
 
+  /// Bumped by a successful clear: a reply or history load that started
+  /// before it is dropped instead of bringing deleted messages back.
+  int _chatEpoch = 0;
+
   NovaChatNotifier(this._repository, {String? Function()? currentUserId})
     : _currentUserId =
           currentUserId ??
           (() => Supabase.instance.client.auth.currentUser?.id),
       super(const NovaChatState()) {
     _initWelcomeMessage();
+    _loadHistoryThenSuggestions();
     checkHealth();
+  }
+
+  /// Starter suggestions cost a model call, so they are asked for only when
+  /// there is no saved chat to continue (or it could not be loaded).
+  Future<void> _loadHistoryThenSuggestions() async {
+    await loadHistory();
+    if (!mounted || state.hasSavedHistory || state.isSignedOut) return;
+    await _fetchInitialSuggestions();
+  }
+
+  /// Loads the saved chat and shows it after the welcome message, with every
+  /// card rebuilt and each proposal in its real state. A failure leaves the
+  /// chat empty and working.
+  Future<void> loadHistory() async {
+    final userId = _getUserId();
+    if (userId == null) return;
+    final epoch = _chatEpoch;
+    state = state.copyWith(isLoadingHistory: true);
+    try {
+      final history = await _repository.loadHistory(userId: userId);
+      if (!mounted || epoch != _chatEpoch) return;
+      if (history.messages.isEmpty) {
+        state = state.copyWith(isLoadingHistory: false);
+        return;
+      }
+      final current = state.messages;
+      final welcome = current.isNotEmpty && !current.first.isUser
+          ? [current.first]
+          : const <ChatMessageEntity>[];
+      // Anything sent while the history was loading stays after it.
+      final sentSince = current.skip(welcome.length);
+      state = state.copyWith(
+        isLoadingHistory: false,
+        hasSavedHistory: true,
+        messages: [...welcome, ...history.messages, ...sentSince],
+        proposalTurnStatus: {
+          ...history.proposalTurnStatus,
+          ...state.proposalTurnStatus,
+        },
+      );
+    } catch (e) {
+      debugPrint('🔴 [NovaChatNotifier] loadHistory failed');
+      if (!mounted) return;
+      if (_isSignInAgain(e)) {
+        _setSignedOut();
+        return;
+      }
+      state = state.copyWith(isLoadingHistory: false);
+    }
   }
 
   void _initWelcomeMessage() {
@@ -39,14 +93,11 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       id: _uuid.v4(),
       role: MessageRole.assistant,
       content:
-          "Hey there! I'm **Nova**, your personal AI study co-pilot.\n\nI have real-time access to your preparation telemetry and syllabus. Ask me questions, test your understanding, or ask me to **generate today's study plan**.",
+          "Hey there! I'm **Nova**, your study co-pilot.\n\nI can see your subjects, exams, tasks and focus time. Ask me questions, test yourself, or ask me to **make today's study plan**.",
       timestamp: DateTime.now(),
       status: MessageStatus.sent,
     );
     state = state.copyWith(messages: [welcomeMsg]);
-
-    // Fetch dynamic initial suggestions from the model asynchronously
-    _fetchInitialSuggestions();
   }
 
   Future<void> _fetchInitialSuggestions() async {
@@ -124,7 +175,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     final userId = _signedInUserIdOrSetState();
     if (userId == null) return;
 
-    debugPrint('🔵 [NovaChatNotifier] sendMessage called with: "$trimmed"');
+    final epoch = _chatEpoch;
 
     final userMsgId = _uuid.v4();
     final userMessage = ChatMessageEntity(
@@ -163,7 +214,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
         debugPrint(
           '🔵 [NovaChatNotifier] Routing to reasoning engine for study plan...',
         );
-        await generateStudyPlan(directPrompt: trimmed);
+        await generateStudyPlan(directPrompt: trimmed, epoch: epoch);
         return;
       }
 
@@ -172,11 +223,8 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
         userId: userId,
         question: trimmed,
       );
+      if (!mounted || epoch != _chatEpoch) return; // cleared meanwhile
       _clearSignedOut();
-
-      debugPrint(
-        '🟢 [NovaChatNotifier] Received assistant response: ${assistantMessage.content}',
-      );
 
       state = state.copyWith(
         messages: [...state.messages, assistantMessage],
@@ -192,6 +240,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       );
     } catch (e, st) {
       debugPrint('🔴 [NovaChatNotifier] sendMessage Error: $e\n$st');
+      if (!mounted || epoch != _chatEpoch) return;
       if (_isSignInAgain(e)) {
         _setSignedOut();
         return;
@@ -199,8 +248,9 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       final errorAssistantMsg = ChatMessageEntity(
         id: _uuid.v4(),
         role: MessageRole.assistant,
-        content:
-            "**Could not complete request**\n\n${e.toString().replaceAll('Exception: ', '')}",
+        content: e is NovaLimitReachedException
+            ? NovaLimitReachedException.message
+            : "**Could not complete request**\n\n${e.toString().replaceAll('Exception: ', '')}",
         timestamp: DateTime.now(),
         status: MessageStatus.error,
         errorMessage: e.toString(),
@@ -215,9 +265,10 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     }
   }
 
-  Future<void> generateStudyPlan({String? directPrompt}) async {
+  Future<void> generateStudyPlan({String? directPrompt, int? epoch}) async {
     final userId = _signedInUserIdOrSetState();
     if (userId == null) return;
+    final startEpoch = epoch ?? _chatEpoch;
     state = state.copyWith(isThinking: true, errorMessage: null);
     debugPrint('🔵 [NovaChatNotifier] generateStudyPlan started');
 
@@ -225,21 +276,29 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       final plan = await _repository.generateStudyPlan(
         userId: userId,
         triggerType: 'full_pass',
+        question: directPrompt,
       );
+      if (!mounted || startEpoch != _chatEpoch) return; // cleared meanwhile
       _clearSignedOut();
 
       debugPrint(
         '🟢 [NovaChatNotifier] Study plan received: ${plan.items.length} items',
       );
 
+      // Limit reached: say so plainly; show the last plan if there is one.
+      final limited = plan.rateLimited;
       final assistantMsg = ChatMessageEntity(
         id: _uuid.v4(),
         role: MessageRole.assistant,
-        content: plan.summary ?? 'Here is your daily study roadmap:',
+        content: limited
+            ? NovaLimitReachedException.message
+            : (plan.summary ?? 'Here is your daily study roadmap:'),
         timestamp: DateTime.now(),
         status: MessageStatus.sent,
-        responseType: NovaResponseType.plan,
-        structuredData: plan,
+        responseType: limited && plan.items.isEmpty
+            ? NovaResponseType.chat
+            : NovaResponseType.plan,
+        structuredData: limited && plan.items.isEmpty ? null : plan,
         suggestions: const [
           'How should I tackle Priority 1 first?',
           'Give me a practice quiz on Priority 1',
@@ -260,6 +319,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       );
     } catch (e, st) {
       debugPrint('🔴 [NovaChatNotifier] generateStudyPlan Error: $e\n$st');
+      if (!mounted || startEpoch != _chatEpoch) return;
       if (_isSignInAgain(e)) {
         _setSignedOut();
         return;
@@ -292,15 +352,22 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     _setTurnStatus(turnId, ProposalTurnStatus.submitting);
 
     try {
+      var saved = false;
       if (confirm) {
-        await _repository.confirmProposalTurn(userId: userId, turnId: turnId);
+        final resolutions = await _repository.confirmProposalTurn(
+          userId: userId,
+          turnId: turnId,
+        );
+        // A knowledge level older than one saved since is not applied: when
+        // nothing was saved, the card says so instead of "Remembered."
+        saved = resolutions.isEmpty || resolutions.any((r) => r.confirmed);
       } else {
         await _repository.rejectProposalTurn(userId: userId, turnId: turnId);
       }
       _clearSignedOut();
       _setTurnStatus(
         turnId,
-        confirm ? ProposalTurnStatus.confirmed : ProposalTurnStatus.rejected,
+        saved ? ProposalTurnStatus.confirmed : ProposalTurnStatus.rejected,
       );
     } catch (e) {
       debugPrint('🔴 [NovaChatNotifier] resolveProposalTurn Error: $e');
@@ -320,18 +387,39 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     );
   }
 
-  void clearChat() {
-    debugPrint('🔵 [NovaChatNotifier] Clearing chat');
+  /// Deletes the saved chat on the server, then clears the screen. Returns
+  /// false, and leaves the screen as it was, when the delete fails.
+  Future<bool> clearChat() async {
+    final userId = _signedInUserIdOrSetState();
+    if (userId == null) return false;
+    state = state.copyWith(isClearing: true);
+    try {
+      await _repository.clearHistory(userId: userId);
+    } catch (e) {
+      debugPrint('🔴 [NovaChatNotifier] clearChat failed');
+      if (!mounted) return false;
+      if (_isSignInAgain(e)) {
+        _setSignedOut();
+        return false;
+      }
+      state = state.copyWith(
+        isClearing: false,
+        errorMessage: "Couldn't clear the chat. Please try again.",
+      );
+      return false;
+    }
+    if (!mounted) return true;
+    _chatEpoch++;
     state = state.copyWith(
       messages: [],
       proposalTurnStatus: const {},
-      suggestions: const [
-        'What do I study today?',
-        'Explain Quantum Tunneling in simple terms',
-        'Review my weak areas in Thermodynamics',
-        'Give me a 30-minute high-yield practice quiz',
-      ],
+      isThinking: false,
+      isClearing: false,
+      hasSavedHistory: false,
+      suggestions: novaFallbackSuggestions,
     );
     _initWelcomeMessage();
+    _fetchInitialSuggestions(); // cached on the server for 6 hours
+    return true;
   }
 }

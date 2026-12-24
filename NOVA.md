@@ -77,10 +77,15 @@ stays unavailable, not an error.
 
 **Single-process/single-worker only today.** `backend/nova/api/sessions.py`
 keeps per-user session state (facts cache, chat history, last-good plan) in
-an in-memory dict — it won't survive a restart and isn't shared across
-worker processes. Don't run this with `--workers > 1` or behind a
-multi-instance deployment until that's swapped for shared storage (e.g.
-Redis).
+an in-memory dict, and isn't shared across worker processes. Chat history
+and plans are also saved (`nova_chat_messages`, `nova_why_log`), so a new
+session (after a restart or a 2-hour idle eviction) loads the recent turns
+within the history token budget and the newest valid reasoning plan; only
+the facts cache and the starter-suggestion cache start empty. The history
+guard that keeps a reply in flight from bringing cleared messages back, and
+the suggestion cache, are per process too. Don't run this with
+`--workers > 1` or behind a multi-instance deployment until that's swapped
+for shared storage (e.g. Redis).
 
 ### Endpoints
 
@@ -93,14 +98,21 @@ earlier planned design that assumed a `/nova/*` prefix — don't assume one.
 |---|---|---|
 | `GET` | `/health` | Liveness check |
 | `POST` | `/chat/{user_id}` | Send a message to Nova — returns `ChatResponse{type, message, data, suggestions}` |
-| `GET` | `/chat/{user_id}/suggestions` | Initial quick-suggestion chips |
+| `GET` | `/chat/{user_id}/suggestions` | Initial quick-suggestion chips (cached per student for 6 hours; the fallback list is never cached) |
+| `GET` | `/chat/{user_id}/history` | Saved chat, newest 50 messages oldest first (`limit`, `before` for older pages), each proposal with its real status |
+| `DELETE` | `/chat/{user_id}/history` | Delete the saved chat and the in-memory history; a reply still being generated is not saved |
 | `GET` | `/facts/{user_id}` | Raw facts snapshot for this student |
-| `POST` | `/reasoning/{user_id}/run` | Run a reasoning pass (`trigger_type: 'full_pass' \| 'minor_trigger_rerank'`) → ranked study plan |
+| `POST` | `/reasoning/{user_id}/run` | Run a reasoning pass (`trigger_type: 'full_pass' \| 'minor_trigger_rerank'`, optional `question`) → ranked study plan. A fresh plan with items is also saved in the chat history |
 | `GET` | `/proposals/{user_id}/pending` | List unconfirmed proposals from this user's conversation |
 | `POST` | `/proposals/{user_id}/{proposal_id}/confirm` | Confirm one proposal — writes the real row |
 | `POST` | `/proposals/{user_id}/{proposal_id}/reject` | Reject one proposal — no write |
 | `POST` | `/proposals/{user_id}/turn/{turn_id}/confirm` | Confirm every proposal from one chat turn at once |
 | `POST` | `/proposals/{user_id}/turn/{turn_id}/reject` | Reject every proposal from one chat turn at once |
+
+When Groq's request limit is reached, `POST /chat/{user_id}` answers `429`
+with a plain message and the header `X-Nova-Limit: model`, and
+`/reasoning/{user_id}/run` returns the last plan (or none) with
+`rate_limited: true`; the app shows a friendly message for both.
 
 `full_pass` vs `minor_trigger_rerank` currently only changes one thing —
 `_REASONING_EFFORT` in `reasoning_service.py` picks `"high"` vs `"medium"`
@@ -163,6 +175,22 @@ Relevant FactsState table marked dirty — next /chat or
 /reasoning/run call picks up the change
 ```
 
+`knowledge_level` proposals (migration
+`20261224120000_knowledge_level_proposals.sql`) save how much a student knows
+of a track to `student_knowledge`. The tracks are listed once, in
+`backend/nova/services/knowledge_tracks.py` (`dsa`, `os`, `dbms`, `cn`, `oop`,
+`aptitude`, `system_design`, with aliases such as "operating systems" → `os`).
+The model gives the track name, the level in plain words and the student's own
+words; code maps the name and the words to stored values, and drops the
+proposal when the name matches no track, the words are not a level, or the
+student's words are not in that message (no guessing, and never inferred from
+year, branch, subjects or scores). Confirming runs
+`nova_confirm_knowledge_level` (service role only), which in one transaction
+upserts `(user_id, track)` unless a level was saved after the proposal was
+made; such a stale proposal is resolved as `rejected` with
+`superseded: true`. `student_knowledge` has no id, so a `knowledge_level`
+proposal never has a `resulting_row_id`.
+
 `career_unit` proposals are the one exception to the supersession model:
 they use pause/resume (un-pausing an existing row matched by case-insensitive
 name) rather than superseding a previous row, matching how `career_units`
@@ -172,10 +200,10 @@ Endpoints, request flow, and schemas are listed in
 [Nova API Service](#nova-api-service-backendnova) above. Full schemas:
 
 ```python
-ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit"]
+ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit", "knowledge_level"]
 ProposalSummary{id, turn_id, kind, summary}         # what the client renders as a confirm/reject chip
 PendingProposal(ProposalSummary){created_at}
-ProposalResolution{id, kind, status: "confirmed"|"rejected", resulting_row_id?}
+ProposalResolution{id, kind, status: "confirmed"|"rejected", resulting_row_id?, superseded=false}
 ```
 
 The staging table itself (`nova_unconfirmed_proposals`, migration
@@ -185,7 +213,7 @@ The staging table itself (`nova_unconfirmed_proposals`, migration
 id                  uuid, primary key, default gen_random_uuid()
 user_id             uuid, not null, references users.id ON DELETE CASCADE
 turn_id             uuid, not null — groups everything proposed in one chat turn
-proposal_type       text, not null, check (standing_flag|situation_flag|nova_history|career_unit)
+proposal_type       text, not null, check (standing_flag|situation_flag|nova_history|career_unit|knowledge_level)
 user_subject_id     uuid, nullable, references user_subjects.id ON DELETE CASCADE
 career_unit_id      uuid, nullable, references career_units.id ON DELETE CASCADE
 payload             jsonb, not null
@@ -195,6 +223,11 @@ resulting_row_id    uuid, nullable
 resolved_at         timestamptz, nullable
 created_at          timestamptz, not null, default now()
 ```
+
+`knowledge_level` rows: payload `{"track", "level"}`, no subject or career
+unit, and `resulting_row_id` always NULL; every other kind keeps the original
+status rules. A chat turn's proposals share its `turn_id` with the turn's
+`nova_chat_messages` rows, so the history shows each proposal's real state.
 
 RLS: read-only for the owning student (`SELECT` where `user_id = auth.uid()`)
 — no direct INSERT/UPDATE for `authenticated` at all. The real write path
@@ -222,6 +255,13 @@ tap routes to `AppRoutes.novaChat = '/nova-chat'`), not just a dev-menu entry.
 | State | `nova_chat_provider.dart` (Riverpod `StateNotifier`), `nova_chat_state.dart` |
 | Data | `nova_chat_remote_datasource.dart`, `nova_chat_repository_impl.dart`, DTOs (`chat_message_dto`, `study_plan_dto`, `proposal_dto`) |
 | Domain | `chat_message_entity`, `study_plan_entity`, `proposal_entity`, `i_nova_chat_repository.dart` |
+
+Opening the chat loads the saved history (`GET /chat/{user_id}/history`) and
+rebuilds every card type, with proposal cards in their real state; if it
+fails the chat starts empty and still works. Starter suggestions are asked
+for only when there is no saved history. "Clear chat" asks for confirmation,
+calls `DELETE /chat/{user_id}/history`, and clears the screen only when that
+succeeds. Plan requests send the student's text as `question`.
 
 The datasource covers every endpoint listed above, including the full
 proposals set (`getPendingProposals`, `confirmProposal`, `rejectProposal`,
@@ -317,8 +357,34 @@ uvicorn app.main:app --reload --port 8001
 ## Nova Schema Tables
 
 All Nova tables have RLS enabled, scoped to `user_id = auth.uid()` (except
-`nova_unconfirmed_proposals`, which is read-only for the owner — see
-[Proposals Flow](#proposals-flow-confirmation-gate) above).
+`nova_unconfirmed_proposals` and `nova_chat_messages`, which are read-only for
+the owner — see [Proposals Flow](#proposals-flow-confirmation-gate) above and
+below).
+
+#### `nova_chat_messages` table
+
+Nova chat history (migration `20261224110000_nova_chat_messages.sql`). One
+turn is two rows written in one INSERT: position 0 the question, position 1
+the answer. Plans from `/reasoning/{user_id}/run` are saved the same way.
+
+```
+id              uuid, primary key, default gen_random_uuid()
+user_id         uuid, not null, references users.id ON DELETE CASCADE
+turn_id         uuid, not null — also the turn_id of that turn's proposals
+position        smallint, not null, check (0|1); 0 = role 'user', 1 = role 'assistant'
+role            text, not null, check (user|assistant)
+content         text, not null — what the student sees
+response_type   text, not null, default 'chat', check (chat|quiz|plan|flashcard|practice_problem)
+data            jsonb, nullable — the card's payload
+model_text      text, not null — short plain text the model sees in later turns
+                  (e.g. "Priority 1: DBMS - revise normalization"), capped in code
+created_at      timestamptz, not null, default now()
+unique (user_id, turn_id, position)
+```
+
+Index `(user_id, created_at DESC, position DESC)`. RLS: a student may only
+SELECT their own rows; anon gets nothing; only the backend (service role)
+inserts or deletes.
 
 #### `nova_capacity_log` table
 
@@ -457,13 +523,12 @@ supersedes_id       uuid, nullable, references nova_why_log.id
 created_at          timestamptz, not null, default now()
 ```
 
-> **Known-broken today.** The only two insert sites (`reasoning.py`, both
-> the full-pass and minor-rerank branches) write columns —
-> `triggered_by`, `snapshot_summary`, `reasoning_output`, `passed`,
-> `failure_reason` — **none of which exist on this table.** Every insert
-> raises and is swallowed by a bare `try/except: logger.error(...)`, so the
-> reasoning endpoint still returns a plan to the caller, but the audit trail
-> is silently empty on every single call. See [Tech Debt](#tech-debt).
+`reasoning.py` writes a row for every pass (successful or deferred) with
+the columns above; the facts snapshot is dumped with `mode="json"`, because
+the Supabase client cannot encode its datetimes (before that fix every
+insert failed and was swallowed by `logger.error`). A new session restores
+its last plan from the newest valid `full_pass`/`minor_trigger` row here,
+never from a weekly planner row. Insert failures are still only logged.
 
 #### `nova_config` table
 
@@ -642,10 +707,10 @@ against source before relying on it if enough time has passed:
 
 ## Tech Debt
 
-- **`nova_why_log` insert is broken on every call.** Wrong column names in
-  both insert sites in `reasoning.py`; silently swallowed by a bare
-  `try/except`. Nova currently has zero working audit trail despite the
-  schema existing and being otherwise correct.
+- **`nova_why_log` insert failures are only logged.** The inserts in
+  `reasoning.py` now work (checked on a local stack), but a failure is still
+  swallowed by `try/except: logger.error(...)`, so a broken audit trail would
+  again go unnoticed.
 - **`model_tiers.yaml` is dead config.** Nothing loads it; every matching
   behavior in code is a hand-synced coincidence, not config-driven. See
   [MODEL_TIERS_AUDIT.md](backend/nova/MODEL_TIERS_AUDIT.md) for the concrete
@@ -681,7 +746,7 @@ against source before relying on it if enough time has passed:
 
 | Table | Purpose |
 |---|---|
-| `nova_conversations` | Conversation turn history with Nova |
+| `nova_conversations` | Conversation turn history with Nova (the chat itself is now saved in `nova_chat_messages`) |
 | `nova_conversations_archive` | Older conversations moved out for performance |
 | `nova_plan_outputs` | Ranked plan the student sees — subjects, time budgets, one-line reasons per item |
 | `nova_trigger_log` | What fired each reasoning pass and why |
@@ -708,6 +773,10 @@ schema) is removed or modified.
   25–75%, `Strong` over 75%, `Complete` 100%; thresholds to be reviewed).
   The student confirms through the existing proposals gate. No assumptions
   are made about any student's year or starting point.
+  *Built so far:* saving a per-track level the student states in chat, through
+  the proposals gate (`knowledge_level`, see
+  [Proposals Flow](#proposals-flow-confirmation-gate)); the intake
+  conversation and the overall level rules are not built.
 - **Syllabus-gated progression:** a student's plan includes only topics from
   subjects of their current year (from enrolled courses) plus topics they
   explicitly opt into; nothing from higher years is suggested unprompted.

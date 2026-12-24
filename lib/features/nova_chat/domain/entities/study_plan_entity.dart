@@ -18,10 +18,14 @@ class StudyPlanEntity {
   final bool stale;
   final String? note;
 
+  /// The plan could not be refreshed because Nova's AI request limit was hit.
+  final bool rateLimited;
+
   const StudyPlanEntity({
     required this.items,
     this.summary,
     this.stale = false,
     this.note,
+    this.rateLimited = false,
   });
 }
