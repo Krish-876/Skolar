@@ -136,6 +136,38 @@ void main() {
     expect((plan.options[2] as MoveDateOption).days, 2);
   });
 
+  test('parses weekly goal warnings and the pause option, best effort', () {
+    final p = plan(
+      status: 'infeasible',
+      options: [
+        {
+          'kind': 'pause_goal_minimums',
+          'goal_ids': ['g1', 'g2'],
+          'goals': ['Research', 'Reading'],
+        },
+      ],
+      warnings: [
+        {
+          'code': 'goal_minimum_short',
+          'goal_id': 'g1',
+          'goal': ' Research ',
+          'minutes_short': 45,
+        },
+        {'code': 'goal_minimum_short', 'goal': 'No minutes'},
+        {'code': 'goal_minimum_short', 'goal': '', 'minutes_short': 30},
+        {'code': 'track_behind', 'behind_weeks': <String, int>{}},
+      ],
+    );
+    expect((p.options.single as PauseGoalMinimumsOption).goals, [
+      'Research',
+      'Reading',
+    ]);
+    expect(p.goalShorts, hasLength(1));
+    expect(p.goalShorts.single.goal, 'Research');
+    expect(p.goalShorts.single.minutesShort, 45);
+    expect(plan().goalShorts, isEmpty);
+  });
+
   test('no signed-in user: signedOut, nothing sent', () async {
     final m = _make(userId: null);
     await expectLater(

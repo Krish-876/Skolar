@@ -48,7 +48,26 @@ WeekPlan weekPlanFromJson(Map<String, dynamic> json) {
     dryRun: json['dry_run'] != false,
     knowledgeGaps: _knowledgeGaps(json['knowledge_gaps']),
     heldNotCounted: _heldNotCounted(json['warnings']),
+    goalShorts: _goalShorts(json['warnings']),
   );
+}
+
+/// `goal_minimum_short` warnings, best effort: a malformed one is left out.
+List<GoalShort> _goalShorts(Object? warnings) {
+  if (warnings is! List) return const [];
+  return [
+    for (final w in warnings)
+      if (w is Map &&
+          w['code'] == 'goal_minimum_short' &&
+          w['goal'] is String &&
+          (w['goal'] as String).trim().isNotEmpty &&
+          w['minutes_short'] is num &&
+          (w['minutes_short'] as num) > 0)
+        GoalShort(
+          goal: (w['goal'] as String).trim(),
+          minutesShort: (w['minutes_short'] as num).toInt(),
+        ),
+  ];
 }
 
 /// `knowledge_gaps`, best effort: a missing or malformed value (or entry) is
@@ -168,6 +187,9 @@ PlanOption? _option(Map<dynamic, dynamic> o) {
       days: (o['days'] as num?)?.toInt() ?? 0,
       topics: names(),
     ),
+    'pause_goal_minimums' => PauseGoalMinimumsOption([
+      for (final x in o['goals'] as List? ?? const []) x.toString(),
+    ]),
     _ => null,
   };
 }

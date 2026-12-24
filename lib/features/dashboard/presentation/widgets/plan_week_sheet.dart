@@ -1,13 +1,16 @@
 import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/routing/app_shell.dart' show kDockInset;
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
 import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
 import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
     show ChunkyButton;
@@ -158,7 +161,7 @@ class _Body extends StatelessWidget {
                 "We couldn't save this plan, so nothing was changed. "
                 'You can keep going with the tasks you already have.',
           ),
-        _PlanView(plan: plan),
+        _PlanView(plan: plan, onGoalsChanged: controller.preview),
       ],
     );
   }
@@ -278,8 +281,15 @@ String statusMessage(WeekPlanStatus status) => switch (status) {
 
 /// The status line. With no held work it is exactly [statusMessage]; when
 /// interview work is held it never says only "You're on track", and when
-/// every topic is held it does not ask the student to add topics.
-String planStatusMessage(WeekPlan plan) {
+/// every topic is held it does not ask the student to add topics. With
+/// weekly goals ([hasGoals]) and no topics it says the week holds the goals.
+String planStatusMessage(WeekPlan plan, {bool hasGoals = false}) {
+  if (hasGoals &&
+      plan.status == WeekPlanStatus.needsTopics &&
+      !plan.hasHeldWork) {
+    return "There are no study topics to plan yet, so this week has time for "
+        "your weekly goals. Add topics and we'll plan them too.";
+  }
   if (!plan.hasHeldWork) return statusMessage(plan.status);
   const notCounted =
       " Some topics aren't counted yet: see what's waiting below.";
@@ -411,19 +421,23 @@ class _HeldTopics extends StatelessWidget {
   }
 }
 
-class _PlanView extends StatelessWidget {
-  const _PlanView({required this.plan});
+class _PlanView extends ConsumerWidget {
+  const _PlanView({required this.plan, required this.onGoalsChanged});
 
   final WeekPlan plan;
 
+  /// Called after a goal is added, edited or deleted: plans again.
+  final VoidCallback onGoalsChanged;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final upToDate =
         plan.status != WeekPlanStatus.needsHours && plan.changes.isEmpty;
+    final goals = ref.watch(studentGoalsProvider).valueOrNull ?? const [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(planStatusMessage(plan), style: _body),
+        Text(planStatusMessage(plan, hasGoals: goals.isNotEmpty), style: _body),
         for (final e in plan.behindWeeks.entries)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -449,6 +463,8 @@ class _PlanView extends StatelessWidget {
           const SizedBox(height: 16),
           _Options(options: plan.options),
         ],
+        const SizedBox(height: 16),
+        _WeeklyGoals(plan: plan, onChanged: onGoalsChanged),
         if (plan.status != WeekPlanStatus.needsHours) ...[
           const SizedBox(height: 16),
           if (upToDate)
@@ -596,7 +612,345 @@ String optionText(PlanOption o) => switch (o) {
     'Leave out optional topics: ${topics.join(', ')}.',
   MoveDateOption(:final days, :final topics) =>
     'Give ${topics.join(', ')} ${days == 1 ? '1 more day' : '$days more days'}.',
+  PauseGoalMinimumsOption(:final goals) =>
+    goals.isEmpty
+        ? 'Pause your weekly goals: without the time set aside for them, '
+              'everything else would fit.'
+        : 'Pause your weekly goals: without the time set aside for '
+              '${goals.join(', ')}, everything else would fit. Nova won\'t '
+              'do this for you. Change or delete a goal under Weekly goals.',
 };
+
+/// A goal minimum that did not fit, in plain words.
+String goalShortText(GoalShort s) =>
+    "${s.goal}: ${minutesLabel(s.minutesShort)} of this goal's weekly time "
+    "didn't fit in the next 7 days. Add study time or lower the goal.";
+
+/// "3 h a week".
+String goalMinutesLabel(int weeklyMinutes) =>
+    '${minutesLabel(weeklyMinutes)} a week';
+
+/// The student's weekly goals, with add, edit and delete. Shown on every
+/// preview; a goal that did not fit says so.
+class _WeeklyGoals extends ConsumerWidget {
+  const _WeeklyGoals({required this.plan, required this.onChanged});
+
+  final WeekPlan plan;
+  final VoidCallback onChanged;
+
+  Future<void> _edit(
+    BuildContext context,
+    WidgetRef ref, [
+    StudentGoal? goal,
+  ]) async {
+    final changed = await showGoalSheet(context, goal: goal);
+    if (changed == true) {
+      ref.invalidate(studentGoalsProvider);
+      onChanged();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final goals = ref.watch(studentGoalsProvider);
+    final list = goals.valueOrNull ?? const <StudentGoal>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('WEEKLY GOALS', style: _label),
+        const SizedBox(height: 6),
+        if (goals.hasError && list.isEmpty)
+          Text("We couldn't load your weekly goals.", style: _muted)
+        else if (goals.isLoading && list.isEmpty)
+          Text('Loading your weekly goals…', style: _muted)
+        else if (list.isEmpty)
+          Text(
+            'Set aside time each week for something without topics, like '
+            'research or reading. Nova plans it first.',
+            style: _muted,
+          ),
+        for (final g in list)
+          InkWell(
+            key: ValueKey('goal_${g.id}'),
+            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+            onTap: () => _edit(context, ref, g),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      g.title,
+                      style: _body.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Text(goalMinutesLabel(g.weeklyMinutes), style: _muted),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: Colors.white54,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        for (final s in plan.goalShorts)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _Note(
+              icon: Icons.hourglass_bottom_rounded,
+              text: goalShortText(s),
+              color: AppTheme.star,
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: goals.hasError && list.isEmpty
+                ? () => ref.invalidate(studentGoalsProvider)
+                : () => _edit(context, ref),
+            icon: Icon(
+              goals.hasError && list.isEmpty
+                  ? Icons.refresh_rounded
+                  : Icons.add_rounded,
+            ),
+            label: Text(
+              goals.hasError && list.isEmpty
+                  ? 'Try again'
+                  : 'Add a weekly goal',
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Opens [GoalSheet] to add a weekly goal, or to edit or delete [goal].
+/// Completes with true when something was saved or deleted.
+Future<bool?> showGoalSheet(BuildContext context, {StudentGoal? goal}) =>
+    showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppTheme.surface,
+      builder: (_) => GoalSheet(goal: goal),
+    );
+
+/// What a failed goal change means, in plain words.
+String goalErrorMessage(StudentGoalException e) => switch (e.kind) {
+  StudentGoalErrorKind.duplicateTitle =>
+    'You already have a goal with this name.',
+  StudentGoalErrorKind.signedOut => 'Please sign in again to change goals.',
+  StudentGoalErrorKind.other =>
+    "We couldn't save that. Check your connection and try again.",
+};
+
+class GoalSheet extends ConsumerStatefulWidget {
+  /// Null to add a new goal.
+  final StudentGoal? goal;
+
+  const GoalSheet({super.key, this.goal});
+
+  @override
+  ConsumerState<GoalSheet> createState() => _GoalSheetState();
+}
+
+class _GoalSheetState extends ConsumerState<GoalSheet> {
+  late final _nameField = TextEditingController(text: widget.goal?.title);
+  late final _minutesField = TextEditingController(
+    text: widget.goal == null ? '' : '${widget.goal!.weeklyMinutes}',
+  );
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameField.dispose();
+    _minutesField.dispose();
+    super.dispose();
+  }
+
+  StudentGoal? _validated() {
+    final title = _nameField.text.trim();
+    final minutes = int.tryParse(_minutesField.text.trim());
+    final String? problem;
+    if (title.isEmpty) {
+      problem = 'Give it a name.';
+    } else if (title.length > goalTitleMaxLength) {
+      problem = 'Keep the name to $goalTitleMaxLength characters.';
+    } else if (minutes == null ||
+        minutes < goalMinWeeklyMinutes ||
+        minutes > goalMaxWeeklyMinutes) {
+      problem =
+          'Minutes a week must be $goalMinWeeklyMinutes to '
+          '$goalMaxWeeklyMinutes.';
+    } else {
+      problem = null;
+    }
+    setState(() => _error = problem);
+    if (problem != null) return null;
+    return StudentGoal(
+      id: widget.goal?.id,
+      title: title,
+      weeklyMinutes: minutes!,
+    );
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } on StudentGoalException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = goalErrorMessage(e);
+      });
+      return;
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _save() async {
+    final goal = _validated();
+    if (goal == null) return;
+    await _run(() => ref.read(studentGoalsRepositoryProvider).saveGoal(goal));
+  }
+
+  Future<void> _delete() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete this goal?', style: _title),
+        content: const Text(
+          'Nova stops setting time aside for it. Tasks already done stay done.',
+          style: _body,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: AppTheme.wishlist),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (yes == true && mounted) {
+      await _run(
+        () => ref
+            .read(studentGoalsRepositoryProvider)
+            .deleteGoal(widget.goal!.id!),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final editing = widget.goal?.id != null;
+    InputDecoration field(String label, {String? hint}) => InputDecoration(
+      labelText: label,
+      hintText: hint,
+      labelStyle: _muted,
+      hintStyle: const TextStyle(color: Colors.white30),
+      filled: true,
+      fillColor: AppTheme.surfaceLight,
+      counterStyle: _muted,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+    );
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          20,
+          20,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              editing ? 'Edit weekly goal' : 'Add a weekly goal',
+              style: _title,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Nova sets this much time aside every week, Monday to Sunday, '
+              'before it plans your topics. Renaming a goal starts this '
+              "week's count again.",
+              style: _muted,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('goal_title'),
+              controller: _nameField,
+              enabled: !_saving,
+              maxLength: goalTitleMaxLength,
+              textCapitalization: TextCapitalization.sentences,
+              style: _body,
+              decoration: field('Name', hint: 'e.g. Research'),
+            ),
+            TextField(
+              key: const Key('goal_minutes'),
+              controller: _minutesField,
+              enabled: !_saving,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: _body,
+              decoration: field('Minutes a week', hint: 'e.g. 180 for 3 h'),
+            ),
+            const SizedBox(height: 12),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  _error!,
+                  style: _body.copyWith(color: AppTheme.wishlist),
+                ),
+              ),
+            ChunkyButton(
+              label: _saving ? 'Saving…' : 'Save',
+              enabled: !_saving,
+              onTap: _saving ? null : _save,
+            ),
+            if (editing) ...[
+              const SizedBox(height: 12),
+              ChunkyButton(
+                label: 'Delete',
+                icon: Icons.delete_outline_rounded,
+                enabled: !_saving,
+                color: AppTheme.surface,
+                border: Border.all(
+                  color: AppTheme.wishlist.withValues(alpha: 0.6),
+                  width: 2,
+                ),
+                shadow: AppTheme.chunkyButtonShadowOutline,
+                textColor: AppTheme.wishlist,
+                fontWeight: FontWeight.w600,
+                onTap: _saving ? null : _delete,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 /// "What changes" in short lines; only the kinds that happen.
 List<String> changeLines(WeekPlanChanges c, {required bool saved}) {
