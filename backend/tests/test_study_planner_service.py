@@ -709,8 +709,32 @@ class FakeRpc:
 
     def execute(self):
         self.db.log.append((self.name, "rpc"))
-        assert self.name == "apply_study_plan", self.name
+        assert self.name in ("apply_study_plan", "apply_study_plan_checked"), self.name
+        if self.name == "apply_study_plan_checked":
+            return SimpleNamespace(data=self._checked())
+        assert "p_levels" not in self.params
         return SimpleNamespace(data=self.db.apply(self.params))
+
+    def _checked(self) -> dict:
+        """apply_study_plan_checked: the student's levels must still equal p_levels (track -> level
+        or None), checked before anything is applied; else SP003 and nothing changes. The
+        before_apply hook runs first, as a change that landed before the lock was taken."""
+        from postgrest.exceptions import APIError
+
+        hook, self.db.before_apply = self.db.before_apply, None
+        try:
+            if hook:
+                hook(self.db)
+            uid = self.params["p_user_id"]
+            current = {r["track"]: r["level"] for r in self.db.tables.get("student_knowledge", [])
+                       if r.get("user_id") == uid}
+            for track, level in self.params["p_levels"].items():
+                if current.get(track) != level:
+                    raise APIError({"code": "SP003", "message": "Knowledge levels changed", "details": None,
+                                    "hint": None})
+            return self.db.apply(self.params)
+        finally:
+            self.db.before_apply = hook
 
 
 class FakeSupabase:
@@ -1042,7 +1066,7 @@ def test_three_weeks_behind_shifts_the_track_and_keeps_order_and_spacing():
     # A track on schedule is not moved.
     assert got[web["id"]].deadline.day == _week_end(TODAY - timedelta(days=2), 1)
     assert got[web["id"]].deadline.shifted_weeks == 0
-    assert sps.reason_text(got[w3["id"]], TODAY, got, {}) == "Catching up on dsa: due in 5 days"
+    assert sps.reason_text(got[w3["id"]], TODAY, got, {}) == "Catching up on Data Structures and Algorithms: due in 5 days"
 
 
 def test_track_in_its_current_week_is_not_behind():

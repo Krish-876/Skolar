@@ -196,6 +196,12 @@ saves "still learning", in either order of confirming. A level changed any
 other way after the proposal was made is kept. `student_knowledge` has no id, so a `knowledge_level`
 proposal never has a `resulting_row_id`.
 
+Every write to `student_knowledge` (this confirm, the app's own level choice,
+the service role) takes the same per-user lock as `apply_study_plan`, by
+triggers from migration `20261225110000_apply_study_plan_checked.sql`, so a
+level cannot change while a week plan is being saved (see
+[Placement Mentor](#planned-placement-mentor)).
+
 `career_unit` proposals are the one exception to the supersession model:
 they use pause/resume (un-pausing an existing row matched by case-insensitive
 name) rather than superseding a previous row, matching how `career_units`
@@ -769,9 +775,47 @@ against source before relying on it if enough time has passed:
 
 ## Planned: Placement Mentor
 
-Everything below is **planned, not built**. All changes are **additive** —
-nothing in current Nova (API endpoints, proposals gate, trigger function, or
-schema) is removed or modified.
+Everything below is **planned, not built**, except where a bullet says
+*Built so far*. All changes are **additive**: nothing in current Nova (API
+endpoints, proposals gate, trigger function, or schema) is removed or
+modified.
+
+- **Built so far: the Operating Systems track.**
+  - *Content:* `docs/curriculum/os.md` is the one table of the 12 basics and 6
+    interview topics, with prerequisites, minutes and how each was worked out
+    (words at 150 a minute plus a stated practice time; weak ones say "needs
+    review"), and a checked primary (GeeksforGeeks) and backup link.
+    Migration `20261225100000_os_track_seed.sql` seeds it as `scope 'base'`,
+    `track 'os'` with fixed ids, `ON CONFLICT DO NOTHING`, and touches no
+    student row. Each topic has a soft `target_week` (1 to 5) counted from the
+    student's `started_on`: missing one only marks the plan at risk
+    (`track_dates_missed`), and no topic's week is earlier than a
+    prerequisite's. `backend/tests/test_os_curriculum.py` keeps the table and
+    the migration the same. Skolar only links to these pages and never copies
+    their text.
+  - *Starting a track:* the app's Placement prep page (from the Subjects
+    page) lists tracks with active base topics. Start writes the student's
+    `student_tracks` row (and their level in `student_knowledge` if it was not
+    known; it asks first); Pause and Resume set `paused_at` and never delete
+    progress. After starting, the app offers Plan my week; nothing is planned
+    by itself. Tracks are never suggested from year, branch or subjects.
+  - *Planning:* the week planner plans a track's topics only while its
+    `student_tracks` row is active. A student who has not started a track
+    gets the same plan, the same reads and the plain `apply_study_plan` as
+    before. Interview topics wait for their basics unless the level is
+    comfortable (`apply_knowledge`).
+  - *Safe saving:* when the planner read levels, it saves through
+    `apply_study_plan_checked`, which takes the per-user plan lock, compares
+    the levels it used with the saved ones, and raises `SP003` if one changed;
+    the route answers 409, nothing is saved, and the app shows its "tasks
+    changed" message. Lock order and why it cannot deadlock with
+    `nova_confirm_knowledge_level` are in the migration's header and are
+    tested with two sessions (`backend/tests/test_os_track_local_stack.py`).
+  - *Studying:* a track page lists topics in order (Basics, Interview prep)
+    with minutes, progress and what a waiting topic still needs. A topic opens
+    its links outside the app and is marked done with optional proof under the
+    existing `study_progress` rules. A dashboard task linked to a topic offers
+    its link.
 
 - **First chat intake:** Nova talks with the student to learn where they
   stand per topic area (`not started` / `learning` / `comfortable`), their

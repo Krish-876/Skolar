@@ -48,11 +48,15 @@ the same ids and changes nothing. A task not reused is left as it is: overdue on
 missed ids are never sent.
 
 Knowledge levels: only topics with ``stage = 'interview'`` are affected; a NULL stage plans exactly
-as above. See :func:`apply_knowledge`. When an interview topic is loaded, two more reads run:
+as above. See :func:`apply_knowledge`. When an interview topic that could be planned is loaded (one
+without a track, or in a track the student started and has not paused), two more reads run:
 ``student_knowledge`` (the student's level per track; no row = unknown) and the interview topics'
 prerequisites that the topics query did not return. A failed read fails the request like the other
 reads, so nothing is saved (chat and today's plan treat a failed level read as unknown instead). Held
-topics are reported in ``knowledge_gaps``.
+topics are reported in ``knowledge_gaps``. A plan made from those reads is saved with
+``apply_study_plan_checked``, which applies it only if the levels are still the ones read (see
+:func:`levels_used`); a level that changed meanwhile is a PlanConflictError and nothing is saved.
+Track topics are written with the track's name ("Operating Systems"), never its id.
 
 Concurrency: :func:`plan_week` holds a per-user lock from loading to saving, so two requests of one
 student never both plan from the same tasks. The lock lives in this process only: with several
@@ -73,7 +77,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, cast
 
-from nova.services.knowledge_tracks import track_short_name
+from nova.services.knowledge_tracks import track_name, track_short_name
 from nova.services.placement_planner import (
     ExistingTask,
     PlacementPlan,
@@ -103,6 +107,7 @@ FOCUS_FLOOR_SECONDS = 60
 CAPACITY_KEY = "capacity_hour_mapping"
 FOCUS_MIN_KEY = "focus_min_duration_seconds"
 ELAPSED_BLOCK_ID = "__elapsed_today__"
+LEVELS_CHANGED_CODE = "SP003"  # apply_study_plan_checked: a knowledge level changed while planning
 STAGE_FOUNDATION = "foundation"
 STAGE_INTERVIEW = "interview"
 KNOWLEDGE_LEVELS = ("not_started", "learning", "comfortable")
@@ -272,6 +277,7 @@ class RawPlanData:
     tasks: list[dict[str, Any]]
     activity: list[dict[str, Any]]
     knowledge: list[dict[str, Any]] = field(default_factory=list)  # student_knowledge rows; [] = every level unknown
+    knowledge_loaded: bool = False  # student_knowledge was read: the save then checks the levels again
     # Prerequisite topics of interview topics that the topics query did not return (not enrolled,
     # inactive, unreadable).
     prereq_topics: list[dict[str, Any]] = field(default_factory=list)
@@ -405,10 +411,31 @@ def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
         .order("id")
     )
     raw = RawPlanData(profile, config, topics, tasks, activity)
-    if any(t.get("stage") == STAGE_INTERVIEW for t in topics):
+    if any(_may_plan_interview(t, profile) for t in topics):
         raw.knowledge = _load_knowledge(supabase, uid)
+        raw.knowledge_loaded = True
         raw.prereq_topics = _load_prereq_topics(supabase, uid, topics)
     return raw
+
+
+def _active_tracks(profile: Mapping[str, Any] | None) -> set[str]:
+    """Tracks the student has started and not paused."""
+    out: set[str] = set()
+    for tr in (profile or {}).get("student_tracks") or []:
+        name = tr.get("track")
+        if isinstance(name, str) and _date(tr.get("started_on")) and not tr.get("paused_at"):
+            out.add(name)
+    return out
+
+
+def _may_plan_interview(row: Mapping[str, Any], profile: Mapping[str, Any] | None) -> bool:
+    """An interview topic that choose_topics could pick: no track, or a track the student has
+    started and not paused. Base track topics are loaded for every student, so without the track
+    check a student who never started a track would pay for the knowledge reads."""
+    if row.get("stage") != STAGE_INTERVIEW:
+        return False
+    track = row.get("track")
+    return not isinstance(track, str) or track in _active_tracks(profile)
 
 
 def _load_knowledge(supabase: Any, uid: str) -> list[dict[str, Any]]:
@@ -694,7 +721,8 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
                 else:
                     deadline = Deadline(end, "week", track, week=week)
 
-        group = _subject_name(us, short=False) if us is not None else (track or "")
+        # A track is shown by its name ("Operating Systems"), never its id; an unknown id is kept.
+        group = _subject_name(us, short=False) if us is not None else (track_name(track) or track or "")
         picked.append((row, us, deadline, group or "Study", progress))
 
     paused = {
@@ -1332,15 +1360,16 @@ def reason_text(
                 return f"{d.label} is today"
             return f"{d.label} is tomorrow" if n == 1 else f"{d.label} is in {_days(n)}"
         n = (d.day - day).days
+        label = (track_name(d.label) or d.label) if d.kind == "week" else d.label
         if d.kind == "week" and d.shifted_weeks:
-            what = f"Catching up on {d.label}"
+            what = f"Catching up on {label}"
             if n < 0:
                 return f"{what}: {_days(-n)} late"
             if n == 0:
                 return f"{what}: due today"
             return f"{what}: due tomorrow" if n == 1 else f"{what}: due in {_days(n)}"
         if d.kind == "week":
-            what = f"Week {d.week} of {d.label}"
+            what = f"Week {d.week} of {label}"
             if n < 0:
                 return f"{what} ended {_days(-n)} ago"
             return f"{what} ends today" if n == 0 else f"{what} ends in {_days(n)}"
@@ -1381,6 +1410,9 @@ class WeekPlan:
     stats: dict[str, Any]
     behind_weeks: dict[str, int] = field(default_factory=dict)
     knowledge_gaps: list[dict[str, Any]] = field(default_factory=list)
+    # The levels this plan was made with (track -> level, None = unknown), when they were read; the
+    # save then refuses to apply the plan if any changed (apply_study_plan_checked). Not returned.
+    levels_used: dict[str, str | None] | None = None
 
     def as_response(self) -> dict[str, Any]:
         return {
@@ -1478,7 +1510,7 @@ def build_week_plan(
         gaps, report_warnings = knowledge_report(no_days)
         return WeekPlan(status, today, until, no_days, [], _empty_changes(), False,
                         choice.exams_without_topics, [], report_warnings, 0, {"topics": len(choice.topics)},
-                        dict(choice.behind_weeks), gaps)
+                        dict(choice.behind_weeks), gaps, levels_used(raw, uid))
 
     if not stated or sum(stated.values()) == 0:
         return empty("needs_hours")
@@ -1699,7 +1731,22 @@ def build_week_plan(
         stats={"topics": len(choice.topics), "generated": len(generated)},
         behind_weeks=dict(choice.behind_weeks),
         knowledge_gaps=knowledge_gaps,
+        levels_used=levels_used(raw, uid),
     )
+
+
+def levels_used(raw: RawPlanData, user_id: str) -> dict[str, str | None] | None:
+    """track -> level (None = unknown) for every track whose level the plan read or could use: each
+    track of a loaded interview topic and each track with a saved level. None when the levels were
+    not read, so the save is exactly what it was before levels existed."""
+    if not raw.knowledge_loaded:
+        return None
+    levels = knowledge_levels(raw.knowledge, user_id)
+    tracks = set(levels) | {
+        str(t["track"]) for t in raw.topics
+        if t.get("stage") == STAGE_INTERVIEW and isinstance(t.get("track"), str) and t["track"].strip()
+    }
+    return {track: levels.get(track) for track in sorted(tracks)}
 
 
 def _is_fixed(task: Mapping[str, Any], today: date) -> bool:
@@ -1738,7 +1785,9 @@ def _empty_changes() -> dict[str, Any]:
 
 
 def save_week_plan(supabase: Any, user_id: str, week: WeekPlan) -> dict[str, Any]:
-    """One nova_why_log row, then apply_study_plan for today..until. Returns the RPC's summary."""
+    """One nova_why_log row, then apply_study_plan for today..until (apply_study_plan_checked when the
+    plan was made with knowledge levels). Returns the RPC's summary. A level that changed meanwhile is
+    a PlanConflictError and nothing is applied."""
     summary = (
         f"Rule-based weekly plan ({week.status}): {len(week.payload)} tasks, "
         f"{len(week.changes['added'])} added, {len(week.changes['moved'])} moved, "
@@ -1767,20 +1816,24 @@ def save_week_plan(supabase: Any, user_id: str, week: WeekPlan) -> dict[str, Any
 
     from postgrest.exceptions import APIError
 
+    params: dict[str, Any] = {
+        "p_user_id": user_id,
+        "p_today": week.today.isoformat(),
+        "p_until": week.until.isoformat(),
+        "p_tasks": week.payload,
+        "p_why_log_id": why_log_id,
+        "p_allow_empty": len(week.payload) == 0,
+    }
+    # A plan made with knowledge levels is saved only if those levels are still current: checked under
+    # the same per-user lock that apply_study_plan and every student_knowledge write take.
+    rpc = "apply_study_plan"
+    if week.levels_used is not None:
+        rpc = "apply_study_plan_checked"
+        params["p_levels"] = week.levels_used
     try:
-        result = supabase.rpc(
-            "apply_study_plan",
-            {
-                "p_user_id": user_id,
-                "p_today": week.today.isoformat(),
-                "p_until": week.until.isoformat(),
-                "p_tasks": week.payload,
-                "p_why_log_id": why_log_id,
-                "p_allow_empty": len(week.payload) == 0,
-            },
-        ).execute()
+        result = supabase.rpc(rpc, params).execute()
     except APIError as e:
-        if e.code in ("TK002", "TK003", "42501"):
+        if e.code in ("TK002", "TK003", "42501", LEVELS_CHANGED_CODE):
             raise PlanConflictError("Tasks changed while saving; nothing was applied.") from e
         if e.code == "22023":
             raise PlanRequestError("The plan dates were rejected by the server.") from e

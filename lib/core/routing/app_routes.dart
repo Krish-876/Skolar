@@ -2,6 +2,7 @@ import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/widgets/error_view.dart';
 import 'package:Skolar/features/support/presentation/support_us_page.dart';
 import 'package:Skolar/features/study_setup/presentation/pages/study_hours_page.dart';
+import 'package:Skolar/features/placement/presentation/pages/placement_pages.dart';
 import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.dart';
 import 'package:Skolar/features/subjects/domain/entities/subject_entity.dart';
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
@@ -86,6 +87,8 @@ class AppRoutes {
   static const String syllabus = '/syllabus';
   static const String subjects = '/subjects';
   static const String myTopics = '/subjects/topics';
+  static const String placementPrep = '/placement';
+  static const String placementTrack = '/placement/track';
   static const String knowledgeTree = '/knowledge-tree';
   static const String novaChat = '/nova-chat';
   static const String mathGame = '/math-game';
@@ -242,6 +245,22 @@ final goRouterProvider = GoRouter(
           code: '404',
           title: 'Topics not found',
           message: 'Open My topics from a subject card.',
+        ),
+      },
+    ),
+    GoRoute(
+      path: AppRoutes.placementPrep,
+      builder: (_, _) => const PlacementPrepPage(),
+    ),
+    GoRoute(
+      path: AppRoutes.placementTrack,
+      // The track id comes from its card; without it there is nothing to show.
+      builder: (_, state) => switch (state.extra) {
+        final String track => TrackPage(track: track),
+        _ => const ErrorView(
+          code: '404',
+          title: 'Track not found',
+          message: 'Open a track from Placement prep.',
         ),
       },
     ),

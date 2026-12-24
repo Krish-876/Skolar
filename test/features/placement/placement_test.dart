@@ -1,0 +1,797 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
+import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/plan_week_sheet.dart'
+    show behindMessage;
+import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
+import 'package:Skolar/features/placement/data/placement_datasource.dart';
+import 'package:Skolar/features/placement/domain/placement.dart';
+import 'package:Skolar/features/placement/presentation/pages/placement_pages.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
+import 'package:Skolar/features/placement/presentation/widgets/placement_widgets.dart';
+
+import '../study_setup/fake_server.dart';
+
+// The real OS track's shape: 12 basics and 6 interview topics, 939 minutes.
+const _f = 'b05e0000-0000-4000-8000-00000000100';
+const _i = 'b05e0000-0000-4000-8000-00000000200';
+const _minutes = [35, 33, 34, 52, 33, 48, 48, 47, 50, 51, 33, 52];
+const _interviewMinutes = [63, 66, 66, 66, 82, 80];
+
+List<Map<String, dynamic>> _summaryRows() => [
+  for (final m in _minutes)
+    {'track': 'os', 'stage': 'foundation', 'est_minutes': m},
+  for (final m in _interviewMinutes)
+    {'track': 'os', 'stage': 'interview', 'est_minutes': m},
+  // A track without a name in the app is never shown.
+  {'track': 'mystery', 'stage': 'foundation', 'est_minutes': 30},
+];
+
+Map<String, dynamic> _topic(
+  String id,
+  String name, {
+  String stage = 'foundation',
+  int minutes = 30,
+  int order = 0,
+  List<String> prereqs = const [],
+  String? status,
+  bool links = true,
+}) => {
+  'id': id,
+  'name': name,
+  'stage': stage,
+  'est_minutes': minutes,
+  'sort_order': order,
+  'study_topic_prereqs': [
+    for (final p in prereqs) {'prereq_id': p},
+  ],
+  'study_resources': links
+      ? [
+          {
+            'title': 'Process page',
+            'url': 'https://www.geeksforgeeks.org/operating-systems/x/',
+            'kind': 'primary',
+            'source': 'GeeksforGeeks',
+          },
+          {
+            'title': 'Chapter',
+            'url': 'https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-intro.pdf',
+            'kind': 'backup',
+            'source': 'OSTEP',
+          },
+        ]
+      : [],
+  'study_progress': [
+    if (status != null)
+      {'status': status, 'proof_url': null, 'proof_note': null},
+  ],
+};
+
+final _trackTopics = [
+  _topic('${_f}1', 'Processes', order: 10),
+  _topic('${_f}2', 'Threads', order: 20, prereqs: ['${_f}1']),
+  _topic(
+    '${_i}1',
+    'Interview: processes and threads',
+    stage: 'interview',
+    order: 30,
+    prereqs: ['${_f}1', '${_f}2'],
+  ),
+];
+
+/// A fake PostgREST for placement: GETs per table, writes recorded.
+class _Server {
+  final s = FakeServer();
+  List<Map<String, dynamic>> topics = _summaryRows();
+  List<Map<String, dynamic>> detail = _trackTopics;
+  List<Map<String, dynamic>> tracks = [];
+  List<Map<String, dynamic>> levels = [];
+  List<Map<String, dynamic>> resources = [];
+
+  _Server() {
+    s.respond = (r) {
+      final path = r.url.path;
+      final track = r.url.queryParameters['track'];
+      // The list asks for every track (track=not.is.null), a page for one.
+      if (path.endsWith('/study_topics')) {
+        return track != null && track.startsWith('eq.') ? detail : topics;
+      }
+      if (path.endsWith('/student_tracks')) return tracks;
+      if (path.endsWith('/student_knowledge')) return levels;
+      if (path.endsWith('/study_resources')) return resources;
+      return const [];
+    };
+  }
+
+  PlacementDataSource get source => PlacementDataSource(
+    s.client,
+    currentUserId: () => s.userId,
+    now: () => DateTime(2026, 12, 24, 9),
+  );
+
+  List<http.Request> get writes =>
+      s.requests.where((r) => r.method != 'GET').toList();
+}
+
+Map<String, dynamic> _body(http.Request r) =>
+    jsonDecode(r.body) as Map<String, dynamic>;
+
+Future<GoRouter> _open(
+  WidgetTester tester,
+  _Server server,
+  String start,
+) async {
+  tester.view.physicalSize = const Size(400, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const Scaffold(body: PlacementPrepLine()),
+      ),
+      GoRoute(
+        path: AppRoutes.placementPrep,
+        builder: (_, _) => const PlacementPrepPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.placementTrack,
+        builder: (_, state) => TrackPage(track: state.extra! as String),
+      ),
+    ],
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [placementDataSourceProvider.overrideWithValue(server.source)],
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+  await tester.pumpAndSettle();
+  if (start == AppRoutes.placementPrep) {
+    await tester.tap(find.text('Placement prep'));
+  } else {
+    router.push(AppRoutes.placementTrack, extra: start);
+  }
+  await tester.pumpAndSettle();
+  return router;
+}
+
+/// No raw values anywhere on screen: no id as a whole text, and no id with an
+/// underscore (or the bare track id) inside a text. Plain words such as
+/// "interview topics" are fine.
+void _noRawValues() {
+  for (final raw in [
+    'os',
+    'not_started',
+    'learning',
+    'comfortable',
+    'foundation',
+    'interview',
+    'in_progress',
+    'todo',
+    'mystery',
+  ]) {
+    expect(find.text(raw), findsNothing, reason: raw);
+  }
+  for (final raw in ['os', 'not_started', 'in_progress', 'mystery']) {
+    expect(
+      find.textContaining(RegExp('\\b$raw\\b')),
+      findsNothing,
+      reason: raw,
+    );
+  }
+}
+
+void main() {
+  group('data source', () {
+    test(
+      'lists named tracks with topic counts and minutes, own rows only',
+      () async {
+        final server = _Server()
+          ..levels = [
+            {'track': 'os', 'level': 'learning'},
+          ];
+        final [os] = await server.source.loadTracks();
+        expect(os.name, 'Operating Systems');
+        expect(
+          (os.foundationCount, os.interviewCount, os.totalMinutes),
+          (12, 6, 939),
+        );
+        expect(os.state, TrackState.notStarted);
+        expect(os.level, KnowledgeLevel.learning);
+        final byPath = {
+          for (final r in server.s.requests)
+            r.url.path.split('/').last: r.url.queryParameters,
+        };
+        expect(byPath['study_topics'], containsPair('scope', 'eq.base'));
+        expect(byPath['study_topics'], containsPair('is_active', 'eq.true'));
+        expect(byPath['student_tracks'], containsPair('user_id', 'eq.user-1'));
+        expect(
+          byPath['student_knowledge'],
+          containsPair('user_id', 'eq.user-1'),
+        );
+      },
+    );
+
+    test('a student without tracks, or no seeded topics', () async {
+      final server = _Server()..topics = [];
+      expect(await server.source.loadTracks(), isEmpty);
+      final started = _Server()
+        ..tracks = [
+          {
+            'track': 'os',
+            'started_on': '2026-12-20',
+            'paused_at': '2026-12-22T00:00:00Z',
+          },
+        ];
+      expect(
+        (await started.source.loadTracks()).single.state,
+        TrackState.paused,
+      );
+    });
+
+    test(
+      'start saves the level first, then the track, keeping an existing row',
+      () async {
+        final server = _Server();
+        await server.source.startTrack('os', level: KnowledgeLevel.notStarted);
+        final [level, track] = server.writes;
+        expect(level.url.path, endsWith('/student_knowledge'));
+        expect(_body(level), {
+          'user_id': 'user-1',
+          'track': 'os',
+          'level': 'not_started',
+        });
+        expect(track.url.path, endsWith('/student_tracks'));
+        expect(_body(track), {
+          'user_id': 'user-1',
+          'track': 'os',
+          'started_on': '2026-12-24',
+        });
+        expect(
+          track.headers['Prefer'],
+          contains('resolution=ignore-duplicates'),
+        );
+      },
+    );
+
+    test(
+      'pause and resume only set paused_at; nothing is ever deleted',
+      () async {
+        final server = _Server();
+        await server.source.pauseTrack('os');
+        await server.source.resumeTrack('os');
+        final [pause, resume] = server.writes;
+        for (final r in [pause, resume]) {
+          expect(r.method, 'PATCH');
+          expect(r.url.queryParameters, {
+            'user_id': 'eq.user-1',
+            'track': 'eq.os',
+          });
+        }
+        expect(_body(pause)['paused_at'], isNotNull);
+        expect(_body(resume), {'paused_at': null});
+        expect(server.s.requests.where((r) => r.method == 'DELETE'), isEmpty);
+      },
+    );
+
+    test('done with and without proof', () async {
+      final server = _Server();
+      await server.source.markDone(
+        't1',
+        proofUrl: ' https://x.test/n ',
+        proofNote: 'notes',
+      );
+      await server.source.markDone('t2');
+      final [withProof, without] = server.writes;
+      expect(_body(withProof), {
+        'user_id': 'user-1',
+        'study_topic_id': 't1',
+        'status': 'done',
+        'proof_url': 'https://x.test/n',
+        'proof_note': 'notes',
+      });
+      // A proof saved before is kept: the keys are left out.
+      expect(_body(without), {
+        'user_id': 'user-1',
+        'study_topic_id': 't2',
+        'status': 'done',
+      });
+    });
+
+    test('links: https only, primary first', () async {
+      final server = _Server()
+        ..resources = [
+          {
+            'title': 'B',
+            'url': 'https://b.test',
+            'kind': 'backup',
+            'source': 'Wikipedia',
+          },
+          {
+            'title': 'P',
+            'url': 'https://p.test',
+            'kind': 'primary',
+            'source': 'GeeksforGeeks',
+          },
+          {
+            'title': 'X',
+            'url': 'http://x.test',
+            'kind': 'primary',
+            'source': null,
+          },
+        ];
+      final links = await server.source.linksFor('t1');
+      expect(
+        [for (final l in links) l.url],
+        ['https://p.test', 'https://b.test'],
+      );
+    });
+  });
+
+  group('rules in plain words', () {
+    test('estimates, counts and waiting text', () {
+      expect(estimateText(939), 'About 16 hours (an estimate)');
+      expect(estimateText(45), 'About 45 minutes (an estimate)');
+      const summary = TrackSummary(
+        track: 'os',
+        name: 'Operating Systems',
+        foundationCount: 12,
+        interviewCount: 6,
+        totalMinutes: 939,
+        state: TrackState.notStarted,
+      );
+      expect(topicCountText(summary), '12 basics and 6 interview topics');
+      final topics = [
+        const TrackTopic(
+          id: 'a',
+          name: 'Processes',
+          stage: TopicStage.foundation,
+          minutes: 30,
+          sortOrder: 1,
+        ),
+        const TrackTopic(
+          id: 'b',
+          name: 'Threads',
+          stage: TopicStage.foundation,
+          minutes: 30,
+          sortOrder: 2,
+          prereqIds: ['a'],
+        ),
+        const TrackTopic(
+          id: 'c',
+          name: 'Interview',
+          stage: TopicStage.interview,
+          minutes: 60,
+          sortOrder: 3,
+          prereqIds: ['a', 'b'],
+        ),
+      ];
+      final unknown = TrackDetail(summary: summary, topics: topics);
+      expect(
+        unknown.waitingText(topics[2]),
+        'Waiting until you finish: Processes, Threads.',
+      );
+      expect(unknown.waitingText(topics[1]), 'Best after: Processes.');
+      expect(unknown.waitingText(topics[0]), isNull);
+      final comfortable = TrackDetail(
+        summary: TrackSummary(
+          track: 'os',
+          name: 'Operating Systems',
+          foundationCount: 2,
+          interviewCount: 1,
+          totalMinutes: 120,
+          state: TrackState.active,
+          level: KnowledgeLevel.comfortable,
+        ),
+        topics: topics,
+      );
+      expect(
+        comfortable.waitingText(topics[2]),
+        'Best after: Processes, Threads.',
+      );
+    });
+
+    test('proof follows the database rules', () {
+      expect(proofProblem(), isNull);
+      expect(proofProblem(url: 'https://x.test/notes'), isNull);
+      expect(proofProblem(url: 'http://x.test'), proofUrlError);
+      expect(proofProblem(url: 'https://x.test/a b'), proofUrlError);
+      expect(proofProblem(url: 'https://${'a' * 2000}'), proofUrlError);
+      expect(proofProblem(note: 'n' * 1001), proofNoteError);
+    });
+
+    test('the plan sheet names tracks, never shows their id', () {
+      expect(
+        behindMessage('os', 2),
+        'We moved your Operating Systems plan by 2 weeks.',
+      );
+      expect(behindMessage('DSA', 1), 'We moved your DSA plan by 1 week.');
+    });
+  });
+
+  group('actions', () {
+    ProviderContainer container(_Server server) {
+      final c = ProviderContainer(
+        overrides: [
+          placementDataSourceProvider.overrideWithValue(server.source),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('a failed save says nothing was saved', () async {
+      final server = _Server();
+      server.s.failing = true;
+      final actions = container(server).read(placementActionsProvider);
+      expect(await actions.start('os'), placementServerError);
+      expect(await actions.pause('os'), placementServerError);
+      expect(await actions.resume('os'), placementServerError);
+      expect(
+        await actions.setLevel('os', KnowledgeLevel.learning),
+        placementServerError,
+      );
+    });
+
+    test('offline', () async {
+      final server = _Server();
+      server.s.offline = true;
+      final actions = container(server).read(placementActionsProvider);
+      expect(await actions.start('os'), placementOfflineError);
+      expect(await actions.markDone('os', 't1'), placementOfflineError);
+    });
+
+    test('a bad proof link is refused before any request', () async {
+      final server = _Server();
+      final actions = container(server).read(placementActionsProvider);
+      expect(
+        await actions.markDone('os', 't1', proofUrl: 'http://x.test'),
+        proofUrlError,
+      );
+      expect(server.s.requests, isEmpty);
+    });
+
+    test('the server refusing a proof is explained', () async {
+      final server = _Server();
+      server.s
+        ..failing = true
+        ..failCode = '23514';
+      final actions = container(server).read(placementActionsProvider);
+      expect(
+        await actions.markDone('os', 't1', proofUrl: 'https://x.test'),
+        proofUrlError,
+      );
+    });
+  });
+
+  group('Placement prep page', () {
+    testWidgets('lists the track with counts and an estimate, no raw values', (
+      tester,
+    ) async {
+      final server = _Server();
+      await _open(tester, server, AppRoutes.placementPrep);
+      expect(find.text('Operating Systems'), findsOneWidget);
+      expect(find.text('12 basics and 6 interview topics'), findsOneWidget);
+      expect(find.text('About 16 hours (an estimate)'), findsOneWidget);
+      expect(find.text(startExplanation), findsOneWidget);
+      expect(find.text('Start'), findsOneWidget);
+      _noRawValues();
+      expect(server.writes, isEmpty); // opening it changes nothing
+    });
+
+    testWidgets('no tracks', (tester) async {
+      await _open(tester, _Server()..topics = [], AppRoutes.placementPrep);
+      expect(find.text('No tracks are ready yet.'), findsOneWidget);
+    });
+
+    testWidgets('offline load shows a retry', (tester) async {
+      final server = _Server();
+      server.s.offline = true;
+      await _open(tester, server, AppRoutes.placementPrep);
+      // The client retries a failed read a few times before giving up.
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.text(placementOfflineError), findsOneWidget);
+      server.s.offline = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Operating Systems'), findsOneWidget);
+    });
+
+    testWidgets(
+      'start with an unknown level asks first, then offers Plan my week',
+      (tester) async {
+        final server = _Server();
+        await _open(tester, server, AppRoutes.placementPrep);
+        await tester.tap(find.text('Start'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('How well do you know Operating Systems?'),
+          findsOneWidget,
+        );
+        for (final l in ['Never learnt', 'Still learning', 'Comfortable']) {
+          expect(find.text(l), findsOneWidget);
+        }
+        await tester.tap(find.text('Still learning'));
+        await tester.pumpAndSettle();
+        final [level, track] = server.writes;
+        expect(_body(level)['level'], 'learning');
+        expect(track.url.path, endsWith('/student_tracks'));
+        expect(find.text('You started Operating Systems'), findsOneWidget);
+        expect(find.text('Plan my week'), findsOneWidget);
+        await tester.tap(find.text('Not now'));
+        await tester.pumpAndSettle();
+        expect(server.writes, hasLength(2)); // nothing planned by itself
+      },
+    );
+
+    testWidgets('closing the level question starts nothing', (tester) async {
+      final server = _Server();
+      await _open(tester, server, AppRoutes.placementPrep);
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(5, 5)); // outside the dialog
+      await tester.pumpAndSettle();
+      expect(server.writes, isEmpty);
+    });
+
+    testWidgets('a known level is not asked again', (tester) async {
+      final server = _Server()
+        ..levels = [
+          {'track': 'os', 'level': 'comfortable'},
+        ];
+      await _open(tester, server, AppRoutes.placementPrep);
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('How well do you know Operating Systems?'),
+        findsNothing,
+      );
+      expect(
+        [for (final r in server.writes) r.url.path.split('/').last],
+        ['student_tracks'],
+      );
+    });
+
+    testWidgets('a failed start says so and changes nothing on screen', (
+      tester,
+    ) async {
+      final server = _Server()
+        ..levels = [
+          {'track': 'os', 'level': 'learning'},
+        ];
+      await _open(tester, server, AppRoutes.placementPrep);
+      server.s.failing = true;
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(find.text(placementServerError), findsOneWidget);
+      expect(find.text('You started Operating Systems'), findsNothing);
+    });
+
+    testWidgets('pause and resume', (tester) async {
+      final server = _Server()
+        ..tracks = [
+          {'track': 'os', 'started_on': '2026-12-20', 'paused_at': null},
+        ];
+      await _open(tester, server, AppRoutes.placementPrep);
+      await tester.tap(find.text('Pause'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Operating Systems paused. Your progress is kept.'),
+        findsOneWidget,
+      );
+      server.tracks = [
+        {
+          'track': 'os',
+          'started_on': '2026-12-20',
+          'paused_at': '2026-12-24T00:00:00Z',
+        },
+      ];
+      await tester.tap(
+        find.text('Pause'),
+      ); // the list reloads only after a save
+      await tester.pumpAndSettle();
+      server.s.requests.clear();
+      expect(find.text('Resume'), findsOneWidget);
+      expect(find.text(pausedExplanation), findsOneWidget);
+      await tester.tap(find.text('Resume'));
+      await tester.pumpAndSettle();
+      expect(_body(server.writes.single), {'paused_at': null});
+      expect(server.s.requests.where((r) => r.method == 'DELETE'), isEmpty);
+    });
+  });
+
+  group('track page', () {
+    late List<Uri> opened;
+    setUp(() {
+      opened = [];
+      openStudyLinkInBrowser = (url) async {
+        opened.add(url);
+        return true;
+      };
+    });
+
+    testWidgets('topics in order, grouped, with what each still needs', (
+      tester,
+    ) async {
+      await _open(tester, _Server(), 'os');
+      expect(find.text('BASICS'), findsOneWidget);
+      expect(find.text('INTERVIEW PREP'), findsOneWidget);
+      expect(find.text('0 of 3 done'), findsOneWidget);
+      expect(find.text('Your level: not set yet'), findsOneWidget);
+      expect(
+        find.text('Waiting until you finish: Processes, Threads.'),
+        findsOneWidget,
+      );
+      expect(find.text('Best after: Processes.'), findsOneWidget);
+      final y = [
+        for (final n in [
+          'Processes',
+          'Threads',
+          'Interview: processes and threads',
+        ])
+          tester.getTopLeft(find.text(n)).dy,
+      ];
+      expect(y, [...y]..sort());
+      _noRawValues();
+    });
+
+    testWidgets('changing the level saves it', (tester) async {
+      final server = _Server();
+      await _open(tester, server, 'os');
+      await tester.tap(find.text('Set'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Comfortable'));
+      await tester.pumpAndSettle();
+      expect(_body(server.writes.single), {
+        'user_id': 'user-1',
+        'track': 'os',
+        'level': 'comfortable',
+      });
+    });
+
+    testWidgets(
+      'a topic opens its links outside the app and is marked done with proof',
+      (tester) async {
+        final server = _Server();
+        await _open(tester, server, 'os');
+        await tester.tap(find.text('Processes'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Open on GeeksforGeeks'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Backup: OSTEP'));
+        await tester.pumpAndSettle();
+        expect(opened, [
+          Uri.parse('https://www.geeksforgeeks.org/operating-systems/x/'),
+          Uri.parse('https://pages.cs.wisc.edu/~remzi/OSTEP/cpu-intro.pdf'),
+        ]);
+
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Proof link (optional)'),
+          'http://notes',
+        );
+        await tester.tap(find.text('Mark as done'));
+        await tester.pumpAndSettle();
+        expect(find.text(proofUrlError), findsOneWidget);
+        expect(server.writes, isEmpty);
+
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Proof link (optional)'),
+          'https://notes.test/p',
+        );
+        await tester.tap(find.text('Mark as done'));
+        await tester.pumpAndSettle();
+        expect(_body(server.writes.single), {
+          'user_id': 'user-1',
+          'study_topic_id': '${_f}1',
+          'status': 'done',
+          'proof_url': 'https://notes.test/p',
+        });
+        expect(find.text('Processes is marked as done.'), findsOneWidget);
+      },
+    );
+
+    testWidgets('a link that cannot open says so', (tester) async {
+      openStudyLinkInBrowser = (_) async => false;
+      await _open(tester, _Server(), 'os');
+      await tester.tap(find.text('Processes'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open on GeeksforGeeks'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Couldn't open the link. Try the backup link."),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an unknown track id is never shown', (tester) async {
+      await _open(tester, _Server(), 'mystery');
+      expect(find.text('This track is not available.'), findsOneWidget);
+      expect(find.textContaining('mystery'), findsNothing);
+    });
+  });
+
+  group('dashboard task', () {
+    late List<Uri> opened;
+    setUp(() {
+      opened = [];
+      openStudyLinkInBrowser = (url) async {
+        opened.add(url);
+        return true;
+      };
+    });
+
+    Future<_Server> pumpSheet(WidgetTester tester, DashboardTask task) async {
+      final server = _Server()
+        ..resources = [
+          {
+            'title': 'P',
+            'url': 'https://p.test/page',
+            'kind': 'primary',
+            'source': 'GeeksforGeeks',
+          },
+        ];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            placementDataSourceProvider.overrideWithValue(server.source),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TaskOptionsSheet(
+                  task: task,
+                  messenger: ScaffoldMessenger.of(context),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return server;
+    }
+
+    testWidgets('a task linked to a study topic offers its link', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        const DashboardTask(
+          id: 't1',
+          title: 'Processes',
+          subject: 'Operating Systems',
+          timerDuration: Duration(minutes: 30),
+          fromNova: true,
+          studyTopicId: 'topic-1',
+          studyTopicName: 'Processes',
+        ),
+      );
+      await tester.tap(find.text('Open study link'));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse('https://p.test/page')]);
+    });
+
+    testWidgets('a task without a topic has no link', (tester) async {
+      await pumpSheet(
+        tester,
+        const DashboardTask(
+          id: 't2',
+          title: 'Lab',
+          subject: 'Lab',
+          timerDuration: Duration(minutes: 30),
+        ),
+      );
+      expect(find.text('Open study link'), findsNothing);
+    });
+  });
+}

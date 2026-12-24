@@ -6,6 +6,10 @@ import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
+    show placementDataSourceProvider, placementErrorMessage;
+import 'package:Skolar/features/placement/presentation/widgets/placement_widgets.dart'
+    show openStudyLink;
 
 /// Label of the screen-reader action that opens a task's menu.
 const taskOptionsActionLabel = 'Task options';
@@ -107,6 +111,26 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
     showRemovalUndo(widget.messenger, ref.read(taskRemovalDelayProvider));
   }
 
+  /// The topic's primary link, else its backup. Loaded only when tapped.
+  Future<void> _openLink() async {
+    final id = task.studyTopicId;
+    if (id == null) return;
+    final messenger = widget.messenger;
+    try {
+      final links = await ref.read(placementDataSourceProvider).linksFor(id);
+      if (!mounted) return;
+      if (links.isEmpty) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('This topic has no study link yet.')),
+        );
+        return;
+      }
+      await openStudyLink(context, links.first);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(placementErrorMessage(e))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final blocked = taskRemovalBlockedReason(ref.watch, task) ?? _refused;
@@ -121,6 +145,14 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
           children: [
             Text(task.title, style: _titleStyle),
             const SizedBox(height: 8),
+            if (task.studyTopicId != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('Open study link'),
+                subtitle: const Text('Opens a free page outside the app.'),
+                onTap: _openLink,
+              ),
             if (blocked != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),

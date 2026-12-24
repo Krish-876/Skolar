@@ -373,9 +373,11 @@ SELECT set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-0000000
 SELECT pg_temp.ok(string_agg(right(id::text, 1), '' ORDER BY id) = '135', 'A reads base, campus A, own')
 FROM public.study_topics WHERE track = 'study-test';
 SELECT pg_temp.ok(string_agg(right(topic_id::text, 1), '' ORDER BY topic_id) = '35', 'A prereqs follow topic_id')
-FROM public.study_topic_prereqs;
+FROM public.study_topic_prereqs
+WHERE topic_id IN (SELECT id FROM public.study_topics WHERE track = 'study-test');  -- not seeded tracks
 SELECT pg_temp.ok(string_agg(right(study_topic_id::text, 1), '' ORDER BY study_topic_id) = '135', 'A resources')
-FROM public.study_resources;
+FROM public.study_resources
+WHERE study_topic_id IN (SELECT id FROM public.study_topics WHERE track = 'study-test');  -- not seeded tracks
 SELECT pg_temp.ok(count(*) = 0, 'A sees neither B progress nor own progress on an unreadable topic')
 FROM public.study_progress;
 

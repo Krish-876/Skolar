@@ -9,6 +9,8 @@ import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
 import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
+import 'package:Skolar/features/placement/domain/placement.dart'
+    show placementTrackName;
 
 /// Whether the sheet is open, so a second tap cannot open another.
 final _sheetOpenProvider = StateProvider<bool>((ref) => false);
@@ -461,8 +463,11 @@ class _PlanView extends StatelessWidget {
   }
 }
 
-String behindMessage(String track, int weeks) =>
-    'We moved your $track plan by $weeks ${weeks == 1 ? 'week' : 'weeks'}.';
+/// [track] is shown by its name when it is a known track id, never as the id.
+String behindMessage(String track, int weeks) {
+  final name = placementTrackName(track) ?? track;
+  return 'We moved your $name plan by $weeks ${weeks == 1 ? 'week' : 'weeks'}.';
+}
 
 class _LinkButton extends StatelessWidget {
   const _LinkButton({
