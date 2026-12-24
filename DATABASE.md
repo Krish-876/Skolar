@@ -475,9 +475,11 @@ trimming; `due_date` is the last open day; `lead_days` (0 to 180, default 7)
 is how early the app flags it; `source_url` and `checked_on` record where and
 when the date was confirmed; `done_at` set means done. Indexed on
 `(user_id, due_date)`. RLS: `authenticated` may select, insert, update and
-delete its own rows only; `PUBLIC` and `anon` get nothing. The app shows open
-gates (`done_at` null, due today or later) beside exams on the dashboard's
-Upcoming events card. SQL checks: `scripts/test_student_gates.sql`.
+delete its own rows only; `PUBLIC` and `anon` get nothing. The app shows every
+open gate (`done_at` null) beside exams on the dashboard's Upcoming events
+card, whatever its `due_date`: one whose date has passed stays, labelled
+"Missed", until the student marks it done or deletes it. Past exams are not
+shown. SQL checks: `scripts/test_student_gates.sql`.
 
 ## Migrations
 

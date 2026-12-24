@@ -70,7 +70,7 @@ class StudySetupRepositoryImpl implements StudySetupRepository {
         // Future.wait rethrows the first error as it was, so offline stays a
         // network failure.
         final examsRequest = dataSource.getUpcomingExams(today);
-        final gatesRequest = dataSource.getOpenGates(today);
+        final gatesRequest = dataSource.getOpenGates();
         await Future.wait([examsRequest, gatesRequest]);
         final exams = await examsRequest;
         final gates = await gatesRequest;

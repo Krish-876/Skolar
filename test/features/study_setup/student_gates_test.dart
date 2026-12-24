@@ -57,7 +57,11 @@ UpcomingEvent _examEvent(String date, [String title = 'DSA']) => UpcomingEvent(
   sourceId: 'us-$title',
 );
 
-Future<void> _pump(WidgetTester tester, FakeServer s) async {
+Future<void> _pump(
+  WidgetTester tester,
+  FakeServer s, {
+  DateTime Function()? clock,
+}) async {
   tester.view.physicalSize = const Size(360, 640);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -79,7 +83,7 @@ Future<void> _pump(WidgetTester tester, FakeServer s) async {
     ProviderScope(
       overrides: [
         studySetupDataSourceProvider.overrideWithValue(s.dataSource),
-        setupClockProvider.overrideWithValue(() => _today),
+        setupClockProvider.overrideWithValue(clock ?? () => _today),
       ],
       child: MaterialApp.router(routerConfig: router),
     ),
@@ -212,14 +216,14 @@ void main() {
   });
 
   group('done gates', () {
-    testWidgets('are not asked for, nor gates already closed', (tester) async {
+    testWidgets('are not asked for; past open ones still are', (tester) async {
       final s = FakeServer();
       await _pump(tester, s);
       final r = s.requests.singleWhere(
         (r) => r.url.path.endsWith('/student_gates'),
       );
       expect(r.url.queryParameters['done_at'], 'is.null');
-      expect(r.url.queryParameters['due_date'], 'gte.2026-03-10');
+      expect(r.url.queryParameters.containsKey('due_date'), isFalse);
       expect(r.url.queryParameters['user_id'], 'eq.user-1');
       expect(r.url.queryParameters['order'], startsWith('due_date.asc'));
     });
@@ -377,6 +381,154 @@ void main() {
       await _tapVisible(tester, find.text('Save'));
       expect(find.text('Edit deadline'), findsOneWidget);
       expect(find.text(studySetupNetworkError), findsOneWidget);
+    });
+  });
+
+  group('missed gates', () {
+    // _today is Tue 10 March 2026.
+    final missedRows = [
+      _gate('2026-03-01', title: 'Oldest missed', id: 'm1'),
+      _gate('2026-03-08', title: 'Newest missed', id: 'm3'),
+      _gate('2026-03-05', title: 'Middle missed', id: 'm2'),
+    ];
+
+    test('a past gate is missed, never urgent; a past exam is not shown', () {
+      final today = DateTime(2026, 3, 10);
+      final gate = _gateEvent('2026-03-09', 7);
+      expect(isMissed(gate, today), isTrue);
+      expect(isUrgent(gate, today), isFalse);
+      expect(isShown(gate, today), isTrue);
+      expect(isMissed(_gateEvent('2026-03-10', 0), today), isFalse);
+      final exam = _examEvent('2026-03-09');
+      expect(isMissed(exam, today), isFalse);
+      expect(isUrgent(exam, today), isFalse);
+      expect(isShown(exam, today), isFalse);
+    });
+
+    test('order: urgent open, then missed newest first, then the rest', () {
+      final today = DateTime(2026, 3, 10);
+      final order = cardOrder([
+        _examEvent('2026-03-25', 'LATER EXAM'),
+        _examEvent('2026-03-08', 'PAST EXAM'),
+        for (final row in missedRows)
+          UpcomingEvent.fromGate(StudentGate.fromRow(row)),
+        _examEvent('2026-03-12', 'URGENT EXAM'),
+        UpcomingEvent.fromGate(
+          StudentGate.fromRow(
+            _gate('2026-03-14', title: 'Open gate', leadDays: 7, id: 'o'),
+          ),
+        ),
+      ], today);
+      expect(order.map((e) => e.title), [
+        'URGENT EXAM',
+        'Open gate',
+        'Newest missed',
+        'Middle missed',
+        'Oldest missed',
+        'LATER EXAM',
+      ]);
+    });
+
+    testWidgets('three missed and one urgent open: the open one shows first', (
+      tester,
+    ) async {
+      final s = FakeServer()
+        ..examRows = [_exam('2026-03-08', subject: 'PAST')]
+        ..gateRows = [
+          ...missedRows,
+          _gate('2026-03-14', title: 'Open gate', leadDays: 7, id: 'o'),
+        ];
+      await _pump(tester, s);
+
+      double y(String t) => tester.getTopLeft(find.text(t)).dy;
+      expect(find.text('Open gate'), findsOneWidget);
+      expect(find.text('in 4 days'), findsOneWidget);
+      expect(find.text('Newest missed'), findsOneWidget);
+      expect(find.text('Middle missed'), findsOneWidget);
+      expect(find.text('Oldest missed'), findsNothing); // fourth: View all
+      expect(y('Open gate'), lessThan(y('Newest missed')));
+      expect(y('Newest missed'), lessThan(y('Middle missed')));
+      expect(find.text('Missed'), findsNWidgets(2));
+      expect(
+        tester.widget<Text>(find.text('Missed').first).style?.color,
+        AppTheme.wishlist,
+      );
+      expect(find.textContaining('in -'), findsNothing);
+      expect(find.text('PAST'), findsNothing);
+
+      await tester.tap(find.text('View all'));
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      Finder inSheet(String t) =>
+          find.descendant(of: sheet, matching: find.text(t));
+      expect(inSheet('Missed'), findsNWidgets(3));
+      expect(inSheet('Oldest missed'), findsOneWidget);
+      expect(
+        tester.getTopLeft(inSheet('Middle missed')).dy,
+        lessThan(tester.getTopLeft(inSheet('Oldest missed')).dy),
+      );
+      expect(inSheet('PAST'), findsNothing);
+      expect(find.textContaining('in -'), findsNothing);
+    });
+
+    testWidgets('the tile says Missed too', (tester) async {
+      final s = FakeServer()..gateRows = [missedRows.first];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            studySetupDataSourceProvider.overrideWithValue(s.dataSource),
+            setupClockProvider.overrideWithValue(() => _today),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 158,
+                  height: 116,
+                  child: UpcomingEventsTile(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Oldest missed'), findsOneWidget);
+      expect(find.text('Missed'), findsOneWidget);
+      expect(find.textContaining('in -'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a gate passing its date offline stays, as Missed', (
+      tester,
+    ) async {
+      // Saved while still open, reopened offline the week after.
+      final s = FakeServer()
+        ..examRows = [_exam('2026-03-12', subject: 'EXAM')]
+        ..gateRows = [_gate('2026-03-12', title: 'Proposal', leadDays: 5)];
+      await _pump(tester, s);
+      expect(find.text('Proposal'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+
+      s.offline = true;
+      await _pump(tester, s, clock: () => DateTime(2026, 3, 17, 9));
+      await _waitOutRetries(tester);
+      expect(find.textContaining("Couldn't refresh"), findsOneWidget);
+      expect(find.text('Proposal'), findsOneWidget);
+      expect(find.text('Missed'), findsOneWidget);
+      expect(find.text('EXAM'), findsNothing); // the exam went with its date
+    });
+
+    testWidgets('marking a missed gate done removes it', (tester) async {
+      final s = FakeServer()..gateRows = [missedRows.first];
+      s.onWrite = (_) => s.gateRows = [];
+      await _pump(tester, s);
+      await tester.tap(find.text('Oldest missed'));
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Mark done'));
+      expect(_gateWrites(s).single.method, 'PATCH');
+      expect(find.text('Oldest missed'), findsNothing);
+      expect(find.text('Missed'), findsNothing);
     });
   });
 

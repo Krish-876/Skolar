@@ -21,7 +21,7 @@ abstract class StudySetupRepository {
   });
   Future<Either<Failure, UpcomingEvents>> getUpcomingExams(DateTime today);
 
-  /// Upcoming exams and open gates together, by date. Fails if either fails,
+  /// Upcoming exams and every open gate (missed ones too) together, by date. Fails if either fails,
   /// so a missing half never looks like "nothing coming up".
   Future<Either<Failure, UpcomingEvents>> getUpcomingEvents(DateTime today);
 

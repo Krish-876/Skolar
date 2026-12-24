@@ -105,29 +105,51 @@ class UpcomingEvent {
 /// Exams are urgent this many days out.
 const examUrgentDays = 3;
 
-/// Whether [event] should be flagged on [today]: an exam within
-/// [examUrgentDays], a gate within its own lead days.
-bool isUrgent(UpcomingEvent event, DateTime today) =>
-    daysUntil(event.date, today) <=
-    switch (event.type) {
-      UpcomingEventType.exam => examUrgentDays,
-      UpcomingEventType.gate => event.gate?.leadDays ?? gateDefaultLeadDays,
-    };
+/// A gate whose last day has passed but that the student has not marked done
+/// or deleted. Exams are never missed: past exams are simply not shown.
+bool isMissed(UpcomingEvent event, DateTime today) =>
+    event.type == UpcomingEventType.gate && daysUntil(event.date, today) < 0;
 
-/// Events from [today] onwards, urgent ones first and then by date, so an
-/// open window is never pushed off the card by later exams. Stable for ties.
+/// Whether [event] should be flagged on [today]: an exam within
+/// [examUrgentDays], a gate within its own lead days. Anything already past
+/// is not urgent; a past gate is [isMissed] instead.
+bool isUrgent(UpcomingEvent event, DateTime today) {
+  final days = daysUntil(event.date, today);
+  return days >= 0 &&
+      days <=
+          switch (event.type) {
+            UpcomingEventType.exam => examUrgentDays,
+            UpcomingEventType.gate =>
+              event.gate?.leadDays ?? gateDefaultLeadDays,
+          };
+}
+
+/// Whether [event] still belongs on the card on [today]: anything from today
+/// on, and missed gates until they are marked done or deleted.
+bool isShown(UpcomingEvent event, DateTime today) =>
+    daysUntil(event.date, today) >= 0 || isMissed(event, today);
+
+/// The events to show, in card order: urgent open items by date, then missed
+/// gates newest first, then the rest by date. So an open window is never
+/// pushed off the card by later exams or by old missed ones. Stable for ties.
 List<UpcomingEvent> cardOrder(Iterable<UpcomingEvent> events, DateTime today) {
-  final ahead = [
+  int rank(UpcomingEvent e) => isUrgent(e, today)
+      ? 0
+      : isMissed(e, today)
+      ? 1
+      : 2;
+  final shown = [
     for (final (i, e) in events.indexed)
-      if (daysUntil(e.date, today) >= 0)
-        (i: i, e: e, urgent: isUrgent(e, today)),
+      if (isShown(e, today)) (i: i, e: e, rank: rank(e)),
   ];
-  ahead.sort((a, b) {
-    if (a.urgent != b.urgent) return a.urgent ? -1 : 1;
-    final byDate = a.e.date.compareTo(b.e.date);
+  shown.sort((a, b) {
+    if (a.rank != b.rank) return a.rank.compareTo(b.rank);
+    final byDate = a.rank == 1
+        ? b.e.date.compareTo(a.e.date)
+        : a.e.date.compareTo(b.e.date);
     return byDate != 0 ? byDate : a.i.compareTo(b.i);
   });
-  return [for (final x in ahead) x.e];
+  return [for (final x in shown) x.e];
 }
 
 /// [hasPast] tells "never set" apart from "all over"; it is only meaningful

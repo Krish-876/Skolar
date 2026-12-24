@@ -23,11 +23,30 @@ TextStyle _style(double size, Color color, [FontWeight? weight]) => TextStyle(
   fontWeight: weight,
 );
 
-String _countdown(int days) => switch (days) {
-  0 => 'Today',
-  1 => 'Tomorrow',
-  _ => 'in $days days',
-};
+/// How long is left for [event], in the row's [size]: "Missed" for a gate
+/// past its date, never a negative count. Urgent and missed are emphasised.
+Text _countdown(UpcomingEvent event, DateTime today, double size) {
+  if (isMissed(event, today)) {
+    return Text(
+      'Missed',
+      style: _style(size, AppTheme.wishlist, FontWeight.bold),
+    );
+  }
+  final days = daysUntil(event.date, today);
+  final urgent = isUrgent(event, today);
+  return Text(
+    switch (days) {
+      0 => 'Today',
+      1 => 'Tomorrow',
+      _ => 'in $days days',
+    },
+    style: _style(
+      size,
+      urgent ? AppTheme.accent : AppTheme.onBackground2,
+      urgent ? FontWeight.bold : FontWeight.w500,
+    ),
+  );
+}
 
 /// The permanent dashboard card for what is coming up.
 class UpcomingEventsCard extends ConsumerWidget {
@@ -174,9 +193,6 @@ class _TileEventRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final days = daysUntil(event.date, today);
-    final urgent = isUrgent(event, today);
-
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Row(
@@ -190,14 +206,7 @@ class _TileEventRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Text(
-            _countdown(days),
-            style: _style(
-              11,
-              urgent ? AppTheme.accent : AppTheme.onBackground2,
-              urgent ? FontWeight.bold : FontWeight.w500,
-            ),
-          ),
+          _countdown(event, today, 11),
         ],
       ),
     );
@@ -376,9 +385,6 @@ class _EventRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final days = daysUntil(event.date, today);
-    final urgent = isUrgent(event, today);
-
     return InkWell(
       onTap: () => switch (event.type) {
         UpcomingEventType.exam => showModalBottomSheet<void>(
@@ -414,14 +420,7 @@ class _EventRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Text(
-              _countdown(days),
-              style: _style(
-                13,
-                urgent ? AppTheme.accent : AppTheme.onBackground2,
-                urgent ? FontWeight.bold : FontWeight.w500,
-              ),
-            ),
+            _countdown(event, today, 13),
           ],
         ),
       ),

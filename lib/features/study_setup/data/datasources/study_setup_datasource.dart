@@ -18,8 +18,8 @@ abstract class StudySetupDataSource {
   Future<void> clearExamDate(String userSubjectId, ExamType type);
   Future<UpcomingEvents> getUpcomingExams(DateTime today);
 
-  /// Gates not yet done and due on or after [today], soonest first.
-  Future<List<StudentGate>> getOpenGates(DateTime today);
+  /// Every gate not yet done, past ones included, soonest first.
+  Future<List<StudentGate>> getOpenGates();
 
   /// Inserts [gate] when it has no id, else updates it.
   Future<void> saveGate(StudentGate gate);
@@ -138,14 +138,14 @@ class StudySetupSupabaseDataSource implements StudySetupDataSource {
   }
 
   @override
-  Future<List<StudentGate>> getOpenGates(DateTime today) async {
+  Future<List<StudentGate>> getOpenGates() async {
     _signedInUserId; // signed out is an error, not "no gates"
     final rows = await _client
         .from(_gatesTable)
         .select('id, title, kind, due_date, lead_days, source_url, checked_on')
         .eq('user_id', _signedInUserId)
+        // No date filter: a missed gate stays until marked done or deleted.
         .isFilter('done_at', null)
-        .gte('due_date', plainDate(today))
         .order('due_date', ascending: true);
     return [for (final row in rows) StudentGate.fromRow(row)];
   }

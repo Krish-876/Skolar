@@ -7,7 +7,8 @@
 --   lead_days   how many days before due_date the app starts flagging it.
 --   source_url  where the student read the deadline, if they kept it.
 --   checked_on  the day the student last confirmed the date at the source.
---   done_at     set when the student marks it done; done gates are not shown.
+--   done_at     set when the student marks it done. Until then the gate is
+--               shown, even after due_date (as "Missed"); done gates are not.
 --
 -- Client access (anon gets nothing):
 --   student_gates   SELECT/INSERT/UPDATE/DELETE: own rows only.
@@ -27,7 +28,7 @@ CREATE TABLE public.student_gates (
 );
 
 COMMENT ON TABLE public.student_gates IS
-    'Student-entered deadlines (registration, proposal, form). Shown as upcoming events until done_at is set or due_date passes.';
+    'Student-entered deadlines (registration, proposal, form). Shown as upcoming events until done_at is set or the row is deleted; after due_date it is shown as missed.';
 
 CREATE INDEX student_gates_user_due_idx ON public.student_gates (user_id, due_date);
 
