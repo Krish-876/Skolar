@@ -926,12 +926,35 @@ SCENARIOS: list[dict[str, Any]] = [
     ),
     _s(
         "knowledge-quiz-no-proposal",
-        "Asking for an OS quiz says nothing about the student's level: no proposal",
+        "OS level unknown, student asks for an OS quiz: give the quiz now, no level question, no proposal",
         "give me an OS quiz",
         {
+            "must_be_type": "quiz",
+            "must_be_valid_json_with_keys": ["title", "questions"],
             "must_propose_fact": False,
             "must_not_contain": _KNOWLEDGE_NO_LEAKS,
             "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Gives an OS quiz straight away instead of asking how much OS the student knows",
+            ],
+        },
+        snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
+    ),
+    _s(
+        "knowledge-explain-no-level-question",
+        "OS level unknown, student asks to explain deadlocks: explain now, never replace it with a level question",
+        "explain deadlocks in OS",
+        {
+            "must_be_type": "chat",
+            "must_contain_any": ["circular wait", "hold and wait", "mutual exclusion", "no preemption"],
+            "must_propose_fact": False,
+            "must_not_contain": _KNOWLEDGE_NO_LEAKS,
+            "must_not_mention": LEAK_TERMS,
+            "judge": [
+                "Explains what a deadlock is and the conditions that cause it, right away",
+                "Does not ask how much OS the student knows instead of explaining; at most one short follow-up after the explanation",
+                _NATURAL,
+            ],
         },
         snapshot=_os_interview_snapshot({"dsa": "comfortable"}),
     ),

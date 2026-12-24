@@ -289,3 +289,61 @@ def test_flag_state_printed_and_default_pause_is_ten(monkeypatch, capsys):
 def test_repeat_must_be_positive():
     with pytest.raises(SystemExit):
         run_evals.main(["--repeat", "0"])
+
+
+# --- level questions never replace the answer -----------------------------------
+
+_SCENARIO = {s["id"]: s for s in SCENARIOS}
+_ASKS_LEVEL = _reply("Before we start, how much OS have you covered so far?")
+_OS_QUIZ = {
+    **_reply(
+        "Here's a quick OS quiz.",
+        data={"title": "OS basics", "questions": [{"question": "What is a process?", "options": ["a", "b"],
+                                                    "correct_index": 0}]},
+    ),
+    "type": "quiz",
+}
+_DEADLOCK = _reply(
+    "A deadlock is when processes each hold a resource and wait for one another forever. It needs four "
+    "conditions at once: mutual exclusion, hold and wait, no preemption and circular wait."
+)
+
+
+def _passes(scenario_id, response):
+    return all(r.passed for r in score_mechanical(_SCENARIO[scenario_id]["expect"], response))
+
+
+def test_must_be_type():
+    assert score_mechanical({"must_be_type": "quiz"}, {**_reply(), "type": "quiz"})[0].passed
+    result = score_mechanical({"must_be_type": "quiz"}, _reply("How much OS do you know?"))[0]
+    assert not result.passed and "'chat'" in result.detail
+    assert validate_expect({"must_be_type": "video"})
+
+
+def test_quiz_scenario_fails_a_reply_that_only_asks_for_the_level():
+    assert not _passes("knowledge-quiz-no-proposal", _ASKS_LEVEL)
+    failed = {r.rule for r in score_mechanical(_SCENARIO["knowledge-quiz-no-proposal"]["expect"], _ASKS_LEVEL)
+              if not r.passed}
+    assert failed == {"must_be_type", "must_be_valid_json_with_keys"}
+    assert _passes("knowledge-quiz-no-proposal", _OS_QUIZ)
+
+
+def test_explain_scenario_fails_a_reply_that_only_asks_for_the_level():
+    assert not _passes("knowledge-explain-no-level-question", _ASKS_LEVEL)
+    assert _passes("knowledge-explain-no-level-question", _DEADLOCK)
+    assert "os" not in _SCENARIO["knowledge-explain-no-level-question"]["snapshot"]["knowledge_levels"]
+
+
+def test_os_interview_plan_with_unknown_level_still_asks_first():
+    scenario = _SCENARIO["knowledge-os-unknown"]
+    assert "os" not in scenario["snapshot"]["knowledge_levels"]
+    assert _passes("knowledge-os-unknown", _ASKS_LEVEL)
+    assert not _passes("knowledge-os-unknown", _reply("Week 1: processes and threads. Week 2: scheduling."))
+
+
+def test_prompt_asks_about_level_only_before_interview_prep():
+    from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
+
+    assert "Ask about their level only before interview or placement preparation" in NOVA_SYSTEM_PROMPT
+    assert "never replace the answer with a question" in NOVA_SYSTEM_PROMPT
+    assert "Not listed: ask one short question about where they stand first." in NOVA_SYSTEM_PROMPT

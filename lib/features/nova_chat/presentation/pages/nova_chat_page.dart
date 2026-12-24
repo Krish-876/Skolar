@@ -248,7 +248,9 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
                       // Frosted Input Dock
                       NovaChatInputDock(
                         key: _inputDockKey,
-                        isThinking: chatState.isThinking,
+                        // Busy while clearing too: nothing is sent then.
+                        isThinking:
+                            chatState.isThinking || chatState.isClearing,
                         onSendMessage: (text) => chatNotifier.sendMessage(text),
                         onFocusChanged: (hasFocus) {
                           chatNotifier.setMascotState(

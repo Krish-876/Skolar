@@ -186,9 +186,14 @@ proposal when the name matches no track, the words are not a level, or the
 student's words are not in that message (no guessing, and never inferred from
 year, branch, subjects or scores). Confirming runs
 `nova_confirm_knowledge_level` (service role only), which in one transaction
-upserts `(user_id, track)` unless a level was saved after the proposal was
-made; such a stale proposal is resolved as `rejected` with
-`superseded: true`. `student_knowledge` has no id, so a `knowledge_level`
+upserts `(user_id, track)` unless the saved level is newer than the
+proposal; such a stale proposal is resolved as `rejected` with
+`superseded: true`. "Newer" compares when the statements were made: a level
+that came from confirming an earlier proposal for that track dates from that
+proposal's `created_at` (it is recognised by `resolved_at` = the row's
+`updated_at`), so confirming "never learnt" and then a later "still learning"
+saves "still learning", in either order of confirming. A level changed any
+other way after the proposal was made is kept. `student_knowledge` has no id, so a `knowledge_level`
 proposal never has a `resulting_row_id`.
 
 `career_unit` proposals are the one exception to the supersession model:
@@ -630,6 +635,8 @@ rate limits.
 | `must_be_valid_json_with_keys` | the structured `data` payload is an object with all these keys (`data=None` means the model's JSON failed to parse) |
 | `max_words` | the message is at most this many words |
 | `must_propose_fact` | `true`: a proposed fact was emitted; `false`: none was |
+| `must_propose_kind` | at least one proposed fact has this kind (e.g. `knowledge_level`) |
+| `must_be_type` | the response type is exactly this (`chat`, `quiz`, `plan`, `flashcard`, `practice_problem`) |
 | `judge` | plain-English criteria graded by an LLM (e.g. "gives one concrete next action") |
 
 **Adding a scenario:** append `_s(id, description, message, expect, snapshot=..., history=...)`

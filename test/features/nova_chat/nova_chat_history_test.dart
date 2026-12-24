@@ -252,6 +252,46 @@ void main() {
       },
     );
 
+    test(
+      'nothing is sent or planned while the chat is being cleared',
+      () async {
+        final repo = _FakeRepo()..clearGate = Completer<void>();
+        final n = NovaChatNotifier(repo, currentUserId: () => 'user-a');
+        addTearDown(n.dispose);
+        await _settle();
+        final clearing = n.clearChat();
+        expect(n.state.isClearing, isTrue);
+        final before = n.state.messages.length;
+
+        await n.sendMessage('a question');
+        await n.sendMessage("What's my study plan?");
+        await n.generateStudyPlan(directPrompt: 'plan my day');
+        expect(repo.sendCalls, 0);
+        expect(repo.planCalls, 0);
+        expect(n.state.messages, hasLength(before));
+        expect(n.state.isThinking, isFalse);
+
+        repo.clearGate!.complete();
+        expect(await clearing, isTrue);
+        expect(n.state.isClearing, isFalse);
+        await n.sendMessage('after the clear');
+        expect(repo.sendCalls, 1);
+      },
+    );
+
+    test('an expired session while clearing resets isClearing', () async {
+      final repo = _FakeRepo()
+        ..history = ChatHistoryEntity(messages: [_user('q'), _assistant('a')])
+        ..clearError = Exception('Please sign in again.');
+      final n = NovaChatNotifier(repo, currentUserId: () => 'user-a');
+      addTearDown(n.dispose);
+      await _settle();
+      expect(await n.clearChat(), isFalse);
+      expect(n.state.isClearing, isFalse);
+      expect(n.state.isSignedOut, isTrue);
+      expect(n.state.messages, hasLength(3)); // nothing was deleted
+    });
+
     test('no suggestions call when a saved chat exists', () async {
       final repo = _FakeRepo()
         ..history = ChatHistoryEntity(messages: [_user('q'), _assistant('a')]);
@@ -360,14 +400,20 @@ class _FakeRepo implements INovaChatRepository {
   @override
   Future<void> clearHistory({required String userId}) async {
     clearCalls++;
+    if (clearGate != null) await clearGate!.future;
     if (clearError != null) throw clearError!;
   }
+
+  Completer<void>? clearGate;
+  int sendCalls = 0;
+  int planCalls = 0;
 
   @override
   Future<ChatMessageEntity> sendMessage({
     required String userId,
     required String question,
   }) async {
+    sendCalls++;
     if (sendError != null) throw sendError!;
     if (reply != null) return reply!.future;
     return _assistant('I can help with that.');
@@ -379,6 +425,7 @@ class _FakeRepo implements INovaChatRepository {
     String triggerType = 'full_pass',
     String? question,
   }) async {
+    planCalls++;
     planQuestion = question;
     return planResult;
   }

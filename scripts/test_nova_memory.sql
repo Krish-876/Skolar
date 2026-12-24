@@ -126,6 +126,22 @@ INSERT INTO public.nova_unconfirmed_proposals (id, user_id, turn_id, proposal_ty
     -- p4: A, rejected path
     ('00000000-0000-0000-0001-000000000004', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
      '{"track":"oop","level":"learning"}', 'Object-Oriented Programming: still learning', now());
+-- Two statements about one track, the first ("never learnt") made before the second ("still
+-- learning"). q1/q2: confirmed in order. q3/q4: the later one confirmed first. q5/q6: the student
+-- changes the level another way between the two confirms.
+INSERT INTO public.nova_unconfirmed_proposals (id, user_id, turn_id, proposal_type, payload, proposed_summary, created_at) VALUES
+    ('00000000-0000-0000-0002-000000000001', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
+     '{"track":"aptitude","level":"not_started"}', 'x', now() - interval '2 hours'),
+    ('00000000-0000-0000-0002-000000000002', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
+     '{"track":"aptitude","level":"learning"}', 'x', now() - interval '1 hour'),
+    ('00000000-0000-0000-0002-000000000003', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
+     '{"track":"system_design","level":"not_started"}', 'x', now() - interval '2 hours'),
+    ('00000000-0000-0000-0002-000000000004', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
+     '{"track":"system_design","level":"learning"}', 'x', now() - interval '1 hour'),
+    ('00000000-0000-0000-0002-000000000005', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
+     '{"track":"dsa","level":"not_started"}', 'x', now() - interval '2 hours'),
+    ('00000000-0000-0000-0002-000000000006', 'aaaaaaaa-0000-0000-0000-0000000000aa', gen_random_uuid(), 'knowledge_level',
+     '{"track":"dsa","level":"learning"}', 'x', now() - interval '1 hour');
 INSERT INTO public.student_knowledge (user_id, track, level, updated_at) VALUES
     ('aaaaaaaa-0000-0000-0000-0000000000aa', 'dbms', 'comfortable', now());  -- newer than p2
 
@@ -175,6 +191,32 @@ SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.nova_unconfirmed_proposals
     WHERE id = '00000000-0000-0000-0001-000000000004' AND user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa'
       AND status = 'pending'$$) = 1, 'p4 rejected');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.student_knowledge WHERE track = 'oop'), 'reject wrote no level');
+-- Earlier statement confirmed first, then the later one: the later one is saved, even though the
+-- first confirm (now()) is after the second statement was made.
+SELECT pg_temp.ok(public.nova_confirm_knowledge_level('aaaaaaaa-0000-0000-0000-0000000000aa', '00000000-0000-0000-0002-000000000001') = 'confirmed', 'q1 confirmed');
+SELECT pg_temp.ok(public.nova_confirm_knowledge_level('aaaaaaaa-0000-0000-0000-0000000000aa', '00000000-0000-0000-0002-000000000002') = 'confirmed',
+    'q2, stated after q1, is saved after q1''s confirm');
+SELECT pg_temp.ok((SELECT level FROM public.student_knowledge WHERE user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa' AND track = 'aptitude') = 'learning',
+    'aptitude holds the later statement');
+-- Later statement confirmed first, then the earlier one: the later one is kept.
+SELECT pg_temp.ok(public.nova_confirm_knowledge_level('aaaaaaaa-0000-0000-0000-0000000000aa', '00000000-0000-0000-0002-000000000004') = 'confirmed', 'q4 confirmed');
+SELECT pg_temp.ok(public.nova_confirm_knowledge_level('aaaaaaaa-0000-0000-0000-0000000000aa', '00000000-0000-0000-0002-000000000003') = 'superseded',
+    'q3, stated before q4, is superseded');
+SELECT pg_temp.ok((SELECT level FROM public.student_knowledge WHERE user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa' AND track = 'system_design') = 'learning',
+    'system_design keeps the later statement');
+SELECT pg_temp.ok((SELECT status FROM public.nova_unconfirmed_proposals
+    WHERE id = '00000000-0000-0000-0002-000000000003') = 'rejected', 'q3 resolved as rejected');
+-- Earlier statement confirmed, then the level changed another way, then the later statement:
+-- the other change wins. now() is fixed in this transaction, so the edit is dated after q5's
+-- confirm by moving q5's resolved_at back a minute (as a confirm and a later edit would be).
+SELECT pg_temp.ok(public.nova_confirm_knowledge_level('aaaaaaaa-0000-0000-0000-0000000000aa', '00000000-0000-0000-0002-000000000005') = 'confirmed', 'q5 confirmed');
+UPDATE public.nova_unconfirmed_proposals SET resolved_at = now() - interval '1 minute'
+    WHERE id = '00000000-0000-0000-0002-000000000005';
+UPDATE public.student_knowledge SET level = 'comfortable' WHERE user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa' AND track = 'dsa';
+SELECT pg_temp.ok(public.nova_confirm_knowledge_level('aaaaaaaa-0000-0000-0000-0000000000aa', '00000000-0000-0000-0002-000000000006') = 'superseded',
+    'q6 does not overwrite a level changed another way after it was stated');
+SELECT pg_temp.ok((SELECT level FROM public.student_knowledge WHERE user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa' AND track = 'dsa') = 'comfortable',
+    'dsa keeps the other change');
 -- The backend can delete a student's chat history.
 SELECT pg_temp.ok(pg_temp.affected($$DELETE FROM public.nova_chat_messages
     WHERE user_id = 'bbbbbbbb-0000-0000-0000-0000000000bb'$$) = 2, 'service role deletes B''s history');
@@ -204,7 +246,7 @@ SELECT pg_temp.expect_error($$DELETE FROM public.nova_chat_messages
     WHERE user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa'$$, '42501');
 -- Proposals stay read-only for students, knowledge_level included.
 SELECT pg_temp.ok((SELECT count(*) FROM public.nova_unconfirmed_proposals
-    WHERE proposal_type = 'knowledge_level') = 3, 'A sees own knowledge_level proposals only');
+    WHERE proposal_type = 'knowledge_level') = 9, 'A sees own knowledge_level proposals only');
 SELECT pg_temp.ok(pg_temp.no_effect($$UPDATE public.nova_unconfirmed_proposals SET status = 'pending', resolved_at = NULL
     WHERE id = '00000000-0000-0000-0001-000000000004'$$), 'A cannot update proposals');
 SELECT pg_temp.ok(pg_temp.no_effect($$DELETE FROM public.nova_unconfirmed_proposals

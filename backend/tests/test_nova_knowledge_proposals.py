@@ -47,7 +47,12 @@ def _confirm_rpc(db: FakeDB, params: dict) -> str:
     saved = True
     if existing is None:
         db.rows(K).append({"user_id": prop["user_id"], "track": track, "level": level, "updated_at": now})
-    elif existing["updated_at"] <= prop["created_at"]:
+    elif existing["updated_at"] <= prop["created_at"] or any(
+        r["user_id"] == prop["user_id"] and r["proposal_type"] == "knowledge_level"
+        and r["status"] == "confirmed" and r["payload"]["track"] == track
+        and r["resolved_at"] == existing["updated_at"] and r["created_at"] < prop["created_at"]
+        for r in db.rows(P)
+    ):
         existing.update(level=level, updated_at=now)
     else:
         saved = False
@@ -196,6 +201,27 @@ def test_stale_proposal_never_overwrites_a_newer_level(db):
     assert (res.status, res.superseded) == ("rejected", True)
     assert db.rows(K)[0]["level"] == "comfortable"
     assert next(r for r in db.rows(P) if r["id"] == old.id)["status"] == "rejected"
+
+
+def test_a_later_statement_wins_when_confirmed_after_an_earlier_one(db):
+    [a] = stage(db, [level_fact()])  # "never learnt"
+    [b] = stage(db, [level_fact(level="still learning", words="still learning OS")],
+                question="I'm still learning OS", turn="turn-2")
+    assert ps.confirm_proposal(db, USER, a.id).status == "confirmed"
+    res = ps.confirm_proposal(db, USER, b.id)  # A's confirm is later than B was made
+    assert (res.status, res.superseded) == ("confirmed", False)
+    assert db.rows(K)[0]["level"] == "learning"
+
+
+def test_a_change_made_another_way_after_the_statement_still_wins(db):
+    [a] = stage(db, [level_fact()])
+    [b] = stage(db, [level_fact(level="still learning", words="still learning OS")],
+                question="I'm still learning OS", turn="turn-2")
+    assert ps.confirm_proposal(db, USER, a.id).status == "confirmed"
+    db.rows(K)[0].update(level="comfortable", updated_at=db.tick())  # the student edits it in the app
+    res = ps.confirm_proposal(db, USER, b.id)
+    assert (res.status, res.superseded) == ("rejected", True)
+    assert db.rows(K)[0]["level"] == "comfortable"
 
 
 def test_reject_changes_nothing(db):

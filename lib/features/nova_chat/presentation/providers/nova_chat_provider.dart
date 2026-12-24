@@ -130,6 +130,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     state = state.copyWith(
       isSignedOut: true,
       isThinking: false,
+      isClearing: false,
       errorMessage: 'Please sign in again.',
       suggestions: const [],
     );
@@ -172,6 +173,9 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   Future<void> sendMessage(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    // A message sent while the chat is being cleared would be lost or
+    // saved into the history that is being deleted.
+    if (state.isClearing) return;
     final userId = _signedInUserIdOrSetState();
     if (userId == null) return;
 
@@ -266,6 +270,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   }
 
   Future<void> generateStudyPlan({String? directPrompt, int? epoch}) async {
+    if (state.isClearing) return;
     final userId = _signedInUserIdOrSetState();
     if (userId == null) return;
     final startEpoch = epoch ?? _chatEpoch;

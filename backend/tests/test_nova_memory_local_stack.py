@@ -226,6 +226,57 @@ def test_an_older_proposal_does_not_overwrite_a_newer_level(stack):
     assert row["status"] == "rejected" and row["resolved_at"]
 
 
+def _two_statements(s, user, area, short):
+    """'never learnt' then 'still learning' about one area, made in two chat turns (in that order)."""
+    [first] = _chat(s, user, f"I never learnt {short}",
+                    _level_reply(track=area, words=f"never learnt {short}"))["pending_proposals"]
+    [second] = _chat(s, user, f"I'm still learning {short}",
+                     _level_reply(track=area, level="still learning", words=f"still learning {short}"))[
+        "pending_proposals"]
+    return first, second
+
+
+def _confirm(s, user, proposal) -> dict:
+    r = s["c"].post(f"/proposals/{user['id']}/{proposal['id']}/confirm", headers=user["h"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _level(svc, user_id, track):
+    return svc.table("student_knowledge").select("level").eq("user_id", user_id).eq("track", track).execute().data
+
+
+def test_a_later_statement_is_saved_after_an_earlier_one_is_confirmed(stack):
+    s, a, svc = stack, stack["a"], stack["svc"]
+    first, second = _two_statements(s, a, "operating systems", "OS")
+    assert _confirm(s, a, first)["status"] == "confirmed"  # this confirm is after `second` was made
+    res = _confirm(s, a, second)
+    assert (res["status"], res["superseded"]) == ("confirmed", False)
+    assert _level(svc, a["id"], "os") == [{"level": "learning"}]
+
+
+def test_an_earlier_statement_confirmed_last_keeps_the_later_one(stack):
+    s, a, svc = stack, stack["a"], stack["svc"]
+    first, second = _two_statements(s, a, "computer networks", "CN")
+    assert _confirm(s, a, second)["status"] == "confirmed"
+    res = _confirm(s, a, first)
+    assert (res["status"], res["superseded"]) == ("rejected", True)
+    assert _level(svc, a["id"], "cn") == [{"level": "learning"}]
+
+
+def test_a_level_changed_another_way_after_the_statement_wins(stack):
+    s, a, svc = stack, stack["a"], stack["svc"]
+    first, second = _two_statements(s, a, "DBMS", "DBMS")
+    assert _confirm(s, a, first)["status"] == "confirmed"
+    # The student changes it in the app (their own client, RLS applies).
+    changed = a["db"].table("student_knowledge").update({"level": "comfortable"}).eq("user_id", a["id"]).eq(
+        "track", "dbms").execute().data
+    assert len(changed) == 1
+    res = _confirm(s, a, second)
+    assert (res["status"], res["superseded"]) == ("rejected", True)
+    assert _level(svc, a["id"], "dbms") == [{"level": "comfortable"}]
+
+
 def test_students_cannot_call_the_confirm_function(stack):
     s, a, b, svc = stack, stack["a"], stack["b"], stack["svc"]
     [p] = _chat(s, b, "I never learnt OS", _level_reply())["pending_proposals"]

@@ -12,9 +12,12 @@
 --     when confirmed.
 --
 -- nova_confirm_knowledge_level(user, proposal) does the confirm in one transaction: it locks the
--- pending proposal, upserts the level unless the student's row was saved after the proposal was
--- made, and resolves the proposal: 'confirmed' when saved, 'rejected' when a newer level was kept
--- (returns 'superseded'), 'not_found' when there is no such pending proposal of this student.
+-- pending proposal, upserts the level unless the current level is newer than this statement, and
+-- resolves the proposal: 'confirmed' when saved, 'rejected' when a newer level was kept (returns
+-- 'superseded'), 'not_found' when there is no such pending proposal of this student.
+-- "Newer" compares when the statements were made: a level that came from confirming an earlier
+-- proposal (same student and track, its resolved_at equal to the row's updated_at) dates from that
+-- proposal's created_at, not from its confirm. A level changed any other way dates from updated_at.
 -- Only the backend (service role) may call it.
 
 -- 1. proposal_type: add knowledge_level. The original CHECK was declared inline (default name
@@ -102,13 +105,25 @@ BEGIN
         RETURN 'not_found';
     END IF;
 
-    -- A level saved after this proposal was made (by the student, or by confirming a later
-    -- proposal) is newer than what this proposal says, so it is kept.
+    -- Kept when the current level is newer than this statement: changed after this proposal was
+    -- made, unless that change was confirming a proposal stated before this one. A confirm sets
+    -- resolved_at and updated_at to now() in one transaction, so they are equal exactly when the
+    -- row still holds that confirm's level.
     INSERT INTO public.student_knowledge AS sk (user_id, track, level)
     VALUES (p_user_id, v_proposal.payload->>'track', v_proposal.payload->>'level')
     ON CONFLICT (user_id, track) DO UPDATE
         SET level = EXCLUDED.level
         WHERE sk.updated_at <= v_proposal.created_at
+           OR EXISTS (
+                SELECT 1
+                FROM public.nova_unconfirmed_proposals AS earlier
+                WHERE earlier.user_id = p_user_id
+                  AND earlier.proposal_type = 'knowledge_level'
+                  AND earlier.status = 'confirmed'
+                  AND earlier.payload->>'track' = v_proposal.payload->>'track'
+                  AND earlier.resolved_at = sk.updated_at
+                  AND earlier.created_at < v_proposal.created_at
+           )
     RETURNING true INTO v_saved;
 
     UPDATE public.nova_unconfirmed_proposals
