@@ -6,6 +6,8 @@ import 'package:intl/intl.dart';
 import 'package:Skolar/core/errors/either.dart';
 import 'package:Skolar/core/errors/failures.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
+    show ChunkyButton;
 
 import '../../domain/entities/upcoming_event.dart';
 import '../../domain/repositories/study_setup_repository.dart';
@@ -313,25 +315,43 @@ class _GateSheetState extends ConsumerState<GateSheet> {
                   style: text.copyWith(color: AppTheme.wishlist),
                 ),
               ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
-              onPressed: _saving ? null : _save,
-              child: const Text('Save'),
+            ChunkyButton(
+              label: 'Save',
+              enabled: !_saving,
+              onTap: _saving ? null : _save,
             ),
             if (editing) ...[
-              const SizedBox(height: AppTheme.sm),
-              OutlinedButton(
-                onPressed: _saving
+              const SizedBox(height: AppTheme.md),
+              ChunkyButton(
+                label: 'Mark done',
+                icon: Icons.check_rounded,
+                enabled: !_saving,
+                color: AppTheme.surface,
+                border: Border.all(
+                  color: AppTheme.onboardingButtonBorder,
+                  width: 2,
+                ),
+                shadow: AppTheme.chunkyButtonShadowOutline,
+                textColor: AppTheme.onSecondary,
+                fontWeight: FontWeight.w600,
+                onTap: _saving
                     ? null
                     : () => _run((r) => r.markGateDone(widget.gate!.id!)),
-                child: const Text('Mark done'),
               ),
-              TextButton(
-                onPressed: _saving ? null : _delete,
-                child: const Text(
-                  'Delete',
-                  style: TextStyle(color: AppTheme.wishlist),
+              const SizedBox(height: AppTheme.md),
+              ChunkyButton(
+                label: 'Delete',
+                icon: Icons.delete_outline_rounded,
+                enabled: !_saving,
+                color: AppTheme.surface,
+                border: Border.all(
+                  color: AppTheme.wishlist.withValues(alpha: 0.6),
+                  width: 2,
                 ),
+                shadow: AppTheme.chunkyButtonShadowOutline,
+                textColor: AppTheme.wishlist,
+                fontWeight: FontWeight.w600,
+                onTap: _saving ? null : _delete,
               ),
             ],
           ],

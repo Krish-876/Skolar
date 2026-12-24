@@ -95,6 +95,9 @@ class AppRoutes {
   static const String studyHours = '/study-hours';
   static const String supportUs = '/support-us';
 
+  /// Full-screen streak animation, opened after the first task of the day.
+  static const String streak = '/streak';
+
   /// Debug-only (registered only when kDebugMode is true).
   static const String animationPlayground = '/dev/animation-playground';
 
@@ -229,6 +232,10 @@ final goRouterProvider = GoRouter(
           taskId: extra is FocusTaskArgs ? extra.taskId : null,
         );
       },
+    ),
+    GoRoute(
+      path: AppRoutes.streak,
+      builder: (_, _) => const StreakAnimationPage(),
     ),
     GoRoute(path: AppRoutes.mathGame, builder: (_, _) => const MathGamePage()),
     GoRoute(

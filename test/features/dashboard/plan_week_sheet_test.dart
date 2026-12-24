@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
@@ -344,11 +345,12 @@ void main() {
     await tester.pump();
     // The button is now busy and cannot be tapped again.
     expect(find.text('Use this plan'), findsNothing);
-    final filled = tester.widget<FilledButton>(
-      _inSheet(find.byType(FilledButton)),
+    final busy = tester.widget<ChunkyButton>(
+      _inSheet(find.byType(ChunkyButton)),
     );
-    expect(filled.onPressed, isNull);
-    await tester.tap(_inSheet(find.byType(FilledButton)), warnIfMissed: false);
+    expect(busy.label, 'Saving…');
+    expect(busy.onTap, isNull);
+    await tester.tap(_inSheet(find.byType(ChunkyButton)), warnIfMissed: false);
     w.repo.gate!.complete();
     await tester.pumpAndSettle();
     expect(w.repo.calls.where((c) => !c.dryRun), hasLength(1));

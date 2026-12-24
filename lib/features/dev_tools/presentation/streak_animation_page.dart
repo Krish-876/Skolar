@@ -14,9 +14,10 @@ import 'package:Skolar/core/widgets/app_loader.dart';
 
 const String kFireStreakAsset = 'assets/animations/fire_streak.riv';
 
-/// Developer-only streak screen: plays fire_streak.riv and, once the state
-/// machine settles into its loop state, counts the streak up from 0 and
-/// fades in "day streak" underneath. Debug builds only (see the router).
+/// Streak screen: plays fire_streak.riv and, once the state machine settles
+/// into its loop state, counts the streak up from 0 and fades in "day streak"
+/// underneath. Opened after the first task of the day ([AppRoutes.streak]),
+/// and from the debug animation playground.
 ///
 /// The streak is the student's current one, from [progressStatsProvider]:
 /// the same value the dashboard shows. The count waits for it to load.
@@ -205,7 +206,9 @@ class _StreakAnimationPageState extends ConsumerState<StreakAnimationPage> {
                                   offset: Offset(0, 4),
                                 ),
                               ],
-                              onTap: () => context.go(AppRoutes.dashboard),
+                              onTap: () => context.canPop()
+                                  ? context.pop()
+                                  : context.go(AppRoutes.dashboard),
                             ),
                           ),
                         ),
@@ -221,7 +224,8 @@ class _StreakAnimationPageState extends ConsumerState<StreakAnimationPage> {
 
 /// [StreakCounter] for the student's current streak, from
 /// [progressStatsProvider]: the same value the dashboard shows. Stays hidden
-/// until the streak has loaded, so it never counts to a stand-in number. If it
+/// until the streak has loaded (or reloaded, right after a task completes), so
+/// it never counts to a stand-in or out-of-date number. If it
 /// can't be loaded, says so instead. [onDone] runs once the label (or that
 /// message) is showing.
 class CurrentStreakCounter extends ConsumerWidget {
@@ -242,7 +246,7 @@ class CurrentStreakCounter extends ConsumerWidget {
     }
     return StreakCounter(
       streak: stats.valueOrNull?.currentStreak ?? 0,
-      revealed: revealed && stats.hasValue,
+      revealed: revealed && stats.hasValue && !stats.isLoading,
       onLabelShown: onDone,
     );
   }

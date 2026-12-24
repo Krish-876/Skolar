@@ -9,6 +9,8 @@ import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
 import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
+import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
+    show ChunkyButton;
 import 'package:Skolar/features/placement/domain/placement.dart'
     show placementTrackName;
 
@@ -482,13 +484,18 @@ class _LinkButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: TextButton.icon(
-        style: TextButton.styleFrom(foregroundColor: AppTheme.accentPurple),
-        icon: Icon(icon, size: 18),
-        label: Text(label),
-        onPressed: () {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: ChunkyButton(
+        label: label,
+        icon: icon,
+        height: 44,
+        color: AppTheme.surface,
+        border: Border.all(color: AppTheme.onboardingButtonBorder, width: 2),
+        shadow: AppTheme.chunkyButtonShadowOutline,
+        textColor: AppTheme.onSecondary,
+        fontWeight: FontWeight.w600,
+        onTap: () {
           final router = GoRouter.of(context);
           Navigator.of(context).pop();
           router.push(route);
@@ -823,22 +830,10 @@ class _Primary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      child: FilledButton(
-        style: FilledButton.styleFrom(
-          backgroundColor: AppTheme.primary,
-          foregroundColor: AppTheme.onPrimary,
-          minimumSize: const Size.fromHeight(48),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-          ),
-        ),
-        onPressed: busy ? null : onPressed,
-        child: busy
-            ? const AppLoader(size: 20)
-            : Text(label, textAlign: TextAlign.center),
-      ),
+    return ChunkyButton(
+      label: busy ? 'Saving…' : label,
+      enabled: !busy,
+      onTap: busy ? null : onPressed,
     );
   }
 }

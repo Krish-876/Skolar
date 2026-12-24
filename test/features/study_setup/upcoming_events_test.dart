@@ -103,7 +103,7 @@ void _expectNoInvitation() {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('the dashboard tile fits three ruled events', (tester) async {
+  testWidgets('the dashboard tile fits two ruled events', (tester) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -137,10 +137,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('DSA'), findsOneWidget);
-    expect(find.text('DBMS'), findsOneWidget);
+    expect(find.text('Operating Systems'), findsOneWidget);
+    expect(find.text('DBMS'), findsNothing);
     expect(find.text('Maths'), findsNothing);
     // Between events only, none under the heading.
-    expect(find.byType(Divider), findsNWidgets(2));
+    expect(find.byType(Divider), findsNWidgets(1));
     expect(tester.takeException(), isNull);
   });
 
