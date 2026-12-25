@@ -1,11 +1,17 @@
 import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/cg_pull_card.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_focus_tile.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_header.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/placement/data/placement_forecast_datasource.dart';
 import 'package:Skolar/features/placement/domain/placement_forecast.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
+import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart'
+    show PlacementAlertShown, placementAlertShownProvider;
 import 'package:Skolar/features/study_setup/presentation/widgets/upcoming_events_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +36,30 @@ class _Forecast implements PlacementForecastDataSource {
         placementHoursPerWeek: null,
         hoursPerWeekNeeded: null,
       );
+}
+
+Future<void> _pumpHome(WidgetTester tester, Size size) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+        dashboardDataSourceProvider.overrideWithValue(
+          DashboardDummyDataSource(),
+        ),
+        placementForecastDataSourceProvider.overrideWithValue(_Forecast()),
+        // These tests drag Home; the pop-up has its own tests.
+        placementAlertShownProvider.overrideWithValue(
+          PlacementAlertShown()..value = true,
+        ),
+        signedInUserIdProvider.overrideWith(_User.new),
+      ],
+      child: const MaterialApp(home: DashboardPage()),
+    ),
+  );
+  await _settle(tester);
 }
 
 Future<void> _settle(WidgetTester tester, {int ticks = 20}) async {
@@ -68,6 +98,10 @@ void main() {
             DashboardDummyDataSource(),
           ),
           placementForecastDataSourceProvider.overrideWithValue(_Forecast()),
+          // These tests drag Home; the pop-up has its own tests.
+          placementAlertShownProvider.overrideWithValue(
+            PlacementAlertShown()..value = true,
+          ),
           signedInUserIdProvider.overrideWith(_User.new),
         ],
         child: const MaterialApp(home: DashboardPage()),
@@ -76,11 +110,11 @@ void main() {
     await _settle(tester);
 
     expect(find.textContaining('Halo'), findsOneWidget);
-    // The Placement check sits at the top of Home, above the progress card.
+    // The Placement check sits below the CG pull card.
     expect(find.text('Placement check'), findsOneWidget);
     expect(
       tester.getTopLeft(find.text('Placement check')).dy,
-      lessThan(tester.getTopLeft(find.byType(ClosedProgressCard)).dy),
+      greaterThan(tester.getBottomLeft(find.byType(CgPullCard)).dy),
     );
     expect(find.text('days'), findsWidgets);
     expect(find.text('Weekly analysis'), findsOneWidget);
@@ -171,6 +205,80 @@ void main() {
     expect(find.text('Lab report'), findsNothing);
     expect(find.text('Task deleted'), findsNothing);
   });
+
+  testWidgets('Home order: header, progress ring and Upcoming events, CG '
+      'pull card, Placement check, focus tile, Weekly analysis; no Placement '
+      'alert card', (tester) async {
+    await _pumpHome(tester, const Size(400, 2400));
+    final header = tester.getRect(find.byType(DashboardHeader));
+    final ring = tester.getRect(find.byType(ClosedProgressCard));
+    final events = tester.getRect(find.byType(UpcomingEventsTile));
+    final cg = tester.getRect(find.byType(CgPullCard));
+    final check = tester.getRect(find.byKey(const Key('placement-check-card')));
+    final focus = tester.getRect(find.byType(DashboardFocusTile));
+    final weekly = tester.getRect(find.byType(WeeklyAnalysisCard));
+
+    expect(header.bottom, lessThanOrEqualTo(ring.top));
+    expect(ring.top, moreOrLessEquals(events.top));
+    expect(ring.bottom, lessThan(cg.top));
+    expect(cg.bottom, lessThan(check.top));
+    expect(check.bottom, lessThan(focus.top));
+    expect(focus.bottom, lessThan(weekly.top));
+    // Its message is the pop-up shown when the app opens.
+    expect(find.byKey(const Key('placement-alert-card')), findsNothing);
+  });
+
+  for (final scrolled in [0.0, 120.0]) {
+    testWidgets('the progress ring opens from where the closed card now is '
+        '(page scrolled $scrolled)', (tester) async {
+      await _pumpHome(tester, const Size(400, 800));
+      final page = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      page.jumpTo(scrolled);
+      await tester.pump();
+      final card = find.byType(ClosedProgressCard);
+      final closed = tester.getRect(card);
+
+      // Halfway through a drag the open card is the closed card's rect
+      // moved part of the way to the full screen, by the same fraction on
+      // every side: so it started exactly on the closed card.
+      final gesture = await tester.startGesture(tester.getCenter(card));
+      for (var i = 0; i < 3; i++) {
+        await gesture.moveBy(const Offset(0, -15));
+        await tester.pump();
+      }
+      final surface = find
+          .descendant(
+            of: find.byType(ExpandableProgressCard),
+            matching: find.byType(Offstage),
+          )
+          .first;
+      expect(tester.widget<Offstage>(surface).offstage, isFalse);
+      final open = tester.getRect(surface);
+      const screen = Rect.fromLTWH(0, 0, 400, 800);
+      final t = (open.left - closed.left) / (screen.left - closed.left);
+      expect(t, greaterThan(0.01));
+      expect(t, lessThan(0.99));
+      final expected = Rect.lerp(closed, screen, t)!;
+      expect(open.top, moreOrLessEquals(expected.top, epsilon: 1));
+      expect(open.right, moreOrLessEquals(expected.right, epsilon: 1));
+      expect(open.bottom, moreOrLessEquals(expected.bottom, epsilon: 1));
+
+      // Let go past halfway and it opens fully; back closes it onto the card.
+      for (var i = 0; i < 20; i++) {
+        await gesture.moveBy(const Offset(0, -20));
+        await tester.pump();
+      }
+      await gesture.up();
+      await _settle(tester, ticks: 10);
+      expect(tester.getRect(surface), screen);
+      await tester.binding.handlePopRoute();
+      await _settle(tester, ticks: 10);
+      expect(tester.widget<Offstage>(surface).offstage, isTrue);
+      expect(tester.getRect(card), closed);
+    });
+  }
 
   testWidgets('the closed card scrolls in step with the page', (tester) async {
     tester.view.physicalSize = const Size(400, 700);

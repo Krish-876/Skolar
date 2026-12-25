@@ -1,0 +1,507 @@
+{
+  "behind_weeks": {
+    "dsa": 0
+  },
+  "changes": {
+    "added": [
+      "06e45e4d-46cc-5c46-af16-fe695fcb18cc",
+      "0a4f2bf8-1bbf-5701-b03a-72cbd72f497c",
+      "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+      "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+      "251faaee-2645-543b-8fd9-a914a7492bd7",
+      "25775203-029f-5ad9-abee-107e72e088e1",
+      "43dc894c-7e87-5437-823f-ac19170144ad",
+      "51c764d7-068f-57bf-95c5-ab94088e16fe",
+      "55000fef-17af-5014-ab39-6371186f7a1b",
+      "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+      "668da9e5-68d1-5c79-a7e6-47b67b7db356",
+      "79e0bad5-e78a-53ac-96cb-c819f5146660",
+      "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+      "a6b95b31-313f-51f2-8b04-38eac75e0338",
+      "b1648789-81d0-5dbb-b933-69e37e8754b7",
+      "baab52c2-4772-5b2f-9792-59b1dee33ede",
+      "c870802d-5167-5b9d-976c-d71aa7af6728",
+      "cd4d1828-e390-504d-a55a-a0d370f45d3d",
+      "d402d466-395b-5b8e-a764-39a42d860d68",
+      "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+      "d55735d2-d9f5-5471-8709-0c7795d1bc5d",
+      "e46e0883-4ee0-5585-8cb8-d41983744f40"
+    ],
+    "dropped": [],
+    "missed": [],
+    "moved": [],
+    "skipped": [],
+    "unchanged": 0,
+    "updated": []
+  },
+  "days": {
+    "2026-12-22": [
+      {
+        "day": "2026-12-22",
+        "fixed": false,
+        "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+        "minutes": 30,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001002",
+        "subject": "Data Structures and Algorithms",
+        "title": "Confirm Arrays: walking through and changing in place: Best Time to Buy and Sell Stock"
+      },
+      {
+        "day": "2026-12-22",
+        "fixed": false,
+        "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+        "minutes": 50,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001003",
+        "subject": "Data Structures and Algorithms",
+        "title": "Strings: common techniques"
+      },
+      {
+        "day": "2026-12-22",
+        "fixed": false,
+        "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+        "minutes": 40,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001003",
+        "subject": "Data Structures and Algorithms",
+        "title": "Strings: common techniques"
+      }
+    ],
+    "2026-12-23": [
+      {
+        "day": "2026-12-23",
+        "fixed": false,
+        "id": "43dc894c-7e87-5437-823f-ac19170144ad",
+        "minutes": 30,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001003",
+        "subject": "Data Structures and Algorithms",
+        "title": "Strings: common techniques"
+      },
+      {
+        "day": "2026-12-23",
+        "fixed": false,
+        "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+        "minutes": 45,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001005",
+        "subject": "Data Structures and Algorithms",
+        "title": "Confirm Recursion: Pow(x, n)"
+      },
+      {
+        "day": "2026-12-23",
+        "fixed": false,
+        "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+        "minutes": 45,
+        "reason": "Unlocks Two pointers",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001006",
+        "subject": "Data Structures and Algorithms",
+        "title": "Sorting algorithms (merge sort, quick sort)"
+      }
+    ],
+    "2026-12-24": [
+      {
+        "day": "2026-12-24",
+        "fixed": false,
+        "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+        "minutes": 50,
+        "reason": "Unlocks Two pointers",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001006",
+        "subject": "Data Structures and Algorithms",
+        "title": "Sorting algorithms (merge sort, quick sort)"
+      },
+      {
+        "day": "2026-12-24",
+        "fixed": false,
+        "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
+        "minutes": 55,
+        "reason": "Unlocks Two pointers",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001006",
+        "subject": "Data Structures and Algorithms",
+        "title": "Sorting algorithms (merge sort, quick sort)"
+      },
+      {
+        "day": "2026-12-24",
+        "fixed": false,
+        "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
+        "minutes": 15,
+        "reason": "Unlocks Binary search trees",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001007",
+        "subject": "Data Structures and Algorithms",
+        "title": "Binary search"
+      }
+    ],
+    "2026-12-25": [
+      {
+        "day": "2026-12-25",
+        "fixed": false,
+        "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+        "minutes": 50,
+        "reason": "Unlocks Binary search trees",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001007",
+        "subject": "Data Structures and Algorithms",
+        "title": "Binary search"
+      },
+      {
+        "day": "2026-12-25",
+        "fixed": false,
+        "id": "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+        "minutes": 45,
+        "reason": "Unlocks Binary search trees",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001007",
+        "subject": "Data Structures and Algorithms",
+        "title": "Binary search"
+      },
+      {
+        "day": "2026-12-25",
+        "fixed": false,
+        "id": "25775203-029f-5ad9-abee-107e72e088e1",
+        "minutes": 25,
+        "reason": "Unlocks Binary search trees",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001007",
+        "subject": "Data Structures and Algorithms",
+        "title": "Binary search"
+      }
+    ],
+    "2026-12-26": [
+      {
+        "day": "2026-12-26",
+        "fixed": false,
+        "id": "baab52c2-4772-5b2f-9792-59b1dee33ede",
+        "minutes": 30,
+        "reason": "Unlocks Binary search trees",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001007",
+        "subject": "Data Structures and Algorithms",
+        "title": "Binary search"
+      },
+      {
+        "day": "2026-12-26",
+        "fixed": false,
+        "id": "cd4d1828-e390-504d-a55a-a0d370f45d3d",
+        "minutes": 50,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001008",
+        "subject": "Data Structures and Algorithms",
+        "title": "Linked lists"
+      },
+      {
+        "day": "2026-12-26",
+        "fixed": false,
+        "id": "c870802d-5167-5b9d-976c-d71aa7af6728",
+        "minutes": 40,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001008",
+        "subject": "Data Structures and Algorithms",
+        "title": "Linked lists"
+      }
+    ],
+    "2026-12-27": [
+      {
+        "day": "2026-12-27",
+        "fixed": false,
+        "id": "668da9e5-68d1-5c79-a7e6-47b67b7db356",
+        "minutes": 50,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001008",
+        "subject": "Data Structures and Algorithms",
+        "title": "Linked lists"
+      },
+      {
+        "day": "2026-12-27",
+        "fixed": false,
+        "id": "06e45e4d-46cc-5c46-af16-fe695fcb18cc",
+        "minutes": 40,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001008",
+        "subject": "Data Structures and Algorithms",
+        "title": "Linked lists"
+      },
+      {
+        "day": "2026-12-27",
+        "fixed": false,
+        "id": "0a4f2bf8-1bbf-5701-b03a-72cbd72f497c",
+        "minutes": 30,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001009",
+        "subject": "Data Structures and Algorithms",
+        "title": "Confirm Stacks and queues: Evaluate Reverse Polish Notation"
+      }
+    ],
+    "2026-12-28": [
+      {
+        "day": "2026-12-28",
+        "fixed": false,
+        "id": "251faaee-2645-543b-8fd9-a914a7492bd7",
+        "minutes": 15,
+        "reason": "No set date: steady progress",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001009",
+        "subject": "Data Structures and Algorithms",
+        "title": "Confirm Stacks and queues: Evaluate Reverse Polish Notation"
+      },
+      {
+        "day": "2026-12-28",
+        "fixed": false,
+        "id": "79e0bad5-e78a-53ac-96cb-c819f5146660",
+        "minutes": 50,
+        "reason": "Unlocks Shortest paths (Dijkstra)",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001012",
+        "subject": "Data Structures and Algorithms",
+        "title": "Heaps and priority queues"
+      },
+      {
+        "day": "2026-12-28",
+        "fixed": false,
+        "id": "d402d466-395b-5b8e-a764-39a42d860d68",
+        "minutes": 30,
+        "reason": "Unlocks Shortest paths (Dijkstra)",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001012",
+        "subject": "Data Structures and Algorithms",
+        "title": "Heaps and priority queues"
+      },
+      {
+        "day": "2026-12-28",
+        "fixed": false,
+        "id": "d55735d2-d9f5-5471-8709-0c7795d1bc5d",
+        "minutes": 25,
+        "reason": "Unlocks Shortest paths (Dijkstra)",
+        "source": "nova",
+        "study_topic_id": "b0d5a000-0000-4000-8000-000000001012",
+        "subject": "Data Structures and Algorithms",
+        "title": "Heaps and priority queues"
+      }
+    ]
+  },
+  "dry_run": true,
+  "exams_without_topics": [],
+  "knowledge_gaps": [
+    {
+      "foundation_minutes": 2940,
+      "foundation_minutes_complete": true,
+      "held_topics": [
+        {
+          "has_kept_task": false,
+          "id": "b0d5a000-0000-4000-8000-000000001026",
+          "name": "Hard problems: arrays and strings",
+          "reason": "foundations_not_done"
+        },
+        {
+          "has_kept_task": false,
+          "id": "b0d5a000-0000-4000-8000-000000001027",
+          "name": "Hard problems: lists, trees, heaps and graphs",
+          "reason": "foundations_not_done"
+        },
+        {
+          "has_kept_task": false,
+          "id": "b0d5a000-0000-4000-8000-000000001028",
+          "name": "Timed contests",
+          "reason": "foundations_not_done"
+        },
+        {
+          "has_kept_task": false,
+          "held_prerequisites": [
+            "b0d5a000-0000-4000-8000-000000001028"
+          ],
+          "id": "b0d5a000-0000-4000-8000-000000001029",
+          "name": "Mock interviews: solving aloud",
+          "reason": "prerequisite_held"
+        },
+        {
+          "has_kept_task": false,
+          "id": "b0d5a000-0000-4000-8000-000000002004",
+          "name": "Hard problems: dynamic programming",
+          "reason": "foundations_not_done"
+        },
+        {
+          "has_kept_task": false,
+          "held_prerequisites": [
+            "b0d5a000-0000-4000-8000-000000001028"
+          ],
+          "id": "b0d5a000-0000-4000-8000-000000002005",
+          "name": "More timed contests",
+          "reason": "prerequisite_held"
+        }
+      ],
+      "level": "level_check",
+      "missing_foundations": [
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001022",
+          "in_plan": true,
+          "minutes": 240,
+          "name": "Backtracking",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001011",
+          "in_plan": true,
+          "minutes": 165,
+          "name": "Binary search trees",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001017",
+          "in_plan": true,
+          "minutes": 180,
+          "name": "Binary search, harder uses",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001024",
+          "in_plan": true,
+          "minutes": 240,
+          "name": "Dynamic programming 2: grids and two strings",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001025",
+          "in_plan": true,
+          "minutes": 240,
+          "name": "Graphs 2: topological sort and union-find",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001013",
+          "in_plan": true,
+          "minutes": 210,
+          "name": "Graphs: storing them, BFS and DFS",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001020",
+          "in_plan": true,
+          "minutes": 165,
+          "name": "Greedy",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001012",
+          "in_plan": true,
+          "minutes": 165,
+          "name": "Heaps and priority queues",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001019",
+          "in_plan": true,
+          "minutes": 165,
+          "name": "Intervals and sorting by a key",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001008",
+          "in_plan": true,
+          "minutes": 180,
+          "name": "Linked lists",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001018",
+          "in_plan": true,
+          "minutes": 165,
+          "name": "Monotonic stack",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001016",
+          "in_plan": true,
+          "minutes": 150,
+          "name": "Prefix sums",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001015",
+          "in_plan": true,
+          "minutes": 210,
+          "name": "Sliding window",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001003",
+          "in_plan": true,
+          "minutes": 120,
+          "name": "Strings: common techniques",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001021",
+          "in_plan": true,
+          "minutes": 180,
+          "name": "Trees: harder recursion",
+          "status": "todo"
+        },
+        {
+          "id": "b0d5a000-0000-4000-8000-000000001014",
+          "in_plan": true,
+          "minutes": 165,
+          "name": "Two pointers",
+          "status": "todo"
+        }
+      ],
+      "track": "dsa",
+      "track_name": "DSA"
+    }
+  ],
+  "level_check": {
+    "confirming": [
+      {
+        "id": "b0d5a000-0000-4000-8000-000000001002",
+        "problem": "Best Time to Buy and Sell Stock",
+        "problem_id": "b0d5a000-0000-4000-8000-000010020005"
+      },
+      {
+        "id": "b0d5a000-0000-4000-8000-000000001005",
+        "problem": "Pow(x, n)",
+        "problem_id": "b0d5a000-0000-4000-8000-000010050005"
+      },
+      {
+        "id": "b0d5a000-0000-4000-8000-000000001009",
+        "problem": "Evaluate Reverse Polish Notation",
+        "problem_id": "b0d5a000-0000-4000-8000-000010090006"
+      }
+    ],
+    "known_left_out": [
+      "b0d5a000-0000-4000-8000-000000001001",
+      "b0d5a000-0000-4000-8000-000000001004",
+      "b0d5a000-0000-4000-8000-000000001010"
+    ],
+    "language": "python",
+    "not_for_language_left_out": [],
+    "stated_level_not_used": [
+      "dsa",
+      "programming"
+    ]
+  },
+  "minutes_short": 0,
+  "options": [],
+  "saved": false,
+  "status": "on_track",
+  "today": "2026-12-22",
+  "until": "2026-12-28",
+  "warnings": [
+    {
+      "code": "held_topics_not_counted",
+      "count": 6
+    }
+  ],
+  "why_log_id": null
+}

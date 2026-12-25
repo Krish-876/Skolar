@@ -164,6 +164,25 @@ def _track_rows(raw: RawForecastData, uid: str, campus: str | None) -> dict[str,
     return rows
 
 
+def placement_seconds_on(raw: RawForecastData, user_id: str, day: date) -> int:
+    """Pure: this student's focused seconds on ``day`` on placement (track) topics they can read, counted
+    as :func:`forecast_input` counts placement time."""
+    uid = _uuid(user_id) or user_id
+    profile = raw.profile or {}
+    if _uuid(profile.get("id")) not in (None, uid):
+        profile = {}
+    rows = _track_rows(raw, uid, _uuid(profile.get("campus_id")))
+    total = 0
+    for a in raw.activity:
+        if _uuid(a.get("user_id")) != uid or _date(a.get("completed_on")) != day:
+            continue
+        task = a.get("tasks") if isinstance(a.get("tasks"), Mapping) else None
+        linked = _uuid(task.get("study_topic_id")) if task else None
+        if linked is not None and linked in rows:
+            total += min(86400, max(0, _int(a.get("duration_seconds")) or 0))
+    return min(86400, total)
+
+
 def forecast_input(
     raw: RawForecastData,
     user_id: str,

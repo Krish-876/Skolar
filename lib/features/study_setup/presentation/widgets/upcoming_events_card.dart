@@ -1,3 +1,4 @@
+import 'package:Skolar/features/road_ahead/presentation/widgets/road_ahead_home_card.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -157,7 +158,7 @@ class UpcomingEventsCard extends ConsumerWidget {
                   tooltip: 'Add exam date',
                   icon: const Icon(
                     Icons.add_rounded,
-                    color: AppTheme.accentPurple,
+                    color: AppTheme.progressRing,
                   ),
                   onPressed: () => context.push(AppRoutes.subjects),
                 ),
@@ -249,7 +250,11 @@ class UpcomingEventsTile extends ConsumerWidget {
           top: 8,
           bottom: kDockInset + MediaQuery.viewPaddingOf(sheetContext).bottom,
         ),
-        child: const UpcomingEventsCard(),
+        // The road ahead sits at the bottom, below the events.
+        child: const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [UpcomingEventsCard(), RoadAheadHomeCard()],
+        ),
       ),
     );
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,10 +8,14 @@ import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart'
+    show SignedInUserId, signedInUserIdProvider;
 import 'package:Skolar/features/dashboard/presentation/widgets/plan_week_sheet.dart'
     show behindMessage;
 import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
+import 'package:Skolar/features/placement/data/level_check_datasource.dart';
 import 'package:Skolar/features/placement/data/placement_datasource.dart';
+import 'package:Skolar/features/placement/domain/level_check.dart';
 import 'package:Skolar/features/placement/domain/placement.dart';
 import 'package:Skolar/features/placement/presentation/pages/placement_pages.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
@@ -93,6 +98,10 @@ class _Server {
   List<Map<String, dynamic>> tracks = [];
   List<Map<String, dynamic>> levels = [];
   List<Map<String, dynamic>> resources = [];
+  String? language;
+
+  /// student_problem_results rows (the level-check taps).
+  List<Map<String, dynamic>> checkResults = [];
 
   _Server() {
     s.respond = (r) {
@@ -105,9 +114,18 @@ class _Server {
       if (path.endsWith('/student_tracks')) return tracks;
       if (path.endsWith('/student_knowledge')) return levels;
       if (path.endsWith('/study_resources')) return resources;
+      if (path.endsWith('/student_coding_language')) {
+        return [
+          if (language != null) {'language': language},
+        ];
+      }
+      if (path.endsWith('/student_problem_results')) return checkResults;
       return const [];
     };
   }
+
+  LevelCheckDataSource get levelCheck =>
+      LevelCheckDataSource(s.client, currentUserId: () => s.userId);
 
   PlacementDataSource get source => PlacementDataSource(
     s.client,
@@ -122,11 +140,25 @@ class _Server {
 Map<String, dynamic> _body(http.Request r) =>
     jsonDecode(r.body) as Map<String, dynamic>;
 
+class _User extends SignedInUserId {
+  @override
+  String? build() => 'user-1';
+}
+
+class _Outcome extends LevelCheckApi {
+  _Outcome(this.outcome) : super(Dio(), currentUserId: () => 'user-1');
+  final LevelCheckOutcome outcome;
+
+  @override
+  Future<LevelCheckOutcome> load(String userId) async => outcome;
+}
+
 Future<GoRouter> _open(
   WidgetTester tester,
   _Server server,
-  String start,
-) async {
+  String start, {
+  LevelCheckOutcome outcome = LevelCheckOutcome.empty,
+}) async {
   tester.view.physicalSize = const Size(400, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -145,11 +177,20 @@ Future<GoRouter> _open(
         path: AppRoutes.placementTrack,
         builder: (_, state) => TrackPage(track: state.extra! as String),
       ),
+      GoRoute(
+        path: AppRoutes.levelCheck,
+        builder: (_, _) => const Scaffold(body: Text('Level check page')),
+      ),
     ],
   );
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [placementDataSourceProvider.overrideWithValue(server.source)],
+      overrides: [
+        placementDataSourceProvider.overrideWithValue(server.source),
+        levelCheckDataSourceProvider.overrideWithValue(server.levelCheck),
+        levelCheckApiProvider.overrideWithValue(_Outcome(outcome)),
+        signedInUserIdProvider.overrideWith(_User.new),
+      ],
       child: MaterialApp.router(routerConfig: router),
     ),
   );
@@ -561,7 +602,7 @@ void main() {
       }
       expect(find.text(placementOfflineError), findsOneWidget);
       server.s.offline = false;
-      await tester.tap(find.text('Retry'));
+      await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(find.text('Operating Systems'), findsOneWidget);
     });
@@ -666,6 +707,184 @@ void main() {
       await tester.pumpAndSettle();
       expect(_body(server.writes.single), {'paused_at': null});
       expect(server.s.requests.where((r) => r.method == 'DELETE'), isEmpty);
+    });
+  });
+
+  group('coding language', () {
+    ChoiceChip chip(WidgetTester tester, String label) =>
+        tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label));
+
+    testWidgets('Placement prep: C++, Java, Python or Other, nothing '
+        'chosen; a tap saves it; Check your level opens the level check', (
+      tester,
+    ) async {
+      final server = _Server();
+      server.s.onWrite = (r) => server.language = _body(r)['language'];
+      await _open(tester, server, AppRoutes.placementPrep);
+      for (final l in ['C++', 'Java', 'Python', 'Other']) {
+        expect(chip(tester, l).selected, isFalse, reason: l);
+      }
+      await tester.tap(find.text('Python'));
+      await tester.pumpAndSettle();
+      final saved = server.writes.single;
+      expect(saved.url.path, endsWith('/student_coding_language'));
+      expect(_body(saved), {'user_id': 'user-1', 'language': 'python'});
+      expect(chip(tester, 'Python').selected, isTrue);
+
+      await tester.tap(find.text(levelCheckTitle));
+      await tester.pumpAndSettle();
+      expect(find.text('Level check page'), findsOneWidget);
+    });
+
+    testWidgets('the programming page: the language, and a note that the '
+        'beginner steps are in C++', (tester) async {
+      final server = _Server()..language = 'python';
+      await _open(tester, server, 'programming');
+      expect(chip(tester, 'Python').selected, isTrue);
+      expect(
+        find.text(
+          'The beginner steps are written in C++ for now. The ideas are the '
+          'same in Python.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(levelCheckTitle), findsOneWidget);
+    });
+
+    testWidgets('the DSA page shows the language and each topic\'s standing '
+        'from the level check', (tester) async {
+      final server = _Server()..language = 'cpp';
+      await _open(
+        tester,
+        server,
+        'dsa',
+        outcome: LevelCheckOutcome.fromJson({
+          'language': 'cpp',
+          'parts': {'programming': 'passed', 'dsa_basics': 'in_progress'},
+          'known': [
+            {'id': '${_f}1', 'name': 'Processes'},
+          ],
+          'likely_known': [
+            {'id': '${_f}2', 'topic': 'Threads'},
+          ],
+          'failed': ['${_i}1'],
+          'topics': [
+            {
+              'id': '${_f}1',
+              'name': 'Processes',
+              'track': 'dsa',
+              'standing': 'known',
+            },
+            {
+              'id': '${_f}2',
+              'name': 'Threads',
+              'track': 'dsa',
+              'standing': 'likely_known',
+            },
+            {'id': '${_i}1', 'name': 'Interview', 'track': 'dsa'},
+          ],
+        }),
+      );
+      expect(chip(tester, 'C++').selected, isTrue);
+      expect(find.textContaining('written in C++ for now'), findsNothing);
+      await tester.scrollUntilVisible(find.text('Known'), 200);
+      expect(find.text('Confirm with one problem'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Worth learning properly'),
+        200,
+      );
+      // The check's summary replaces the stated level.
+      expect(find.textContaining('Your level'), findsNothing);
+      expect(
+        find.text(
+          'Level check: 1 topic known, 1 to confirm with one problem, 1 to '
+          'learn properly.',
+        ),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('See your level check'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('See your level check'));
+      await tester.pumpAndSettle();
+      expect(find.text('Level check page'), findsOneWidget);
+    });
+
+    testWidgets('other tracks have no language choice and keep the level '
+        'row', (tester) async {
+      await _open(tester, _Server(), 'os');
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text(levelCheckTitle), findsNothing);
+      expect(find.text('Your level: not set yet'), findsOneWidget);
+    });
+
+    testWidgets('the programming page: the check not taken yet, with a link '
+        'to it, and no level row', (tester) async {
+      await _open(tester, _Server(), 'programming');
+      expect(find.text('Level check: not taken yet.'), findsOneWidget);
+      expect(find.textContaining('Your level'), findsNothing);
+      expect(find.text('Set'), findsNothing);
+      await tester.tap(find.text(levelCheckTitle));
+      await tester.pumpAndSettle();
+      expect(find.text('Level check page'), findsOneWidget);
+    });
+  });
+
+  group('starting Programming or DSA', () {
+    testWidgets('with a level-check result, no level is asked or saved', (
+      tester,
+    ) async {
+      final server = _Server()
+        ..checkResults = [
+          {'id': 'r1'},
+        ];
+      await _open(tester, server, 'dsa');
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(find.text('How well do you know DSA?'), findsNothing);
+      expect(find.textContaining('How well do you know'), findsNothing);
+      expect(server.writes.single.url.path, endsWith('/student_tracks'));
+      expect(_body(server.writes.single)['track'], 'dsa');
+      expect(
+        find.text('You started Data Structures and Algorithms'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('with no result, "Check your level" is offered next to the '
+        'levels, and opens the level check without starting', (tester) async {
+      final server = _Server();
+      await _open(tester, server, 'programming');
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(find.text('How well do you know Programming?'), findsOneWidget);
+      expect(find.text('Never learnt'), findsOneWidget);
+      await tester.tap(find.text('Not sure? $levelCheckTitle'));
+      await tester.pumpAndSettle();
+      expect(find.text(levelCheckIntro), findsOneWidget);
+      expect(server.writes, isEmpty);
+    });
+
+    testWidgets('with no result, a level can still be chosen as before', (
+      tester,
+    ) async {
+      final server = _Server();
+      await _open(tester, server, 'dsa');
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Never learnt'));
+      await tester.pumpAndSettle();
+      expect(server.writes.map((r) => r.url.path.split('/').last), [
+        'student_knowledge',
+        'student_tracks',
+      ]);
+    });
+
+    testWidgets('other tracks never offer the level check', (tester) async {
+      await _open(tester, _Server(), 'os');
+      await tester.tap(find.text('Start'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('How well do you know'), findsOneWidget);
+      expect(find.textContaining(levelCheckTitle), findsNothing);
     });
   });
 

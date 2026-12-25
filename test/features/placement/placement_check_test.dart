@@ -1,20 +1,28 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart'
     show SignedInUserId, signedInUserIdProvider;
+import 'package:Skolar/features/placement/data/level_check_datasource.dart';
 import 'package:Skolar/features/placement/data/placement_datasource.dart';
 import 'package:Skolar/features/placement/data/placement_forecast_datasource.dart';
 import 'package:Skolar/features/placement/domain/placement_forecast.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart';
+import 'package:Skolar/features/placement/presentation/widgets/placement_widgets.dart'
+    show PlacementButton, placementLinkColor;
+import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
+    show ChunkyButton;
+import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/focus_session/presentation/focus_timer_page.dart'
     show refreshAfterFocusSessionSaved;
 
@@ -153,6 +161,9 @@ class _Placement {
   final s = FakeServer();
   List<Map<String, dynamic>> tracks = [];
 
+  /// The student's level-check taps (student_problem_results).
+  List<Map<String, dynamic>> checkResults = [];
+
   _Placement() {
     s.respond = (r) {
       final path = r.url.path;
@@ -178,6 +189,7 @@ class _Placement {
         ];
       }
       if (path.endsWith('/student_tracks')) return tracks;
+      if (path.endsWith('/student_problem_results')) return checkResults;
       return const [];
     };
   }
@@ -185,10 +197,28 @@ class _Placement {
   PlacementDataSource get source =>
       PlacementDataSource(s.client, currentUserId: () => s.userId);
 
+  LevelCheckDataSource get levelCheck =>
+      LevelCheckDataSource(s.client, currentUserId: () => s.userId);
+
   List<String> get writes => [
     for (final r in s.requests)
       if (r.method != 'GET') r.url.path.split('/').last,
   ];
+}
+
+/// The removed-alert record in memory; [failing] makes saving it fail.
+class _AlertStore implements PlacementAlertStore {
+  final removed = <String, String>{};
+  bool failing = false;
+
+  @override
+  Future<String?> removedAt(String userId) async => removed[userId];
+
+  @override
+  Future<void> remove(String userId, String outlook) async {
+    if (failing) throw Exception('disk full');
+    removed[userId] = outlook;
+  }
 }
 
 Future<void> _pump(
@@ -196,9 +226,13 @@ Future<void> _pump(
   _FakeForecast forecast, {
   _Placement? placement,
   String? userId = 'user-1',
+  Size size = const Size(400, 1000),
+  double textScale = 1,
+  _AlertStore? alerts,
+  bool popup = false,
 }) async {
   _firstUser = userId;
-  tester.view.physicalSize = const Size(400, 1000);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final p = placement ?? _Placement();
@@ -206,10 +240,15 @@ Future<void> _pump(
     routes: [
       GoRoute(
         path: '/',
-        builder: (_, _) => const Scaffold(
+        builder: (_, _) => Scaffold(
           body: SingleChildScrollView(
             child: Column(
-              children: [PlacementCheckCard(), Text('Rest of Home')],
+              children: [
+                const PlacementAlertCard(),
+                const PlacementCheckCard(),
+                if (popup) const PlacementAlertPopup(),
+                const Text('Rest of Home'),
+              ],
             ),
           ),
         ),
@@ -222,6 +261,10 @@ Future<void> _pump(
         path: AppRoutes.placementTrack,
         builder: (_, _) => const Scaffold(body: Text('Track page')),
       ),
+      GoRoute(
+        path: AppRoutes.levelCheck,
+        builder: (_, _) => const Scaffold(body: Text('Level check page')),
+      ),
     ],
   );
   await tester.pumpWidget(
@@ -229,11 +272,41 @@ Future<void> _pump(
       overrides: [
         placementForecastDataSourceProvider.overrideWithValue(forecast),
         placementDataSourceProvider.overrideWithValue(p.source),
+        levelCheckDataSourceProvider.overrideWithValue(p.levelCheck),
+        placementAlertStoreProvider.overrideWithValue(alerts ?? _AlertStore()),
         signedInUserIdProvider.overrideWith(_User.new),
       ],
-      child: MaterialApp.router(routerConfig: router),
+      child: MaterialApp.router(
+        routerConfig: router,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+      ),
     ),
   );
+  await tester.pumpAndSettle();
+}
+
+/// Loads the app's GoogleSans, so sizes are measured with the real font
+/// rather than the test font's wide squares.
+Future<void> _loadGoogleSans() async {
+  final loader = FontLoader('GoogleSans');
+  for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+    loader.addFont(
+      File(
+        'assets/fonts/GoogleSans-$w.ttf',
+      ).readAsBytes().then((b) => ByteData.sublistView(b)),
+    );
+  }
+  await loader.load();
+}
+
+/// Opens the card's Details.
+Future<void> _details(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('placement-check-details')));
   await tester.pumpAndSettle();
 }
 
@@ -291,6 +364,27 @@ void main() {
   });
 
   group('in plain words', () {
+    test('today\'s placement time is read; missing or bad is 0', () {
+      expect(
+        _parse({
+          ..._year1NoTrack,
+          'placement_seconds_today': 1500,
+        }).placementSecondsToday,
+        1500,
+      );
+      expect(_parse(_year1NoTrack).placementSecondsToday, 0); // older server
+      for (final bad in [-5, 'x', 2.5, null]) {
+        expect(
+          _parse({
+            ..._year1NoTrack,
+            'placement_seconds_today': bad,
+          }).placementSecondsToday,
+          0,
+          reason: '$bad',
+        );
+      }
+    });
+
     test('year 1: internships usually begin in July 2028, weeks away', () {
       final f = _parse(_year1NoTrack);
       expect(
@@ -301,8 +395,8 @@ void main() {
       expect(gateLine(f), isNot(contains('2 July')));
       expect(
         outlookLine(f),
-        'Not enough to judge yet. It needs some time logged on placement '
-        'topics.',
+        "We don't have enough information to tell yet. We need some time "
+        'logged on placement topics.',
       );
       expect(
         hoursLine(f),
@@ -349,13 +443,13 @@ void main() {
       ];
       for (final json in cases) {
         final line = outlookLine(_parse(json));
-        expect(line, startsWith('Not'), reason: line);
+        expect(line, startsWith('We '), reason: line);
         expect(_verdict.hasMatch(line), isFalse, reason: line);
       }
       expect(
         outlookLine(_parse(_forecast())),
-        'Not enough to judge yet. It needs your semester dates and some time '
-        'logged on placement topics.',
+        "We don't have enough information to tell yet. We need your semester "
+        'dates and some time logged on placement topics.',
       );
       expect(
         gateLine(_parse(_forecast())),
@@ -440,7 +534,7 @@ void main() {
       expect(find.text('Arrays and strings'), findsOneWidget);
       expect(forecast.loads, 1);
 
-      await tester.tap(find.text('Start DSA'));
+      await tester.tap(find.byTooltip('Start DSA'));
       await tester.pumpAndSettle();
       // The existing start flow: the level question first.
       expect(
@@ -464,7 +558,7 @@ void main() {
       final forecast = _answering(_year1NoTrack);
       final placement = _Placement();
       await _pump(tester, forecast, placement: placement);
-      await tester.tap(find.text('Start DSA'));
+      await tester.tap(find.byTooltip('Start DSA'));
       await tester.pumpAndSettle();
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
@@ -480,12 +574,14 @@ void main() {
           {'track': 'dsa', 'started_on': '2026-12-01', 'paused_at': null},
         ];
       await _pump(tester, forecast, placement: placement);
+      expect(find.text('Likely on track at your current pace.'), findsNothing);
+      await _details(tester);
       expect(
         find.text('Likely on track at your current pace.'),
         findsOneWidget,
       );
 
-      await tester.tap(find.text('Open topic'));
+      await tester.tap(find.byTooltip('Open topic'));
       await tester.pumpAndSettle();
       expect(find.text('Mark as done'), findsOneWidget);
       expect(find.text('Arrays and strings'), findsNWidgets(2)); // card, sheet
@@ -519,7 +615,10 @@ void main() {
         find.text('Data Structures and Algorithms · about 10 min'),
         findsOneWidget,
       );
-      expect(find.text('Start DSA'), findsOneWidget); // the button is unchanged
+      expect(
+        find.byTooltip('Start DSA'),
+        findsOneWidget,
+      ); // the button is unchanged
     });
 
     testWidgets('year 3, behind: needed next to studied', (tester) async {
@@ -551,6 +650,7 @@ void main() {
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
       expect(find.text(placementCheckLoadError), findsNothing);
+      await _details(tester);
       expect(
         find.text('Likely on track at your current pace.'),
         findsOneWidget,
@@ -621,6 +721,7 @@ void main() {
 
       second.complete(_parse(_year2Started));
       await tester.pumpAndSettle();
+      await _details(tester);
       expect(
         find.text('Likely on track at your current pace.'),
         findsOneWidget,
@@ -639,6 +740,7 @@ void main() {
       final forecast = _answering(_year1NoTrack);
       final placement = _Placement();
       await _pump(tester, forecast, placement: placement);
+      // Under the next topic, without opening Details.
       expect(find.text(startProgrammingLabel), findsOneWidget);
 
       await tester.tap(find.text(startProgrammingLabel));
@@ -659,8 +761,11 @@ void main() {
       tester,
     ) async {
       await _pump(tester, _answering(_year2Started));
+      await _details(tester);
       expect(find.text(startProgrammingLabel), findsNothing);
+      expect(find.text(checkLevelLabel), findsNothing);
       await _pump(tester, _answering(_forecast(outlook: 'likely')));
+      await _details(tester);
       expect(find.text(startProgrammingLabel), findsNothing); // nothing named
     });
 
@@ -675,6 +780,7 @@ void main() {
           },
         ];
       await _pump(tester, _answering(_year1NoTrack), placement: placement);
+      await _details(tester);
       await tester.tap(find.text(startProgrammingLabel));
       await tester.pumpAndSettle();
       expect(find.text('Track page'), findsOneWidget);
@@ -698,7 +804,7 @@ void main() {
       expect(find.text('Your first LeetCode problems'), findsOneWidget);
       expect(find.text(startProgrammingLabel), findsNothing);
 
-      await tester.tap(find.text('Start DSA'));
+      await tester.tap(find.byTooltip('Start DSA'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Never learnt'));
       await tester.pumpAndSettle();
@@ -729,7 +835,7 @@ void main() {
         placement: placement,
       );
       expect(find.text(nextTrackLine), findsOneWidget);
-      await tester.tap(find.text('Open OS'));
+      await tester.tap(find.byTooltip('Open OS'));
       await tester.pumpAndSettle();
       expect(find.text('Track page'), findsOneWidget);
       expect(placement.writes, isEmpty);
@@ -746,7 +852,7 @@ void main() {
       );
       expect(find.text(nextTrackLine), findsNothing);
       expect(find.text(startProgrammingLabel), findsNothing);
-      await tester.tap(find.text('Open DSA'));
+      await tester.tap(find.byTooltip('Open DSA'));
       await tester.pumpAndSettle();
       expect(find.text('Track page'), findsOneWidget);
       expect(placement.writes, isEmpty);
@@ -761,14 +867,430 @@ void main() {
       expect(forecast.userIds, ['user-1', 'user-1']);
     });
 
+    testWidgets('the season and the hours are on the Placement alert card; '
+        'the Placement check has the next topic and its button; the rest is '
+        'under Details', (tester) async {
+      await _pump(tester, _answering(_year1NoTrack));
+      double top(Finder f) => tester.getTopLeft(f).dy;
+      final alert = find.byKey(const Key('placement-alert-card'));
+      final check = find.byKey(const Key('placement-check-card'));
+      Finder inAlert(Finder f) => find.descendant(of: alert, matching: f);
+      Finder inCheck(Finder f) => find.descendant(of: check, matching: f);
+      final title = inCheck(find.text('Arrays and strings'));
+      final button = inCheck(find.byTooltip('Start DSA'));
+      final season = inAlert(find.textContaining('Internship season usually'));
+      final hours = inAlert(
+        find.text(
+          'Needed: about 1.2 h a week · Studied: no placement time recorded '
+          'yet',
+        ),
+      );
+      expect(inAlert(find.text('Placement alert')), findsOneWidget);
+      expect(title, findsOneWidget);
+      expect(button, findsOneWidget);
+      // The arrow sits to the right of the topic, on the same row.
+      expect(
+        tester.getTopRight(title).dx,
+        lessThan(tester.getTopLeft(button).dx),
+      );
+      expect(top(season), lessThan(top(hours)));
+      expect(inCheck(find.textContaining('season usually')), findsNothing);
+      expect(inCheck(find.textContaining('Needed:')), findsNothing);
+      // Unknown: not led with; it says what is needed and that nothing is
+      // recorded yet, and the reason is under Details.
+      expect(
+        find.textContaining("We don't have enough information"),
+        findsNothing,
+      );
+      expect(find.text('Details'), findsOneWidget);
+      await _details(tester);
+      expect(
+        find.textContaining("We don't have enough information"),
+        findsOneWidget,
+      );
+      expect(find.text('Hide details'), findsOneWidget);
+      await tester.tap(find.text('Hide details'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining("We don't have enough information"),
+        findsNothing,
+      );
+    });
+
+    for (final (name, forecast, signedIn) in [
+      ('while the check loads', 'loading', true),
+      ('when it fails', 'failing', true),
+      ('when signed out', 'ok', false),
+    ]) {
+      testWidgets('the Placement alert card takes no space $name', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          _FakeForecast(
+            () => switch (forecast) {
+              'loading' => Completer<PlacementForecast>().future,
+              'failing' => Future.error(
+                const ForecastException(ForecastErrorKind.server),
+              ),
+              _ => Future.value(_parse(_year2Started)),
+            },
+          ),
+          userId: signedIn ? 'user-1' : null,
+        );
+        expect(find.byKey(const Key('placement-alert-card')), findsNothing);
+      });
+    }
+
+    group('the Placement alert pop-up', () {
+      final popup = find.byKey(const Key('placement-alert-popup'));
+
+      testWidgets('shows the alert once the check loads, and OK closes it', (
+        tester,
+      ) async {
+        await _pump(tester, _answering(_year3Behind), popup: true);
+        expect(popup, findsOneWidget);
+        expect(
+          find.descendant(
+            of: popup,
+            matching: find.text('Behind at your current pace.'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: popup,
+            matching: find.textContaining(
+              'Needed: about 9.5 h a week',
+              findRichText: true,
+            ),
+          ),
+          findsOneWidget,
+        );
+        // The season line is one plain colour, weeks included.
+        final season = tester.widget<Text>(
+          find.byKey(const Key('placement-alert-popup-season')),
+        );
+        expect(season.data, contains('about 31 weeks from'));
+        expect(season.textSpan, isNull);
+        // The hours a week needed are in the soft red.
+        final hours = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('placement-alert-popup-hours')),
+            matching: find.byType(Text),
+          ),
+        );
+        final needed = (hours.textSpan! as TextSpan).children!
+            .cast<TextSpan>()
+            .firstWhere((s) => s.style?.color == AppTheme.alertRed);
+        expect(needed.text, '9.5 h');
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(popup, findsNothing);
+      });
+
+      testWidgets('only OK closes it: not a tap outside it, nor Back', (
+        tester,
+      ) async {
+        await _pump(tester, _answering(_year3Behind), popup: true);
+        await tester.tapAt(const Offset(5, 5)); // the dimmed area outside
+        await tester.pumpAndSettle();
+        expect(popup, findsOneWidget);
+        await tester.binding.handlePopRoute(); // Android Back
+        await tester.pumpAndSettle();
+        expect(popup, findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(popup, findsNothing);
+      });
+
+      testWidgets('only once per opening of the app', (tester) async {
+        final forecast = _answering(_year3Behind);
+        await _pump(tester, forecast, popup: true);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        refreshAfterFocusSessionSaved(_container(tester));
+        await tester.pumpAndSettle();
+        expect(forecast.loads, 2);
+        expect(popup, findsNothing);
+      });
+
+      for (final (name, make, userId) in [
+        (
+          'while loading',
+          () => _FakeForecast(() => Completer<PlacementForecast>().future),
+          'user-1',
+        ),
+        (
+          'on an error',
+          () => _FakeForecast(
+            () async =>
+                throw const ForecastException(ForecastErrorKind.offline),
+          ),
+          'user-1',
+        ),
+        ('when signed out', () => _answering(_year3Behind), null),
+      ]) {
+        testWidgets('not $name', (tester) async {
+          await _pump(tester, make(), popup: true, userId: userId);
+          expect(popup, findsNothing);
+        });
+      }
+
+      testWidgets('not when the student removed the alert at this outlook', (
+        tester,
+      ) async {
+        final store = _AlertStore()..removed['user-1'] = 'behind';
+        await _pump(
+          tester,
+          _answering(_year3Behind),
+          popup: true,
+          alerts: store,
+        );
+        expect(popup, findsNothing);
+      });
+    });
+
+    group('removing the Placement alert', () {
+      final alert = find.byKey(const Key('placement-alert-card'));
+
+      Future<void> longPress(WidgetTester tester) async {
+        await tester.longPress(alert);
+        await tester.pumpAndSettle();
+        expect(find.text('Remove this alert?'), findsOneWidget);
+      }
+
+      testWidgets('a long press asks first; Remove hides it for this '
+          'student', (tester) async {
+        final store = _AlertStore();
+        await _pump(tester, _answering(_year3Behind), alerts: store);
+        await longPress(tester);
+        expect(
+          find.text(
+            "It may come back later if you don't keep up with your suggested topics.",
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Remove'));
+        await tester.pumpAndSettle();
+        expect(alert, findsNothing);
+        expect(find.text('Alert removed.'), findsOneWidget);
+        expect(store.removed, {'user-1': 'behind'});
+        // The Placement check itself stays.
+        expect(find.byKey(const Key('placement-check-card')), findsOneWidget);
+        // Still removed the next time Home opens.
+        await _pump(tester, _answering(_year3Behind), alerts: store);
+        expect(alert, findsNothing);
+      });
+
+      testWidgets('Keep leaves it', (tester) async {
+        final store = _AlertStore();
+        await _pump(tester, _answering(_year3Behind), alerts: store);
+        await longPress(tester);
+        await tester.tap(find.text('Keep'));
+        await tester.pumpAndSettle();
+        expect(alert, findsOneWidget);
+        expect(store.removed, isEmpty);
+      });
+
+      testWidgets('it comes back when the outlook changes', (tester) async {
+        final store = _AlertStore()..removed['user-1'] = 'likely';
+        await _pump(tester, _answering(_year2Started), alerts: store);
+        expect(alert, findsNothing); // removed while likely on track
+        await _pump(tester, _answering(_year3Behind), alerts: store);
+        expect(alert, findsOneWidget); // now behind: shown again
+        expect(find.text('Behind at your current pace.'), findsOneWidget);
+      });
+
+      testWidgets('removed by one student, still shown to another', (
+        tester,
+      ) async {
+        final store = _AlertStore()..removed['user-2'] = 'behind';
+        await _pump(tester, _answering(_year3Behind), alerts: store);
+        expect(alert, findsOneWidget);
+      });
+
+      testWidgets('a failed save says so and keeps the alert', (tester) async {
+        final store = _AlertStore()..failing = true;
+        await _pump(tester, _answering(_year3Behind), alerts: store);
+        await longPress(tester);
+        await tester.tap(find.text('Remove'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text("Couldn't remove the alert. Try again."),
+          findsOneWidget,
+        );
+        expect(alert, findsOneWidget);
+      });
+    });
+
+    testWidgets('behind or tight stays visible without opening Details', (
+      tester,
+    ) async {
+      await _pump(tester, _answering(_year3Behind));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('placement-alert-card')),
+          matching: find.text('Behind at your current pace.'),
+        ),
+        findsOneWidget,
+      );
+      await _pump(
+        tester,
+        _answering(
+          _forecast(
+            outlook: 'at_risk',
+            next: _next(state: 'active'),
+          ),
+        ),
+      );
+      expect(
+        find.text('It could be tight at your current pace.'),
+        findsOneWidget,
+      );
+      await _details(tester);
+      expect(
+        find.text('It could be tight at your current pace.'),
+        findsOneWidget, // not said twice
+      );
+    });
+
+    testWidgets('no track and no level-check result: "New to coding?" under '
+        'the topic, the level check in Details', (tester) async {
+      await _pump(tester, _answering(_year1NoTrack));
+      expect(find.byKey(const Key('placement-check-next')), findsOneWidget);
+      expect(find.byType(PlacementButton), findsNothing);
+      expect(find.text(startProgrammingLabel), findsOneWidget);
+      expect(find.text(checkLevelLabel), findsNothing);
+      final details = find.byKey(const Key('placement-check-details'));
+      expect(
+        tester.getTopLeft(find.text(startProgrammingLabel)).dy,
+        lessThan(tester.getTopLeft(details).dy),
+      );
+      await _details(tester);
+      expect(find.text(checkLevelLabel), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(checkLevelLabel)).dy,
+        greaterThan(tester.getTopLeft(details).dy),
+      );
+      await tester.ensureVisible(find.text(checkLevelLabel));
+      await tester.tap(find.text(checkLevelLabel));
+      await tester.pumpAndSettle();
+      expect(find.text('Level check page'), findsOneWidget);
+    });
+
+    testWidgets('a student with a level-check result is not offered it', (
+      tester,
+    ) async {
+      final placement = _Placement()
+        ..checkResults = [
+          {'id': 'r1'},
+        ];
+      await _pump(tester, _answering(_year1NoTrack), placement: placement);
+      await _details(tester);
+      expect(find.text(checkLevelLabel), findsNothing);
+      expect(find.byTooltip('Start DSA'), findsOneWidget);
+    });
+
+    testWidgets('a level-check read that fails hides the link', (tester) async {
+      final placement = _Placement()..s.offline = true;
+      await _pump(tester, _answering(_year1NoTrack), placement: placement);
+      await tester.pump(const Duration(minutes: 1)); // Supabase's retries
+      expect(find.text(checkLevelLabel), findsNothing);
+      expect(find.byTooltip('Start DSA'), findsOneWidget);
+    });
+
+    for (final (name, json) in [
+      ('year 1, no track', _year1NoTrack),
+      ('year 2, started', _year2Started),
+      ('year 3, behind', _year3Behind),
+    ]) {
+      testWidgets('closed, the card takes at most 40% of a phone screen '
+          '($name)', (tester) async {
+        await tester.runAsync(_loadGoogleSans);
+        await _pump(tester, _answering(json), size: const Size(360, 780));
+        final card = tester.getSize(
+          find.byKey(const Key('placement-check-card')),
+        );
+        expect(card.height, lessThanOrEqualTo(0.4 * 780));
+      });
+    }
+
+    testWidgets('large text on a small screen: nothing overflows, open or '
+        'closed', (tester) async {
+      for (final json in [_year1NoTrack, _year3Behind]) {
+        await _pump(
+          tester,
+          _answering(json),
+          size: const Size(320, 640),
+          textScale: 2,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(
+          find.byKey(const Key('placement-check-details')),
+        );
+        await _details(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('Hide details'), findsOneWidget);
+      }
+    });
+
+    testWidgets('the next step is a plain ">" arrow in soft white, and '
+        'Details is soft white too; the arrow is labelled with what it does', (
+      tester,
+    ) async {
+      await _pump(tester, _answering(_year1NoTrack));
+      final arrow = find.byKey(const Key('placement-check-next'));
+      expect(find.byTooltip('Start DSA'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: arrow,
+          matching: find.byIcon(Icons.chevron_right_rounded),
+        ),
+        findsOneWidget,
+      );
+      final button = tester.widget<IconButton>(arrow);
+      expect(button.color, AppTheme.white.withValues(alpha: 0.7));
+      final details = tester.widget<TextButton>(
+        find.byKey(const Key('placement-check-details')),
+      );
+      expect(
+        details.style!.foregroundColor!.resolve({}),
+        AppTheme.white.withValues(alpha: 0.7),
+      );
+      expect(button.style, isNull); // no filled background
+      // No wide button left in the card.
+      expect(find.byType(ChunkyButton), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+    });
+
+    test('links meet WCAG AA contrast', () {
+      double ratio(Color a, Color b) {
+        final la = a.computeLuminance(), lb = b.computeLuminance();
+        final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+        return (hi + 0.05) / (lo + 0.05);
+      }
+
+      expect(
+        ratio(placementLinkColor, AppTheme.surface),
+        greaterThanOrEqualTo(4.5),
+      );
+      expect(
+        ratio(placementLinkColor, AppTheme.background),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+
     testWidgets('nothing ready: opens Placement prep', (tester) async {
       await _pump(
         tester,
         _answering(_forecast(outlook: 'likely', missing: ['os'])),
       );
       expect(find.text(nothingToSuggestLine), findsOneWidget);
+      expect(find.textContaining('Not included yet: OS.'), findsNothing);
+      await _details(tester);
       expect(find.textContaining('Not included yet: OS.'), findsOneWidget);
-      await tester.tap(find.text('Open Placement prep'));
+      await tester.tap(find.byTooltip('Open Placement prep'));
       await tester.pumpAndSettle();
       expect(find.text('Placement prep page'), findsOneWidget);
     });
