@@ -1,0 +1,22 @@
+# Build context for nova/Dockerfile (docker build -f nova/Dockerfile .).
+# Allow-list: only the Nova API and the shared helpers it imports.
+*
+!nova/
+!shared/
+
+# Never in the image: secrets, tests, caches, evals and dev scripts.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/tests/
+**/test_*.py
+**/*_test.py
+**/conftest.py
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+nova/evals/
+nova/scripts/

@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show Supabase, SupabaseClient;
 import 'package:Skolar/core/config/environment.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
 import 'package:Skolar/features/mock_tests/data/dtos/mock_test_dto.dart';
 
@@ -32,19 +34,28 @@ abstract class MockTestRemoteDataSource {
 
 class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
   final Dio _dio;
-  final _supabase = Supabase.instance.client;
+  final bool _pyqAvailable;
+  SupabaseClient get _supabase => Supabase.instance.client;
 
-  MockTestRemoteDataSourceImpl({Dio? dio})
-    : _dio =
+  /// [pyqAvailable] defaults to whether this build has a PYQ server; without
+  /// one the PYQ calls throw [PyqException] (notAvailable) and send nothing.
+  /// [fetchQuestionsByIds] reads Supabase, so it works either way.
+  MockTestRemoteDataSourceImpl({Dio? dio, bool? pyqAvailable})
+    : _pyqAvailable = pyqAvailable ?? Environment.currentEnvironment().hasPyq,
+      _dio =
           dio ??
           Dio(
             BaseOptions(
-              baseUrl: Environment.currentEnvironment().pyqApiBaseUrl,
+              baseUrl: Environment.currentEnvironment().pyqApiBaseUrl ?? '',
               connectTimeout: const Duration(seconds: 30),
               receiveTimeout: const Duration(minutes: 5),
             ),
           ) {
     _dio.interceptors.add(SupabaseAuthInterceptor(dio: _dio));
+  }
+
+  void _requirePyq() {
+    if (!_pyqAvailable) throw const PyqException(PyqErrorKind.notAvailable);
   }
 
   void _requireSignedInSession() {
@@ -64,6 +75,7 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
     int? yearFrom,
     int? yearTo,
   }) async {
+    _requirePyq();
     _requireSignedInSession();
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -84,7 +96,7 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
           .toList();
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      throw Exception('Failed to fetch MCQ questions: ${e.message}');
+      throw pyqExceptionFrom(e);
     }
   }
 
@@ -98,6 +110,7 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
     int? yearFrom,
     int? yearTo,
   }) async {
+    _requirePyq();
     _requireSignedInSession();
     try {
       final response = await _dio.post<Map<String, dynamic>>(
@@ -119,7 +132,7 @@ class MockTestRemoteDataSourceImpl implements MockTestRemoteDataSource {
           .toList();
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      throw Exception('Failed to fetch open questions: ${e.message}');
+      throw pyqExceptionFrom(e);
     }
   }
 

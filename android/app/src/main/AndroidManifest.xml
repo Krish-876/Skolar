@@ -9,8 +9,9 @@
     <application
         android:label="Skolar"
         android:name="${applicationName}"
-        android:icon="@mipmap/launcher_icon"
-        android:usesCleartextTraffic="true"> 
+        android:icon="@mipmap/launcher_icon">
+        <!-- No cleartext (http) traffic in release builds. The debug and
+             profile manifests allow it so flutter run reaches the local server. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"

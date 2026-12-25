@@ -28,6 +28,53 @@ class NovaLimitReachedException implements Exception {
   String toString() => message;
 }
 
+/// Why Nova's server could not answer.
+enum NovaUnavailableKind { unreachable, slow, down }
+
+/// Nova's server could not be reached, took too long, or is down (a 5xx
+/// from it or from the host in front of it). Its [message] is plain enough
+/// to show to a student; the chat offers to try again.
+class NovaUnavailableException implements Exception {
+  const NovaUnavailableException(this.kind);
+
+  final NovaUnavailableKind kind;
+
+  String get message => switch (kind) {
+    NovaUnavailableKind.unreachable =>
+      "Couldn't reach Nova. Check your internet connection, then try again.",
+    NovaUnavailableKind.slow =>
+      'Nova is taking too long to answer. Please try again in a moment.',
+    NovaUnavailableKind.down =>
+      "Nova's server is having trouble right now. Please try again in a "
+          'few minutes.',
+  };
+
+  @override
+  String toString() => message;
+}
+
+/// The [NovaUnavailableException] for a failed request, or null when the
+/// failure is something else (a 4xx answer, for example).
+NovaUnavailableException? novaUnavailableFrom(DioException e) {
+  switch (e.type) {
+    case DioExceptionType.connectionTimeout:
+    case DioExceptionType.sendTimeout:
+    case DioExceptionType.receiveTimeout:
+      return const NovaUnavailableException(NovaUnavailableKind.slow);
+    case DioExceptionType.connectionError:
+      return const NovaUnavailableException(NovaUnavailableKind.unreachable);
+    case DioExceptionType.unknown when e.response == null:
+      return const NovaUnavailableException(NovaUnavailableKind.unreachable);
+    default:
+      break;
+  }
+  final status = e.response?.statusCode;
+  if (status != null && status >= 500) {
+    return const NovaUnavailableException(NovaUnavailableKind.down);
+  }
+  return null;
+}
+
 abstract class INovaChatRemoteDatasource {
   Future<NovaChatResponseDto> sendMessage({
     required String userId,
@@ -151,6 +198,8 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       debugPrint('🔴 [NovaChatDatasource] DioException type: ${e.type}');
       debugPrint('🔴 [NovaChatDatasource] DioException message: ${e.message}');
       debugPrint('🔴 [NovaChatDatasource] DioException error: ${e.error}');
+      final unavailable = novaUnavailableFrom(e);
+      if (unavailable != null) throw unavailable;
       if (e.response != null) {
         debugPrint(
           '🔴 [NovaChatDatasource] Response status: ${e.response?.statusCode}',
@@ -164,9 +213,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
             : (data?.toString() ?? e.message);
         throw Exception('Nova Error ($errorMsg)');
       }
-      throw Exception(
-        'Unable to reach Nova backend at $_baseUrl. Check if uvicorn is running and adb reverse is active.',
-      );
+      throw const NovaUnavailableException(NovaUnavailableKind.unreachable);
     } catch (e, st) {
       debugPrint('🔴 [NovaChatDatasource] Error: $e\n$st');
       rethrow;
@@ -206,6 +253,8 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
       debugPrint(
         '🔴 [NovaChatDatasource] Reasoning DioException: ${e.message}',
       );
+      final unavailable = novaUnavailableFrom(e);
+      if (unavailable != null) throw unavailable;
       if (e.response != null) {
         debugPrint(
           '🔴 [NovaChatDatasource] Reasoning response data: ${e.response?.data}',
@@ -216,7 +265,7 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
             : (data?.toString() ?? e.message);
         throw Exception('Reasoning request failed: $detail');
       }
-      throw Exception('Reasoning request failed: ${e.message}');
+      throw const NovaUnavailableException(NovaUnavailableKind.unreachable);
     }
   }
 

@@ -15,6 +15,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/mock_tests/presentation/providers/mock_tests_provider.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
 import 'package:Skolar/core/widgets/error_view.dart';
 
@@ -245,6 +246,20 @@ class _MockTestPageState extends ConsumerState<MockTestPage> {
       return mockState.mode == ExamMode.mcqBlitz
           ? McqQuizFlow(questions: mockState.mcqQuestions)
           : _WrittenPracticeFlow(questions: mockState.openQuestions);
+    }
+
+    // No PYQ server in this build: say so and send nothing. (A test opened
+    // from the feed reads Supabase, so it still shows above.)
+    if (!ref.watch(pyqAvailableProvider)) {
+      return const Scaffold(
+        backgroundColor: AppTheme.background,
+        body: SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: _dockInset),
+            child: PyqNotAvailableView(),
+          ),
+        ),
+      );
     }
 
     final subjectsAsync = ref.watch(subjectsProvider);

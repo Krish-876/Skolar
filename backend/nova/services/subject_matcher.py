@@ -159,7 +159,7 @@ def _call_groq(
             return None
         return LLMMatchResult.model_validate(json.loads(content))
     except Exception as e:
-        logger.warning(f"Subject match Groq call failed: {e}")
+        logger.warning("Subject match Groq call failed (%s).", type(e).__name__)
         if groq_backup is None:
             return None
         try:
@@ -169,7 +169,7 @@ def _call_groq(
                 return None
             return LLMMatchResult.model_validate(json.loads(content))
         except Exception as e_backup:
-            logger.warning(f"Subject match Groq backup call failed: {e_backup}")
+            logger.warning("Subject match Groq backup call failed (%s).", type(e_backup).__name__)
             return None
 
 

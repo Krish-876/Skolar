@@ -330,9 +330,11 @@ class _Tag extends StatelessWidget {
 // Shared error widget
 // ---------------------------------------------------------------------------
 
+/// A failure in plain words, with "Try again" when [onRetry] is given.
 class ErrorCard extends StatelessWidget {
   final String message;
-  const ErrorCard({super.key, required this.message});
+  final VoidCallback? onRetry;
+  const ErrorCard({super.key, required this.message, this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -355,6 +357,8 @@ class ErrorCard extends StatelessWidget {
                 ),
               ),
             ),
+            if (onRetry != null)
+              TextButton(onPressed: onRetry, child: const Text('Try again')),
           ],
         ),
       ),

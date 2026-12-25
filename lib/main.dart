@@ -1,3 +1,5 @@
+import 'package:Skolar/core/config/config_error_app.dart';
+import 'package:Skolar/core/config/environment.dart';
 import 'package:Skolar/core/loading/loading_overlay.dart';
 import 'package:Skolar/core/notifications/app_notifications.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
@@ -14,6 +16,15 @@ final RouteObserver<ModalRoute<void>> routeObserver =
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // A staging or production build without https server URLs stops here and
+  // says why (see Environment and DEPLOY.md).
+  final configError = Environment.configurationError();
+  if (configError != null) {
+    debugPrint(configError);
+    runApp(ConfigErrorApp(message: configError));
+    return;
+  }
 
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,

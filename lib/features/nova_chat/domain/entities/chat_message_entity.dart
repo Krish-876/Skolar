@@ -83,6 +83,8 @@ class ChatMessageEntity {
   // (spec §5) - groups them for a single batched confirm/reject.
   final String? proposalTurnId;
   final List<ProposalSummaryEntity> pendingProposals;
+  // An error reply that can be retried: the chat shows "Try again" under it.
+  final bool canRetry;
 
   const ChatMessageEntity({
     required this.id,
@@ -96,6 +98,7 @@ class ChatMessageEntity {
     this.suggestions = const [],
     this.proposalTurnId,
     this.pendingProposals = const [],
+    this.canRetry = false,
   });
 
   bool get isUser => role == MessageRole.user;
@@ -113,6 +116,7 @@ class ChatMessageEntity {
     List<String>? suggestions,
     String? proposalTurnId,
     List<ProposalSummaryEntity>? pendingProposals,
+    bool? canRetry,
   }) {
     return ChatMessageEntity(
       id: id ?? this.id,
@@ -126,6 +130,7 @@ class ChatMessageEntity {
       suggestions: suggestions ?? this.suggestions,
       proposalTurnId: proposalTurnId ?? this.proposalTurnId,
       pendingProposals: pendingProposals ?? this.pendingProposals,
+      canRetry: canRetry ?? this.canRetry,
     );
   }
 }

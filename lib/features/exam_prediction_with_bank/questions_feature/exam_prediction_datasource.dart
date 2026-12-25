@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import 'package:Skolar/core/config/environment.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_dto.dart';
 
@@ -40,19 +41,27 @@ abstract class ExamPredictionRemoteDataSource {
 class ExamPredictionRemoteDataSourceImpl
     implements ExamPredictionRemoteDataSource {
   final Dio _dio;
+  final bool _pyqAvailable;
 
-  ExamPredictionRemoteDataSourceImpl({Dio? dio})
-    : _dio =
+  /// [pyqAvailable] defaults to whether this build has a PYQ server; without
+  /// one every call throws [PyqException] (notAvailable) and sends nothing.
+  ExamPredictionRemoteDataSourceImpl({Dio? dio, bool? pyqAvailable})
+    : _pyqAvailable = pyqAvailable ?? Environment.currentEnvironment().hasPyq,
+      _dio =
           dio ??
           Dio(
             BaseOptions(
-              baseUrl: Environment.currentEnvironment().pyqApiBaseUrl,
+              baseUrl: Environment.currentEnvironment().pyqApiBaseUrl ?? '',
               connectTimeout: const Duration(seconds: 30),
               receiveTimeout: const Duration(minutes: 5),
               sendTimeout: const Duration(minutes: 2),
             ),
           ) {
     _dio.interceptors.add(SupabaseAuthInterceptor(dio: _dio));
+  }
+
+  void _requirePyq() {
+    if (!_pyqAvailable) throw const PyqException(PyqErrorKind.notAvailable);
   }
 
   void _requireSignedInSession() {
@@ -70,6 +79,7 @@ class ExamPredictionRemoteDataSourceImpl
     int? yearFrom,
     int? yearTo,
   }) async {
+    _requirePyq();
     _requireSignedInSession();
     try {
       final body = <String, dynamic>{
@@ -86,7 +96,7 @@ class ExamPredictionRemoteDataSourceImpl
       return GeneratedQuestionDto.fromJson(response.data!);
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      throw Exception('Failed to generate question: ${e.message}');
+      throw pyqExceptionFrom(e);
     }
   }
 
@@ -101,6 +111,7 @@ class ExamPredictionRemoteDataSourceImpl
     String? campusId,
     String? docType,
   }) async {
+    _requirePyq();
     _requireSignedInSession();
     try {
       final formData = FormData.fromMap({
@@ -124,12 +135,13 @@ class ExamPredictionRemoteDataSourceImpl
       return UploadResultDto.fromJson(response.data!);
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      throw Exception('Failed to upload PYQ: ${e.message}');
+      throw pyqExceptionFrom(e);
     }
   }
 
   @override
   Future<QuestionBankStatsDto> getStats({required String college}) async {
+    _requirePyq();
     _requireSignedInSession();
     try {
       final response = await _dio.get<Map<String, dynamic>>(
@@ -139,7 +151,7 @@ class ExamPredictionRemoteDataSourceImpl
       return QuestionBankStatsDto.fromJson(response.data!);
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      throw Exception('Failed to fetch stats: ${e.message}');
+      throw pyqExceptionFrom(e);
     }
   }
 
@@ -151,6 +163,7 @@ class ExamPredictionRemoteDataSourceImpl
     String? examType,
     String? questionType,
   }) async {
+    _requirePyq();
     _requireSignedInSession();
     try {
       final queryParams = <String, dynamic>{
@@ -167,7 +180,7 @@ class ExamPredictionRemoteDataSourceImpl
       return QuestionsResponseDto.fromJson(response.data!);
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      throw Exception('Failed to fetch questions: ${e.message}');
+      throw pyqExceptionFrom(e);
     }
   }
 }

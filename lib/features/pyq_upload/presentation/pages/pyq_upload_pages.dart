@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_datasource.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_dto.dart';
@@ -162,7 +163,7 @@ class _UploadBatchNotifier extends Notifier<_UploadBatchState> {
         final errored = [...state.files];
         errored[i] = errored[i].copyWith(
           status: _FileStatus.error,
-          error: _friendlyError(e.toString()),
+          error: pyqUploadErrorMessage(e),
         );
         state = state.copyWith(files: errored);
       }
@@ -170,18 +171,20 @@ class _UploadBatchNotifier extends Notifier<_UploadBatchState> {
 
     state = state.copyWith(isUploading: false, isDone: true);
   }
+}
 
-  String _friendlyError(String raw) {
-    if (raw.toLowerCase().contains('please sign in again')) {
-      return 'Please sign in again.';
-    }
-    if (raw.contains('422')) return 'No questions found in PDF.';
-    if (raw.contains('400')) return 'Invalid file or missing fields.';
-    if (raw.contains('SocketException') || raw.contains('Connection')) {
-      return 'Could not reach server. Check your connection.';
-    }
-    return 'Upload failed.';
+/// What a failed upload says: plain words, never technical text.
+String pyqUploadErrorMessage(Object error) {
+  if (error is PyqException && error.kind == PyqErrorKind.rejected) {
+    return switch (error.status) {
+      422 => 'No questions were found in this PDF.',
+      413 => 'This file is too large.',
+      _ =>
+        "This file couldn't be used. Check it's a PDF and the details "
+            'are filled in.',
+    };
   }
+  return pyqErrorMessage(error);
 }
 
 final _uploadBatchProvider =
@@ -244,7 +247,9 @@ class _PyqUploadPageState extends ConsumerState<PyqUploadPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadSubjects());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ref.read(pyqAvailableProvider)) _loadSubjects();
+    });
   }
 
   Future<void> _loadSubjects() async {
@@ -329,6 +334,16 @@ class _PyqUploadPageState extends ConsumerState<PyqUploadPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (!ref.watch(pyqAvailableProvider)) {
+      return Scaffold(
+        backgroundColor: AppTheme.background,
+        appBar: AppBar(
+          backgroundColor: AppTheme.background,
+          title: const Text('Upload PYQs'),
+        ),
+        body: const PyqNotAvailableView(),
+      );
+    }
     final batch = ref.watch(_uploadBatchProvider);
     final pendingCount = batch.files
         .where((f) => f.status != _FileStatus.done)
@@ -506,6 +521,7 @@ class _PyqUploadPageState extends ConsumerState<PyqUploadPage> {
                     _UploadButton(
                       disabled: disabled,
                       pendingCount: pendingCount,
+                      retrying: batch.errorCount > 0,
                       onTap: _startUpload,
                     ),
                   ],
@@ -1254,11 +1270,13 @@ class _FileCardState extends State<_FileCard>
 class _UploadButton extends StatelessWidget {
   final bool disabled;
   final int pendingCount;
+  final bool retrying;
   final VoidCallback onTap;
 
   const _UploadButton({
     required this.disabled,
     required this.pendingCount,
+    this.retrying = false,
     required this.onTap,
   });
 
@@ -1303,6 +1321,8 @@ class _UploadButton extends StatelessWidget {
             Text(
               disabled
                   ? 'Uploading…'
+                  : retrying
+                  ? 'Try again'
                   : 'Upload $pendingCount file${pendingCount == 1 ? '' : 's'}',
               style: TextStyle(
                 color: disabled ? _textSec : _textPrim,

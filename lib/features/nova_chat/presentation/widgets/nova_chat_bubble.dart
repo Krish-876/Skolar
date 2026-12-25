@@ -80,6 +80,22 @@ class NovaChatBubble extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildPolymorphicContent(context),
+          if (message.status == MessageStatus.error && message.canRetry)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFB388FF),
+                  side: BorderSide(
+                    color: const Color(0xFFB388FF).withValues(alpha: 0.5),
+                  ),
+                ),
+                onPressed: () =>
+                    ref.read(novaChatProvider.notifier).retry(message.id),
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Try again'),
+              ),
+            ),
           if (turnId != null && proposals.isNotEmpty)
             NovaProposalCard(
               turnId: turnId,
