@@ -247,6 +247,49 @@ final _verdict = RegExp(
 );
 
 void main() {
+  group('next topic from the level check', () {
+    test('confirm_problem is read; a topic without one shows its name', () {
+      final plain = _parse(_forecast(next: _next())).nextTopic!;
+      expect(plain.confirm, isNull);
+      expect(plain.title, plain.name);
+
+      final likely = _parse(
+        _forecast(
+          next: {
+            ..._next(),
+            'confirm_problem': {
+              'title': ' Missing Number ',
+              'url': 'https://leetcode.com/problems/missing-number/',
+              'minutes': 30,
+            },
+          },
+        ),
+      ).nextTopic!;
+      expect(likely.confirm!.title, 'Missing Number');
+      expect(
+        likely.confirm!.url,
+        'https://leetcode.com/problems/missing-number/',
+      );
+      expect(likely.confirm!.minutes, 30);
+      expect(likely.title, 'Confirm: Missing Number');
+    });
+
+    test('a malformed confirm_problem is ignored', () {
+      for (final bad in <Object?>[
+        null,
+        'Fizz Buzz',
+        {'title': '', 'url': 'https://x.test'},
+        {'title': 'Fizz Buzz'},
+      ]) {
+        final t = _parse(
+          _forecast(next: {..._next(), 'confirm_problem': bad}),
+        ).nextTopic!;
+        expect(t.confirm, isNull);
+        expect(t.title, t.name);
+      }
+    });
+  });
+
   group('in plain words', () {
     test('year 1: internships usually begin in July 2028, weeks away', () {
       final f = _parse(_year1NoTrack);
@@ -455,6 +498,28 @@ void main() {
         findsOneWidget,
       );
       expect(forecast.loads, 2);
+    });
+
+    testWidgets('a likely known topic is shown as its confirming problem', (
+      tester,
+    ) async {
+      final next = {
+        ..._next(id: _dsa1, name: 'Your first LeetCode problems'),
+        'est_minutes': 10,
+        'confirm_problem': {
+          'title': 'Fizz Buzz',
+          'url': 'https://leetcode.com/problems/fizz-buzz/',
+          'minutes': 10,
+        },
+      };
+      await _pump(tester, _answering(_forecast(next: next)));
+      expect(find.text('Confirm: Fizz Buzz'), findsOneWidget);
+      expect(find.text('Your first LeetCode problems'), findsNothing);
+      expect(
+        find.text('Data Structures and Algorithms · about 10 min'),
+        findsOneWidget,
+      );
+      expect(find.text('Start DSA'), findsOneWidget); // the button is unchanged
     });
 
     testWidgets('year 3, behind: needed next to studied', (tester) async {

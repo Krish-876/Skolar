@@ -131,6 +131,7 @@ class TrackTopic:
     must_have: bool = True
     standing: str | None = None  # level check: "known" | "not_for_language" (left out) | "likely_known"
     confirm_problem: str | None = None  # likely_known: the one problem that confirms it (topic sized to it)
+    confirm_url: str | None = None  # that problem's link
 
 
 @dataclass(frozen=True)

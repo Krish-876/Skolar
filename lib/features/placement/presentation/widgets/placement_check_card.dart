@@ -149,7 +149,7 @@ class _Body extends StatelessWidget {
         else ...[
           if (next.source == NextTopicSource.nextTrack)
             Text(nextTrackLine, style: placementMuted),
-          Text(next.name, style: placementText(weight: FontWeight.w600)),
+          Text(next.title, style: placementText(weight: FontWeight.w600)),
           Text(
             '${placementTrackName(next.track)} · about ${next.minutes} min',
             style: placementMuted,

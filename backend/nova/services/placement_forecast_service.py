@@ -39,6 +39,7 @@ from nova.services.knowledge_tracks import TRACKS
 from nova.services.placement_forecast import (
     CORE_AREAS,
     DEFAULT_FORECAST_CONFIG,
+    LEFT_OUT_STANDINGS,
     ForecastInput,
     GateKind,
     SemesterRecord,
@@ -261,6 +262,7 @@ def forecast_input(
                 must_have=row.get("is_optional") is not True,
                 standing=kind if kind in (KNOWN, NOT_FOR_LANGUAGE, LIKELY) else None,
                 confirm_problem=confirm.title if confirm is not None else None,
+                confirm_url=confirm.url if confirm is not None else None,
             )
         )
     topics.sort(key=lambda t: (t.area, t.topic.template_order, t.topic.id))
@@ -335,6 +337,12 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
     track with unfinished must-have topics always gives a topic.  None only when neither the tracks
     of 1 or 2 nor any core track has an unfinished must-have topic.  ``track_state`` says whether the
     topic's track is "active", "paused" or "not_started".
+
+    Level check (only for a student it changes, see :func:`forecast_input`): a known or
+    not-for-language topic counts as finished, so it is never named and is a met prerequisite.  A
+    likely known topic is named as its one confirming problem: ``confirm_problem`` gives that
+    problem's title, link and minutes (``est_minutes`` is the same minutes).  Every other topic has
+    no ``confirm_problem`` key, so its answer is exactly what it was.
     """
     uid = _uuid(user_id) or user_id
     profile = raw.profile or {}
@@ -365,7 +373,13 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
         def open_(tid: str) -> bool:
             """Still to do in one of ``tracks``, and something the app can open."""
             t = by_id.get(tid)
-            return t is not None and t.area in tracks and t.topic.status not in _FINISHED and nameable(tid)
+            return (
+                t is not None
+                and t.area in tracks
+                and t.topic.status not in _FINISHED
+                and t.standing not in LEFT_OUT_STANDINGS
+                and nameable(tid)
+            )
 
         def order(t: TrackTopic) -> tuple[int, int, str]:
             return (tracks.index(t.area), t.topic.template_order, t.topic.id)
@@ -391,7 +405,7 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
                 break
     if pick is None:
         return None
-    return {
+    out: dict[str, Any] = {
         "id": pick.topic.id,
         "name": name_of(pick.topic.id),
         "track": pick.area,
@@ -400,3 +414,6 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
         "est_minutes": pick.topic.est_minutes,
         "source": source,
     }
+    if pick.confirm_problem is not None and pick.confirm_url is not None:
+        out["confirm_problem"] = {"title": pick.confirm_problem, "url": pick.confirm_url, "minutes": pick.topic.est_minutes}
+    return out
