@@ -5,6 +5,7 @@
   the history window and activity_log.  A table above one page costs one more query per page.
 * :func:`forecast_input` -- pure: rows in, :class:`placement_forecast.ForecastInput` out.  The
   backend reads with the service role, so every row is checked again for this student.
+* :func:`next_topic` -- pure: the one topic to study next (see its docstring).
 
 Track topics are the placement track: base topics with a track, own-campus college topics with a
 track and the student's own topics with a track.  Areas are their ``track`` ids; must-have means
@@ -34,7 +35,9 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, cast
 
+from nova.services.knowledge_tracks import TRACKS
 from nova.services.placement_forecast import (
+    CORE_AREAS,
     DEFAULT_FORECAST_CONFIG,
     ForecastInput,
     GateKind,
@@ -63,6 +66,7 @@ from nova.services.study_planner_service import (
 
 _PROFILE_SELECT = (
     "id, campus_id, student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
+    "student_tracks(user_id, track, started_on, paused_at), "
     + PROFILE_EMBED
 )
 _TOPIC_SELECT = (
@@ -146,6 +150,19 @@ def load_forecast_data(supabase: Any, user_id: str, today: date) -> RawForecastD
     return RawForecastData(profile, config, topics, tasks, activity, catalog)
 
 
+def _track_rows(raw: RawForecastData, uid: str, campus: str | None) -> dict[str, Mapping[str, Any]]:
+    """This student's readable track topic rows by id, first row of an id winning."""
+    rows: dict[str, Mapping[str, Any]] = {}
+    for raw_row in raw.topics:
+        tid = _uuid(raw_row.get("id"))
+        track = raw_row.get("track")
+        if tid is None or tid in rows or not isinstance(track, str) or not track.strip():
+            continue
+        if _readable(raw_row, uid, campus):
+            rows[tid] = raw_row
+    return rows
+
+
 def forecast_input(
     raw: RawForecastData,
     user_id: str,
@@ -171,14 +188,7 @@ def forecast_input(
             continue
         semesters.append(SemesterRecord(year, sem, starts, ends, is_open=s.get("closed_at") is None))
 
-    rows: dict[str, Mapping[str, Any]] = {}
-    for raw_row in raw.topics:
-        tid = _uuid(raw_row.get("id"))
-        track = raw_row.get("track")
-        if tid is None or tid in rows or not isinstance(track, str) or not track.strip():
-            continue
-        if _readable(raw_row, uid, campus):
-            rows[tid] = raw_row
+    rows = _track_rows(raw, uid, campus)
     links: dict[str, list[str]] = {}
     for tid, topic_row in rows.items():
         ps: list[str] = []
@@ -202,12 +212,12 @@ def forecast_input(
         if secs <= 0:
             continue
         task = a.get("tasks") if isinstance(a.get("tasks"), Mapping) else None
-        tid = _uuid(task.get("study_topic_id")) if task else None
-        if tid:
-            per_topic[tid] = per_topic.get(tid, 0.0) + secs
+        linked = _uuid(task.get("study_topic_id")) if task else None
+        if linked:
+            per_topic[linked] = per_topic.get(linked, 0.0) + secs
         day = _date(a.get("completed_on"))
         if day is not None and since <= day < end:
-            bucket = placement_day if tid is not None and tid in rows else other_day
+            bucket = placement_day if linked is not None and linked in rows else other_day
             bucket[day] = bucket.get(day, 0.0) + secs
 
     language, results = student_from_profile(profile, uid)
@@ -297,3 +307,96 @@ def problem_results(catalog: Catalog | None, results: Sequence[Result]) -> list[
         if area:
             out.append(ProblemResult(day=r.recorded_on, area=area, outcome=r.outcome, topic_id=topic))  # type: ignore[arg-type]
     return sorted(out, key=lambda p: (p.day, p.area, p.topic_id or ""))
+
+
+DEFAULT_TRACK = "dsa"
+_FINISHED = ("done", "skipped")
+
+
+def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[str, Any] | None:
+    """Pure: the one topic to study next, and why it was chosen (``source``).
+
+    1. "active_track": the first unfinished must-have topic whose prerequisites are met, from the
+       student's active (started, not paused) tracks.
+    2. "first_track": with no active track, the same from DSA (as if started: the app offers to
+       start it, or to open it when paused).
+    3. "next_track": when the tracks of 1 or 2 have no unfinished must-have topic left, the first
+       core track (:data:`placement_forecast.CORE_AREAS` order: dsa, os, then the rest) that is not
+       active and still has one, with its first topic as in 1.  The app offers to start that track,
+       or to open it when paused.
+
+    Within the tracks chosen from, tracks are taken in :data:`knowledge_tracks.TRACKS` order and
+    topics in ``sort_order`` then id.  Done and skipped topics are never named.  A prerequisite is
+    met as the weekly planner counts it: done, skipped, or in a track the student has not started or
+    has paused (here: any track not chosen from).  Only base topics with a name are named, as the
+    app's track pages show and open only those; a prerequisite that could never be named counts as
+    met too.  If every unfinished must-have topic still waits on something (only possible through an
+    optional prerequisite), the first one's chain is followed down to the topic that is ready, so a
+    track with unfinished must-have topics always gives a topic.  None only when neither the tracks
+    of 1 or 2 nor any core track has an unfinished must-have topic.  ``track_state`` says whether the
+    topic's track is "active", "paused" or "not_started".
+    """
+    uid = _uuid(user_id) or user_id
+    profile = raw.profile or {}
+    if _uuid(profile.get("id")) not in (None, uid):
+        profile = {}
+    states: dict[str, str] = {}
+    for tr in profile.get("student_tracks") or []:
+        name = tr.get("track")
+        if _uuid(tr.get("user_id")) not in (None, uid) or name not in TRACKS or not _date(tr.get("started_on")):
+            continue
+        state = "paused" if tr.get("paused_at") else "active"
+        if states.get(name) != "active":
+            states[name] = state
+    active = [t for t in TRACKS if states.get(t) == "active"]
+
+    rows = _track_rows(raw, uid, _uuid(profile.get("campus_id")))
+    by_id = {t.topic.id: t for t in inp.topics}
+
+    def name_of(tid: str) -> str:
+        return str(rows.get(tid, {}).get("name") or "").strip()
+
+    def nameable(tid: str) -> bool:
+        return rows.get(tid, {}).get("scope") == "base" and bool(name_of(tid))
+
+    def first_in(tracks: list[str]) -> TrackTopic | None:
+        """The topic to name from ``tracks``; None when they have no unfinished must-have topic."""
+
+        def open_(tid: str) -> bool:
+            """Still to do in one of ``tracks``, and something the app can open."""
+            t = by_id.get(tid)
+            return t is not None and t.area in tracks and t.topic.status not in _FINISHED and nameable(tid)
+
+        def order(t: TrackTopic) -> tuple[int, int, str]:
+            return (tracks.index(t.area), t.topic.template_order, t.topic.id)
+
+        def waiting_on(t: TrackTopic) -> list[TrackTopic]:
+            return sorted((by_id[p] for p in t.topic.prerequisites if open_(p)), key=order)
+
+        must = sorted((t for t in inp.topics if t.must_have and open_(t.topic.id)), key=order)
+        pick = next((t for t in must if not waiting_on(t)), None)
+        if pick is None and must:
+            pick, seen = must[0], {must[0].topic.id}
+            while blockers := [b for b in waiting_on(pick) if b.topic.id not in seen]:
+                pick = blockers[0]
+                seen.add(pick.topic.id)
+        return pick
+
+    source = "active_track" if active else "first_track"
+    pick = first_in(active or [DEFAULT_TRACK])
+    if pick is None:
+        source = "next_track"
+        for track in CORE_AREAS:
+            if track not in active and (pick := first_in([track])) is not None:
+                break
+    if pick is None:
+        return None
+    return {
+        "id": pick.topic.id,
+        "name": name_of(pick.topic.id),
+        "track": pick.area,
+        "track_name": TRACKS[pick.area],
+        "track_state": states.get(pick.area, "not_started"),
+        "est_minutes": pick.topic.est_minutes,
+        "source": source,
+    }

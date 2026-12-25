@@ -6,6 +6,8 @@ import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provi
 import 'package:Skolar/features/dashboard/presentation/providers/finished_topic_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/streak_celebration_provider.dart';
 import 'package:Skolar/features/focus_session/services/focus_haptic_service.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import 'package:Skolar/features/focus_session/services/focus_notification_service.dart';
 import 'package:Skolar/features/focus_session/services/focus_pip_service.dart';
 import 'package:Skolar/features/focus_session/services/focus_sound_service.dart';
@@ -28,6 +30,13 @@ import '../widgets/focus_background.dart';
 import '../widgets/phase_takeover.dart';
 import '../widgets/analog_clock_painter.dart';
 import '../widgets/focus_tutorial_callout.dart';
+
+/// What a saved focus session changes on Home, loaded again: the progress
+/// stats (heatmap and hours) and the Placement check, which counts focused
+/// time.
+void refreshAfterFocusSessionSaved(ProviderContainer container) => container
+  ..invalidate(progressStatsProvider)
+  ..invalidate(placementForecastProvider);
 
 /// Colors that differ between the real (dark) body and its light-theme
 /// break clone. Everything structural (layout, sizing, which widgets exist)
@@ -491,7 +500,8 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
 
   /// Inserts one activity_log row for this completed session, then
   /// invalidates progressStatsProvider so the dashboard heatmap and
-  /// hours badges update without requiring a restart.
+  /// hours badges update without requiring a restart (and the Placement
+  /// check, which counts focused time).
   ///
   /// Write failures surface as a SnackBar but do NOT block the
   /// completion UX — the timer still completes and the sound still plays.
@@ -507,8 +517,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     service
         .logFocusSession(durationSeconds: focusSeconds, clientId: clientId)
         .then((_) {
-          // Refresh dashboard stats so heatmap + hours update immediately.
-          container.invalidate(progressStatsProvider);
+          refreshAfterFocusSessionSaved(container);
         })
         .catchError((Object e) {
           if (!mounted) return;
@@ -542,7 +551,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     service
         .logFocusSession(durationSeconds: focusSeconds, clientId: clientId)
         .then((_) {
-          container.invalidate(progressStatsProvider);
+          refreshAfterFocusSessionSaved(container);
         })
         .catchError((Object e) {
           if (!mounted) return;

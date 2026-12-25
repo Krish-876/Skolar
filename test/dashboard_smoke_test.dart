@@ -2,12 +2,35 @@ import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
+import 'package:Skolar/features/placement/data/placement_forecast_datasource.dart';
+import 'package:Skolar/features/placement/domain/placement_forecast.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/upcoming_events_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _User extends SignedInUserId {
+  @override
+  String? build() => 'user-1';
+}
+
+/// A student with no placement study yet.
+class _Forecast implements PlacementForecastDataSource {
+  @override
+  Future<PlacementForecast> load(String userId) async =>
+      const PlacementForecast(
+        outlook: ForecastOutlook.unknown,
+        gate: null,
+        weeksToGate: null,
+        topicsLeft: 40,
+        placementHoursPerWeek: null,
+        hoursPerWeekNeeded: null,
+      );
+}
 
 Future<void> _settle(WidgetTester tester, {int ticks = 20}) async {
   for (var i = 0; i < ticks; i++) {
@@ -44,6 +67,8 @@ void main() {
           dashboardDataSourceProvider.overrideWithValue(
             DashboardDummyDataSource(),
           ),
+          placementForecastDataSourceProvider.overrideWithValue(_Forecast()),
+          signedInUserIdProvider.overrideWith(_User.new),
         ],
         child: const MaterialApp(home: DashboardPage()),
       ),
@@ -51,6 +76,12 @@ void main() {
     await _settle(tester);
 
     expect(find.textContaining('Halo'), findsOneWidget);
+    // The Placement check sits at the top of Home, above the progress card.
+    expect(find.text('Placement check'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Placement check')).dy,
+      lessThan(tester.getTopLeft(find.byType(ClosedProgressCard)).dy),
+    );
     expect(find.text('days'), findsWidgets);
     expect(find.text('Weekly analysis'), findsOneWidget);
 
