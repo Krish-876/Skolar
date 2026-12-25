@@ -1,0 +1,129 @@
+"""GET /forecast/{user_id}: personal placement forecast (read-only, no LLM).
+
+Logic in placement_forecast (pure) and placement_forecast_service (reads)."""
+
+import logging
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from nova.api.deps import get_supabase, rate_limit
+from nova.services.knowledge_tracks import track_for
+from nova.services.local_date import student_today
+from nova.services.placement_forecast import ForecastValidationError, forecast
+from nova.services.placement_forecast_service import forecast_input, load_forecast_data
+from nova.services.study_planner_service import PlanRequestError
+from shared.http import server_error
+
+logger = logging.getLogger(__name__)
+router = APIRouter(tags=["forecast"])
+
+Outlook = Literal["done", "safe", "likely", "at_risk", "behind", "unknown"]
+
+
+class ForecastGate(BaseModel):
+    kind: Literal["internship", "placement"]
+    date: str
+    semester: str = Field(..., description="The semester the gate is tied to: 3-1 (internships) or 4-1 (placements).")
+    semester_starts_on: str
+    source: Literal["semester_record", "projected"]
+    basis: Literal["usual"] = Field(..., description="Always 'usual': the usual timing, never a confirmed date.")
+    passed: bool
+
+
+class ForecastArea(BaseModel):
+    area: str
+    pace: float = Field(..., description="Minutes taken per estimated minute; above 1 is slower than estimated.")
+    pace_source: Literal["own", "overall"]
+    evidence_hours: float
+    must_have_hours_left: float
+    topics_left: int
+    problem_results: dict[str, int]
+
+
+class ForecastResponse(BaseModel):
+    today: str
+    areas_judged: list[str] = Field(
+        ..., description="Areas judged: the requested ones, else the core areas and every other area with topics."
+    )
+    missing_core_areas: list[str] = Field(
+        ...,
+        description=(
+            "Judged areas with no must-have topic (with no areas requested: core areas dsa, os, dbms, cn, oop, "
+            "aptitude). Any here caps the outlook at 'likely'."
+        ),
+    )
+    topics_left: int
+    must_have_hours_left: float
+    must_have_hours_left_range: list[float]
+    hours_per_week: dict[str, float | None] = Field(
+        ...,
+        description=(
+            "placement (time on placement topics), other_study and stated, by calendar week over recorded weeks; "
+            "null = nothing recorded. A week with no record is unknown, never zero."
+        ),
+    )
+    finish: dict[str, str | None] = Field(
+        ..., description="early, likely and late, from placement hours really studied; null = unknown."
+    )
+    finish_weeks: dict[str, float | None]
+    if_stated_hours: dict[str, Any] | None = Field(
+        ..., description="What all stated hours on placement topics would give; null without placement study."
+    )
+    gate: ForecastGate | None
+    weeks_to_gate: float | None
+    hours_per_week_needed: float | None
+    hours_per_week_needed_cautious: float | None
+    outlook: Outlook
+    overall_pace: float
+    slowest_areas: list[str]
+    areas: list[ForecastArea]
+    evidence: dict[str, Any]
+    problem_results: dict[str, int]
+    notes: list[dict[str, Any]]
+
+
+@router.get(
+    "/forecast/{user_id}",
+    response_model=ForecastResponse,
+    summary="When the student will finish the must-have placement topics, against their next gate",
+    description=(
+        "Read-only. Must-have (non-optional) track topics left; hours a week on placement topics, on other "
+        "study and stated, by calendar week (a week with no record is unknown); a finish range (early, likely, "
+        "late) from placement hours really studied, with what all stated hours would give shown separately; "
+        "the usual internship or placement gate worked out from the student's semester records; hours a week "
+        "needed; slowest areas; the areas judged and any core area with no topics yet; and how much evidence "
+        "it rests on. No finish date or outlook without placement study recorded."
+    ),
+)
+def get_forecast(
+    user_id: str,
+    kind: Literal["internship", "placement"] | None = Query(
+        default=None, description="Gate to compare with; default the next one ahead."
+    ),
+    areas: str | None = Query(default=None, description="Comma-separated tracks (ids or names); default every track."),
+    _limited: str = Depends(rate_limit("nova")),
+    supabase: Any = Depends(get_supabase),
+):
+    chosen: list[str] | None = None
+    if areas is not None:
+        chosen = []
+        for name in (a.strip() for a in areas.split(",")):
+            if not name:
+                continue
+            track = track_for(name)
+            if track is None:
+                raise HTTPException(status_code=422, detail=f"Unknown track: {name[:40]}")
+            chosen.append(track)
+        if not chosen:
+            raise HTTPException(status_code=422, detail="areas is empty.")
+    today = student_today()
+    try:
+        raw = load_forecast_data(supabase, user_id, today)
+        result = forecast(forecast_input(raw, user_id, today, areas=chosen, gate_kind=kind))
+    except (PlanRequestError, ForecastValidationError) as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    except Exception:
+        raise server_error(logger, "Forecast failed.") from None
+    return result.to_dict()
