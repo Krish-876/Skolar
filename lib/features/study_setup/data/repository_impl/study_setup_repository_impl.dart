@@ -90,8 +90,10 @@ class StudySetupRepositoryImpl implements StudySetupRepository {
       });
 
   @override
-  Future<Either<Failure, void>> saveGate(StudentGate gate) =>
-      _guard(() => dataSource.saveGate(gate));
+  Future<Either<Failure, void>> saveGate(
+    StudentGate gate, {
+    bool goalChanged = true,
+  }) => _guard(() => dataSource.saveGate(gate, goalChanged: goalChanged));
 
   @override
   Future<Either<Failure, void>> markGateDone(String gateId) =>

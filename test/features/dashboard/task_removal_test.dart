@@ -384,6 +384,25 @@ void main() {
       expect(find.text('Skip this topic'), findsNothing);
     });
 
+    testWidgets('no goal note for a task of a paused goal: it will not come '
+        'back', (tester) async {
+      await _pump(
+        tester,
+        [_goalTask],
+        goals: const [
+          StudentGoal(
+            id: 'g1',
+            title: 'Research',
+            weeklyMinutes: 180,
+            paused: true,
+          ),
+        ],
+      );
+      await _longPress(tester, 'Research');
+      expect(find.text('Remove just this task'), findsOneWidget);
+      expect(find.text(_goalNote), findsNothing);
+    });
+
     testWidgets('no goal note on other tasks, even with a goal of that name', (
       tester,
     ) async {

@@ -8,6 +8,8 @@ import 'package:intl/intl.dart';
 import 'package:Skolar/core/errors/either.dart';
 import 'package:Skolar/core/errors/failures.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/deadline_reminders/deadline_reminders.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
     show ChunkyButton;
@@ -27,7 +29,10 @@ Future<void> showGateSheet(BuildContext context, {StudentGate? gate}) =>
     );
 
 /// Add or edit one window gate: a registration, proposal or form deadline.
-/// An existing gate can also be marked done or deleted from here.
+/// An existing gate can also be marked done or deleted from here. An optional
+/// "Goal" links it to one of the student's confirmed, unpaused goals (when
+/// editing, also to its linked goal if that one is paused).
+
 class GateSheet extends ConsumerStatefulWidget {
   /// Null to add a new one.
   final StudentGate? gate;
@@ -47,6 +52,12 @@ class _GateSheetState extends ConsumerState<GateSheet> {
   late GateKind _kind = widget.gate?.kind ?? GateKind.registration;
   late DateTime? _dueDate = widget.gate?.dueDate;
   late DateTime? _checkedOn = widget.gate?.checkedOn;
+  late String? _careerUnitId = widget.gate?.careerUnitId;
+
+  /// Whether the student picked a different goal than the deadline had. When
+  /// editing, the goal is sent only then, so an untouched form never
+  /// overwrites a link that changed elsewhere.
+  bool _goalChanged = false;
   bool _saving = false;
   String? _error;
 
@@ -57,6 +68,8 @@ class _GateSheetState extends ConsumerState<GateSheet> {
     _sourceUrl.dispose();
     super.dispose();
   }
+
+  bool get _editing => widget.gate?.id != null;
 
   DateTime get _today {
     final now = ref.read(setupClockProvider)();
@@ -94,6 +107,7 @@ class _GateSheetState extends ConsumerState<GateSheet> {
       leadDays: leadDays!,
       sourceUrl: url.isEmpty ? null : url,
       checkedOn: _checkedOn,
+      careerUnitId: _goalToSave(),
     );
   }
 
@@ -130,7 +144,12 @@ class _GateSheetState extends ConsumerState<GateSheet> {
 
   Future<void> _save() async {
     final gate = _validated();
-    if (gate != null) await _run((r) => r.saveGate(gate), saving: true);
+    if (gate != null) {
+      await _run(
+        (r) => r.saveGate(gate, goalChanged: !_editing || _goalChanged),
+        saving: true,
+      );
+    }
   }
 
   Future<void> _delete() async {
@@ -179,6 +198,65 @@ class _GateSheetState extends ConsumerState<GateSheet> {
       initialDate: initial,
       firstDate: first,
       lastDate: last,
+    );
+  }
+
+  /// The goal to save: the one picked, unless the goals loaded and it is not
+  /// among them (deleted meanwhile), which saves no goal. While they load or
+  /// when they fail to load, the link stays as it was.
+  String? _goalToSave() {
+    final options = ref.read(goalOptionsProvider).valueOrNull;
+    if (options == null || _careerUnitId == null) return _careerUnitId;
+    final choices = deadlineGoalChoices(
+      options,
+      linkedId: widget.gate?.careerUnitId,
+    );
+    return choices.any((c) => c.id == _careerUnitId) ? _careerUnitId : null;
+  }
+
+  /// The optional goal. Hidden while the goals load, when they fail to load
+  /// (the link is then kept as it was) and when there is nothing to pick.
+  Widget _goalPicker(
+    TextStyle text,
+    InputDecoration Function(String label, {String? hint}) field,
+  ) {
+    final options = ref.watch(goalOptionsProvider).valueOrNull;
+    if (options == null) return const SizedBox.shrink();
+    final linked = widget.gate?.careerUnitId;
+    final choices = deadlineGoalChoices(options, linkedId: linked);
+    if (choices.isEmpty) return const SizedBox.shrink();
+    // A link to a goal that is no longer there shows (and saves) as "No goal".
+    final value = choices.any((c) => c.id == _careerUnitId)
+        ? _careerUnitId
+        : null;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppTheme.sm),
+      child: DropdownButtonFormField<String?>(
+        key: const Key('gate_goal'),
+        initialValue: value,
+        isExpanded: true,
+        dropdownColor: AppTheme.surfaceLight,
+        style: text,
+        decoration: field('Goal (optional)'),
+        items: [
+          DropdownMenuItem<String?>(child: Text('No goal', style: text)),
+          for (final c in choices)
+            DropdownMenuItem<String?>(
+              value: c.id,
+              child: Text(
+                c.paused ? '${c.name} (paused)' : c.name,
+                overflow: TextOverflow.ellipsis,
+                style: text,
+              ),
+            ),
+        ],
+        onChanged: _saving
+            ? null
+            : (id) => setState(() {
+                _careerUnitId = id;
+                _goalChanged = id != widget.gate?.careerUnitId;
+              }),
+      ),
     );
   }
 
@@ -245,6 +323,7 @@ class _GateSheetState extends ConsumerState<GateSheet> {
                   ),
               ],
             ),
+            _goalPicker(text, field),
             ListTile(
               contentPadding: EdgeInsets.zero,
               enabled: !_saving,

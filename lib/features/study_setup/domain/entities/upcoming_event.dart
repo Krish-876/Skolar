@@ -34,6 +34,10 @@ class StudentGate {
   /// The day the student last confirmed the date at [sourceUrl].
   final DateTime? checkedOn;
 
+  /// The goal (a `career_units` row of this student) the deadline belongs
+  /// to, if any.
+  final String? careerUnitId;
+
   const StudentGate({
     this.id,
     required this.title,
@@ -42,6 +46,7 @@ class StudentGate {
     this.leadDays = gateDefaultLeadDays,
     this.sourceUrl,
     this.checkedOn,
+    this.careerUnitId,
   });
 
   factory StudentGate.fromRow(Map<String, dynamic> row) => StudentGate(
@@ -54,6 +59,7 @@ class StudentGate {
     checkedOn: row['checked_on'] == null
         ? null
         : DateTime.parse(row['checked_on'] as String),
+    careerUnitId: row['career_unit_id'] as String?,
   );
 
   /// The columns the student edits, as a `student_gates` row.
@@ -64,6 +70,7 @@ class StudentGate {
     'lead_days': leadDays,
     'source_url': sourceUrl,
     'checked_on': checkedOn == null ? null : plainDate(checkedOn!),
+    'career_unit_id': careerUnitId,
   };
 }
 
