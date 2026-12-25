@@ -7,6 +7,7 @@ import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
+import 'package:Skolar/features/deadline_reminders/deadline_reminders.dart';
 
 import '../../domain/entities/study_setup.dart';
 import '../../domain/entities/upcoming_event.dart';
@@ -112,22 +113,28 @@ class UpcomingEventsCard extends ConsumerWidget {
       final data = async.requireValue.data;
       final hasPast = data.hasPast || data.events.isNotEmpty;
       return _CardShell(
-        child: ListTile(
-          leading: const Icon(
-            Icons.event_outlined,
-            color: AppTheme.accentPurple,
-          ),
-          title: Text(
-            hasPast ? 'Add your next exam date' : 'Set exam dates',
-            style: _style(15, AppTheme.onBackground, FontWeight.w600),
-          ),
-          subtitle: Text(
-            'See how many days you have left to prepare, or add a '
-            'registration or form deadline.',
-            style: _style(12, AppTheme.onBackground2),
-          ),
-          trailing: const _AddGateButton(),
-          onTap: () => context.push(AppRoutes.subjects),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(
+                Icons.event_outlined,
+                color: AppTheme.accentPurple,
+              ),
+              title: Text(
+                hasPast ? 'Add your next exam date' : 'Set exam dates',
+                style: _style(15, AppTheme.onBackground, FontWeight.w600),
+              ),
+              subtitle: Text(
+                'See how many days you have left to prepare, or add a '
+                'registration or form deadline.',
+                style: _style(12, AppTheme.onBackground2),
+              ),
+              trailing: const _AddGateButton(),
+              onTap: () => context.push(AppRoutes.subjects),
+            ),
+            const RemindersSwitch(),
+          ],
         ),
       );
     }
@@ -158,6 +165,7 @@ class UpcomingEventsCard extends ConsumerWidget {
               ],
             ),
           ),
+          const RemindersSwitch(),
           if (savedAt != null) _OfflineNote(savedAt: savedAt, today: today),
           for (final (i, event) in events.take(_shownOnCard).indexed) ...[
             if (i > 0) _ruledLine,
@@ -343,6 +351,100 @@ class _OfflineNote extends ConsumerWidget {
             onPressed: () => ref.invalidate(upcomingEventsProvider),
             child: const Text('Retry'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Turns deadline reminders and the weekly check-in on or off on this device.
+class RemindersSwitch extends ConsumerWidget {
+  const RemindersSwitch({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final enabled = ref.watch(remindersEnabledProvider);
+    final on = enabled.valueOrNull ?? true;
+    final access = ref.watch(notificationAccessProvider).valueOrNull;
+    final row = MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 10, 0),
+        child: Row(
+          children: [
+            Icon(
+              on
+                  ? Icons.notifications_active_outlined
+                  : Icons.notifications_off_outlined,
+              size: 18,
+              color: AppTheme.onBackground2,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Reminders',
+                style: _style(13, AppTheme.onBackground2, FontWeight.w500),
+              ),
+            ),
+            Switch(
+              value: on,
+              activeThumbColor: AppTheme.accentPurple,
+              onChanged: enabled.hasValue
+                  ? (value) =>
+                        ref.read(remindersEnabledProvider.notifier).set(value)
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!on || !enabled.hasValue) return row;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        row,
+        if (access == NotificationAccess.off ||
+            access == NotificationAccess.blocked)
+          _NotificationsOffNote(blocked: access == NotificationAccess.blocked),
+      ],
+    );
+  }
+}
+
+/// Under the switch when reminders are on but the phone hides them.
+class _NotificationsOffNote extends ConsumerWidget {
+  /// The system prompt may not show again: point to the phone's settings.
+  final bool blocked;
+
+  const _NotificationsOffNote({required this.blocked});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(44, 0, 10, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Notifications are off for Skolar',
+                  style: _style(12, AppTheme.star, FontWeight.w600),
+                ),
+                if (blocked)
+                  Text(
+                    'Turn them on in your phone settings.',
+                    style: _style(12, AppTheme.onBackground2),
+                  ),
+              ],
+            ),
+          ),
+          if (!blocked)
+            TextButton(
+              onPressed: () =>
+                  ref.read(notificationAccessProvider.notifier).request(),
+              child: const Text('Allow'),
+            ),
         ],
       ),
     );
