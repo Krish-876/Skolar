@@ -338,6 +338,38 @@ def test_career_unit_unpause_by_name(fake_supabase: _FakeSupabase, dummy_snapsho
     assert all_cus[0]["description"] == "New description"
 
 
+def test_confirming_an_existing_weekly_goal_keeps_its_minutes(
+    fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any]
+) -> None:
+    """A goal the student made in the app (weekly_minutes set) that Nova proposes again: confirming
+    updates the same row and never touches weekly_minutes."""
+    user_id = "user-test"
+    goal = fake_supabase.table("career_units").insert({
+        "user_id": user_id,
+        "name": "Open source",
+        "weekly_minutes": 150,
+        "paused_at": None,
+        "confirmed_at": "2026-12-01T00:00:00Z",
+        "source": "student",
+    }).execute().data[0]
+
+    p = create_proposals(
+        fake_supabase,  # type: ignore[arg-type]
+        user_id,
+        "t-goal",
+        [RawProposedFact(kind="career_unit", text="open source", description="Contributing to OSS")],
+        dummy_snapshot,
+    )[0]
+    res = confirm_proposal(fake_supabase, user_id, p.id)  # type: ignore[arg-type]
+
+    assert res.resulting_row_id == goal["id"]
+    rows = fake_supabase.table("career_units").rows
+    assert len(rows) == 1
+    assert rows[0]["weekly_minutes"] == 150
+    assert rows[0]["source"] == "student"
+    assert rows[0]["description"] == "Contributing to OSS"
+
+
 def test_reject_proposal(fake_supabase: _FakeSupabase, dummy_snapshot: dict[str, Any]) -> None:
     user_id = "user-test"
     p = create_proposals(

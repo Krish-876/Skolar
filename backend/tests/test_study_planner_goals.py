@@ -1,4 +1,4 @@
-"""Weekly goal minimums in the weekly planner (student_goals).
+"""Weekly goal minimums in the weekly planner (career_units.weekly_minutes).
 
 No network, no keys. Reuses the helpers and the filter-ignoring fake client of
 test_study_planner_service.py. TODAY is Tuesday 2026-12-22: the plan runs Tuesday to Monday, so it
@@ -37,11 +37,12 @@ NEXT_MONDAY = TODAY + timedelta(days=6)
 
 def goal(title: str = "Research", minutes: int = 180, *, gid: str = G1, user: str = ME,
          created: str = "2026-12-01T00:00:00+00:00") -> dict:
-    return {"id": gid, "user_id": user, "title": title, "weekly_minutes": minutes, "created_at": created}
+    return {"id": gid, "user_id": user, "name": title, "weekly_minutes": minutes, "created_at": created,
+            "confirmed_at": created, "paused_at": None}
 
 
 def prof_with(*goals: dict, **kw: Any) -> dict:
-    return {**profile(**kw), "student_goals": list(goals)}
+    return {**profile(**kw), "career_units": list(goals)}
 
 
 def goal_session(day: date, minutes: int, title: str = "Research", *, user: str = ME, topic_id: str | None = None,
@@ -243,11 +244,11 @@ def test_another_students_goals_are_never_read():
     # A profile row that is not this student's gives no goals at all.
     assert student_goals({**mine_and_theirs, "id": OTHER}, ME) == []
     # Loading: goals come only embedded in this student's users row (filtered by id), never from an
-    # unfiltered student_goals read.
+    # unfiltered career_units read.
     db = world([], prof=mine_and_theirs)
     load_plan_data(db, ME, TODAY)
-    assert "student_goals(" in sps._PROFILE_SELECT
-    assert all(name != "student_goals" for name, _ in db.log)
+    assert "career_units!career_units_user_id_fkey(" in sps._PROFILE_SELECT
+    assert all(name != "career_units" for name, _ in db.log)
     assert db.queries() == 5
 
 
@@ -272,3 +273,66 @@ def test_repeating_the_request_changes_nothing_when_days_are_tight():
         call(db, req=str(uid(2001)), now=late)
         again = call(db, req=str(uid(2002)), now=late)
         assert not again["saved"], again["changes"]
+
+
+# --------------------------------------------------------------------------- #
+# career_units: only confirmed, unpaused goals with weekly minutes reserve time
+# --------------------------------------------------------------------------- #
+
+
+def test_only_confirmed_unpaused_units_with_minutes_are_goals():
+    paused = {**goal("Paused", 120, gid=G2), "paused_at": "2026-12-20T00:00:00+00:00"}
+    unconfirmed = {**goal("Unconfirmed", 120, gid=uid(80004)), "confirmed_at": None}
+    interest = {**goal("Backend roles", gid=uid(80005)), "weekly_minutes": None}  # a Nova interest, no weekly time
+    prof = prof_with(goal(), paused, unconfirmed, interest)
+    assert student_goals(prof, ME) == [sps.Goal(G1, "Research", 180)]
+    week = build(raw([], prof=prof))
+    assert {p["title"] for p in week.payload} == {"Research"}
+
+
+def test_a_paused_goal_reserves_no_time():
+    t, kw = exam_topic(6, 200)
+    active = build(raw([t], prof=prof_with(goal(), **kw)))
+    paused = build(raw([t], prof=prof_with({**goal(), "paused_at": "2026-12-20T00:00:00+00:00"}, **kw)))
+    without = build(raw([t], prof=prof_with(**kw)))
+    assert goal_items(active) and not goal_items(paused)
+    assert paused.payload == without.payload and paused.status == without.status
+    assert not [w for w in paused.warnings if w["code"] == "goal_minimum_short"]
+
+
+def _shown(body: dict, title: str = "Research") -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for day, items in body["days"].items():
+        for x in items:
+            if x["title"] == title:
+                out.setdefault(day, []).append(x)
+    return out
+
+
+def test_pausing_and_resuming_between_two_plans():
+    t, kw = exam_topic(6, 200)
+    research = goal()
+    db = world([t], prof=prof_with(research, **kw))
+
+    first = call(db, req=str(uid(3001)))
+    planned = _shown(first)
+    assert first["saved"] and sum(x["minutes"] for d, xs in planned.items() if d <= SUNDAY.isoformat() for x in xs) == 180
+    later_ids = {x["id"] for d, xs in planned.items() if d > TODAY.isoformat() for x in xs}
+    assert later_ids
+
+    # Paused in the app: the next plan reserves nothing and drops the goal's later tasks.
+    research["paused_at"] = "2026-12-22T10:00:00+00:00"
+    second = call(db, req=str(uid(3002)))
+    assert not any(d > TODAY.isoformat() for d in _shown(second))
+    assert later_ids <= set(second["changes"]["dropped"])
+    assert not [w for w in second["warnings"] if w["code"] == "goal_minimum_short"]
+    dropped = {r["id"] for r in db.tables["tasks"] if r["id"] in later_ids and r["status"] == "dropped"}
+    assert dropped == later_ids
+
+    # Resumed: the week's minimum is back, on new ids (a dropped id is never sent again).
+    research["paused_at"] = None
+    third = call(db, req=str(uid(3003)))
+    again = _shown(third)
+    assert third["saved"]
+    assert sum(x["minutes"] for d, xs in again.items() if d <= SUNDAY.isoformat() for x in xs) == 180
+    assert not {x["id"] for xs in again.values() for x in xs} & later_ids

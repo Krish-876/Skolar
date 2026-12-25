@@ -696,7 +696,7 @@ void main() {
       expect(w.repo.calls, hasLength(1)); // no new plan
     });
 
-    testWidgets('editing and deleting a goal', (tester) async {
+    testWidgets('editing and removing a goal', (tester) async {
       final w = _World();
       w.goals.goals.add(
         const StudentGoal(id: 'g1', title: 'Research', weeklyMinutes: 180),
@@ -717,12 +717,13 @@ void main() {
 
       await tester.tap(_inSheet(find.byKey(const ValueKey('goal_g1'))));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Delete'));
+      await tester.ensureVisible(find.text('Remove'));
+      await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
-      expect(find.text('Delete this goal?'), findsOneWidget);
-      await tester.tap(find.text('Delete').last);
+      expect(find.text('Remove this goal?'), findsOneWidget);
+      await tester.tap(find.text('Remove').last);
       await tester.pumpAndSettle();
-      expect(w.goals.deleted, ['g1']);
+      expect(w.goals.removed, ['g1']);
       expect(_inSheet(find.text('Research')), findsNothing);
       expect(w.repo.calls, hasLength(3));
     });
@@ -781,12 +782,12 @@ void main() {
           find.text(
             "• Pause your weekly goals: without the time set aside for "
             "Research, everything else would fit. Nova won't do this for "
-            'you. Change or delete a goal under Weekly goals.',
+            'you. Pause, change or remove a goal under Weekly goals.',
           ),
         ),
         findsOneWidget,
       );
-      expect(w.goals.deleted, isEmpty);
+      expect(w.goals.removed, isEmpty);
       expect(w.goals.saved, isEmpty);
       expect(w.repo.calls.where((c) => !c.dryRun), isEmpty);
     });
@@ -809,6 +810,199 @@ void main() {
         findsOneWidget,
       );
       expect(_inSheet(find.text('Use this plan')), findsOneWidget);
+    });
+
+    testWidgets(
+      'a paused goal is listed as Paused; Resume and Pause plan again',
+      (tester) async {
+        final w = _World()
+          ..goals.goals.addAll(const [
+            StudentGoal(id: 'g1', title: 'Research', weeklyMinutes: 180),
+            StudentGoal(
+              id: 'g2',
+              title: 'Reading',
+              weeklyMinutes: 90,
+              paused: true,
+            ),
+          ]);
+        await _pump(tester, w);
+        await _open(tester);
+        expect(
+          _inSheet(find.byKey(const ValueKey('goal_paused_g2'))),
+          findsOne,
+        );
+        expect(
+          _inSheet(find.byKey(const ValueKey('goal_paused_g1'))),
+          findsNothing,
+        );
+        expect(_inSheet(find.text('1 h 30 min a week')), findsOneWidget);
+
+        // Resume the paused one.
+        await tester.tap(_inSheet(find.byKey(const ValueKey('goal_g2'))));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Paused: Nova plans no time for it until you resume it.'),
+          findsOneWidget,
+        );
+        expect(find.text('Pause'), findsNothing);
+        await tester.ensureVisible(find.text('Resume'));
+        await tester.tap(find.text('Resume'));
+        await tester.pumpAndSettle();
+        expect(w.goals.resumed, ['g2']);
+        expect(_inSheet(find.text('Paused')), findsNothing);
+        expect(w.repo.calls, hasLength(2));
+
+        // Pause the other.
+        await tester.tap(_inSheet(find.byKey(const ValueKey('goal_g1'))));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Pause'));
+        await tester.tap(find.text('Pause'));
+        await tester.pumpAndSettle();
+        expect(w.goals.paused, ['g1']);
+        expect(
+          _inSheet(find.byKey(const ValueKey('goal_paused_g1'))),
+          findsOne,
+        );
+        expect(w.repo.calls, hasLength(3));
+        expect(w.goals.removed, isEmpty);
+      },
+    );
+
+    testWidgets('resuming into a name clash says so and keeps it paused', (
+      tester,
+    ) async {
+      final w = _World()
+        ..goals.goals.add(
+          const StudentGoal(
+            id: 'g2',
+            title: 'Reading',
+            weeklyMinutes: 90,
+            paused: true,
+          ),
+        );
+      await _pump(tester, w);
+      await _open(tester);
+      await tester.tap(_inSheet(find.byKey(const ValueKey('goal_g2'))));
+      await tester.pumpAndSettle();
+      w.goals.fail = const StudentGoalException(
+        StudentGoalErrorKind.duplicateTitle,
+      );
+      await tester.ensureVisible(find.text('Resume'));
+      await tester.tap(find.text('Resume'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('You already have a goal with this name.'),
+        findsOneWidget,
+      );
+      expect(find.text('Edit weekly goal'), findsOneWidget);
+      expect(w.repo.calls, hasLength(1));
+    });
+
+    testWidgets('renaming to another goal\'s name says so', (tester) async {
+      final w = _World()
+        ..goals.goals.addAll(const [
+          StudentGoal(id: 'g1', title: 'Research', weeklyMinutes: 180),
+          StudentGoal(id: 'g2', title: 'Reading', weeklyMinutes: 90),
+        ]);
+      await _pump(tester, w);
+      await _open(tester);
+      await tester.tap(_inSheet(find.byKey(const ValueKey('goal_g2'))));
+      await tester.pumpAndSettle();
+      w.goals.fail = const StudentGoalException(
+        StudentGoalErrorKind.duplicateTitle,
+      );
+      await tester.enterText(find.byKey(const Key('goal_title')), 'research');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('You already have a goal with this name.'),
+        findsOneWidget,
+      );
+      expect(w.repo.calls, hasLength(1));
+    });
+
+    testWidgets('adding the name of a paused goal sets its time and says it is '
+        'paused', (tester) async {
+      final w = _World()
+        ..goals.goals.add(
+          const StudentGoal(
+            id: 'g2',
+            title: 'Reading',
+            weeklyMinutes: 90,
+            paused: true,
+          ),
+        );
+      await _pump(tester, w);
+      await _open(tester);
+      await _tapInSheet(tester, 'Add a weekly goal');
+      await tester.enterText(find.byKey(const Key('goal_title')), ' READING ');
+      await tester.enterText(find.byKey(const Key('goal_minutes')), '120');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(goalPausedNotice), findsOneWidget);
+      expect(
+        goalPausedNotice,
+        'This goal is paused. Resume it to plan time for it.',
+      );
+      expect(w.goals.saved.single.id, isNull);
+      expect(w.goals.goals.single.weeklyMinutes, 120);
+      expect(w.goals.goals.single.paused, isTrue);
+      expect(w.goals.resumed, isEmpty);
+
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text(goalPausedNotice), findsNothing);
+      expect(_inSheet(find.text('2 h a week')), findsOneWidget);
+      expect(_inSheet(find.byKey(const ValueKey('goal_paused_g2'))), findsOne);
+      expect(w.repo.calls, hasLength(2));
+    });
+
+    testWidgets('adding the name of an active goal sets its time, no notice', (
+      tester,
+    ) async {
+      final w = _World()
+        ..goals.goals.add(
+          const StudentGoal(id: 'g1', title: 'Research', weeklyMinutes: 180),
+        );
+      await _pump(tester, w);
+      await _open(tester);
+      await _tapInSheet(tester, 'Add a weekly goal');
+      await tester.enterText(find.byKey(const Key('goal_title')), 'research');
+      await tester.enterText(find.byKey(const Key('goal_minutes')), '60');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text(goalPausedNotice), findsNothing);
+      expect(w.goals.goals.single.id, 'g1');
+      expect(_inSheet(find.text('1 h a week')), findsOneWidget);
+    });
+
+    testWidgets('only paused goals: needs_topics does not promise goal time', (
+      tester,
+    ) async {
+      final w = _World()
+        ..goals.goals.add(
+          const StudentGoal(
+            id: 'g1',
+            title: 'Research',
+            weeklyMinutes: 180,
+            paused: true,
+          ),
+        )
+        ..repo.onPreview = () => plan(status: 'needs_topics');
+      await _pump(tester, w);
+      await _open(tester);
+      expect(
+        find.text(
+          'There are no study topics to plan yet, so this week has time for '
+          "your weekly goals. Add topics and we'll plan them too.",
+        ),
+        findsNothing,
+      );
+      expect(
+        find.text(statusMessage(WeekPlanStatus.needsTopics)),
+        findsOneWidget,
+      );
     });
 
     testWidgets('goals that fail to load do not block the plan', (

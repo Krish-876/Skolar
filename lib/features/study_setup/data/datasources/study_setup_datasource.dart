@@ -142,7 +142,10 @@ class StudySetupSupabaseDataSource implements StudySetupDataSource {
     _signedInUserId; // signed out is an error, not "no gates"
     final rows = await _client
         .from(_gatesTable)
-        .select('id, title, kind, due_date, lead_days, source_url, checked_on')
+        .select(
+          'id, title, kind, due_date, lead_days, source_url, checked_on, '
+          'career_unit_id',
+        )
         .eq('user_id', _signedInUserId)
         // No date filter: a missed gate stays until marked done or deleted.
         .isFilter('done_at', null)

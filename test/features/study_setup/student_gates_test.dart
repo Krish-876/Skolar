@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/core/errors/failures.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/study_setup/data/datasources/upcoming_events_cache.dart';
 import 'package:Skolar/features/study_setup/data/repository_impl/study_setup_repository_impl.dart';
 import 'package:Skolar/features/study_setup/domain/entities/upcoming_event.dart';
@@ -35,6 +37,7 @@ Map<String, dynamic> _gate(
   String kind = 'registration',
   int leadDays = 7,
   String id = 'g-1',
+  String? careerUnitId,
 }) => {
   'id': id,
   'title': title,
@@ -43,6 +46,7 @@ Map<String, dynamic> _gate(
   'lead_days': leadDays,
   'source_url': null,
   'checked_on': null,
+  'career_unit_id': careerUnitId,
 };
 
 UpcomingEvent _gateEvent(String date, int leadDays) => UpcomingEvent.fromGate(
@@ -61,6 +65,7 @@ Future<void> _pump(
   WidgetTester tester,
   FakeServer s, {
   DateTime Function()? clock,
+  List<GoalOption> goals = const [],
 }) async {
   tester.view.physicalSize = const Size(360, 640);
   tester.view.devicePixelRatio = 1;
@@ -84,6 +89,7 @@ Future<void> _pump(
       overrides: [
         studySetupDataSourceProvider.overrideWithValue(s.dataSource),
         setupClockProvider.overrideWithValue(clock ?? () => _today),
+        goalOptionsProvider.overrideWith((ref) async => goals),
       ],
       child: MaterialApp.router(routerConfig: router),
     ),
@@ -284,7 +290,9 @@ void main() {
         'lead_days': 10,
         'source_url': null,
         'checked_on': null,
+        'career_unit_id': null,
       });
+      expect(find.byKey(const Key('gate_goal')), findsNothing); // no goals
       expect(find.text('Add a deadline'), findsNothing);
       expect(find.text('Hostel form'), findsOneWidget);
     });
@@ -381,6 +389,91 @@ void main() {
       await _tapVisible(tester, find.text('Save'));
       expect(find.text('Edit deadline'), findsOneWidget);
       expect(find.text(studySetupNetworkError), findsOneWidget);
+    });
+  });
+
+  group('goal', () {
+    const goals = [
+      GoalOption(id: 'cu-1', name: 'Research'),
+      GoalOption(id: 'cu-2', name: 'Reading', paused: true),
+      GoalOption(id: 'cu-3', name: 'Draft', confirmed: false),
+      GoalOption(id: 'cu-4', name: 'Backend roles'),
+    ];
+
+    Future<void> openPicker(WidgetTester tester) async {
+      await _tapVisible(tester, find.byKey(const Key('gate_goal')));
+    }
+
+    testWidgets('offers confirmed, unpaused goals and saves the one picked', (
+      tester,
+    ) async {
+      final s = FakeServer();
+      await _pump(tester, s, goals: goals);
+      await tester.tap(find.byTooltip('Add deadline'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('gate_title')), 'Paper');
+      await tester.tap(find.text('Closes on'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('24'));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No goal'), findsOneWidget);
+      await openPicker(tester);
+      expect(find.text('Research'), findsWidgets);
+      expect(find.text('Backend roles'), findsWidgets);
+      expect(find.text('Reading'), findsNothing);
+      expect(find.text('Reading (paused)'), findsNothing);
+      expect(find.text('Draft'), findsNothing);
+      await tester.tap(find.text('Research').last);
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Save'));
+
+      final body = jsonDecode(_gateWrites(s).single.body) as Map;
+      expect(body['career_unit_id'], 'cu-1');
+    });
+
+    testWidgets('editing shows its paused goal, keeps it, and can clear it', (
+      tester,
+    ) async {
+      final s = FakeServer()
+        ..gateRows = [_gate('2026-03-20', careerUnitId: 'cu-2')];
+      await _pump(tester, s, goals: goals);
+      await tester.tap(find.text('Course registration'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reading (paused)'), findsOneWidget);
+      await _tapVisible(tester, find.text('Save'));
+      expect(jsonDecode(_gateWrites(s).last.body)['career_unit_id'], 'cu-2');
+
+      await tester.tap(find.text('Course registration'));
+      await tester.pumpAndSettle();
+      await openPicker(tester);
+      await tester.tap(find.text('No goal').last);
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Save'));
+      expect(jsonDecode(_gateWrites(s).last.body)['career_unit_id'], isNull);
+    });
+
+    testWidgets('a paused goal is not offered for another deadline', (
+      tester,
+    ) async {
+      final s = FakeServer()
+        ..gateRows = [_gate('2026-03-20', careerUnitId: 'cu-1')];
+      await _pump(tester, s, goals: goals);
+      await tester.tap(find.text('Course registration'));
+      await tester.pumpAndSettle();
+      expect(find.text('Research'), findsOneWidget);
+      await openPicker(tester);
+      expect(find.text('Reading (paused)'), findsNothing);
+    });
+
+    test('a gate row keeps its goal through fromRow and toRow', () {
+      final gate = StudentGate.fromRow(
+        _gate('2026-03-20', careerUnitId: 'cu-1'),
+      );
+      expect(gate.careerUnitId, 'cu-1');
+      expect(gate.toRow()['career_unit_id'], 'cu-1');
+      expect(StudentGate.fromRow(_gate('2026-03-20')).careerUnitId, isNull);
     });
   });
 

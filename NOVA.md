@@ -506,11 +506,22 @@ industry_relevance_updated_at   timestamptz, nullable
 confirmed_at                    timestamptz, nullable
 paused_at                       timestamptz, nullable — null = active, set = paused
 source                          text, not null, default 'conversation'
+                                ('onboarding', 'conversation', 'student')
+weekly_minutes                  integer, nullable, 15–3000 — weekly goal time
 created_at                      timestamptz, not null, default now()
 updated_at                      timestamptz, not null, default now()
 ```
 
 Active units: `WHERE paused_at IS NULL AND confirmed_at IS NOT NULL`.
+
+`career_units` is the one goal record (`20261231090000_one_goal.sql`): a unit
+with `weekly_minutes` set is a weekly goal the planner reserves time for
+(confirmed and unpaused only), and a deadline (`student_gates.career_unit_id`)
+can belong to one. Goals the student adds in the app are confirmed units with
+`source = 'student'`, so they reach Nova's facts and `get_nova_triggers`
+(`career_unit_new`) like any other unit. Pausing a goal in the app pauses the
+unit for Nova too. Confirming a Nova proposal for a name that is already a
+goal updates that row (un-pausing it) and keeps its `weekly_minutes`.
 `industry_relevance_score`/`text` columns exist and are read by the
 reasoning layer, but nothing currently writes them — no periodic
 industry-relevance lookup job exists yet, so they stay `NULL` in practice.

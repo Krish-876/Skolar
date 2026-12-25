@@ -501,6 +501,46 @@ tasks and focused time by title, so renaming a goal resets this week's
 count. With no goals the plan is exactly what it was before. SQL checks:
 `scripts/test_student_goals.sql`.
 
+Superseded by `20261231090000_one_goal.sql` (below): the table and its rows
+stay, but clients can only read it, and nothing reads it any more.
+
+## One Goal Record (`20261231090000`)
+
+`20261231090000_one_goal.sql` makes `career_units` the single goal record that
+Nova chat, the weekly plan and deadlines share.
+
+- `career_units.weekly_minutes`: null (no weekly time) or 15 to 3000. When set,
+  the trimmed name is 1 to 60 characters and unique per student ignoring case
+  (`career_units_user_goal_name_key` on `(user_id, lower(btrim(name)))` where
+  `weekly_minutes` is not null). `career_units_user_active_name_uidx` stays:
+  onboarding's `ON CONFLICT (user_id, name) WHERE paused_at IS NULL` uses it,
+  and it is also why resuming a goal can clash with an unpaused unit of the
+  exact same name. The planner reserves time only for confirmed, unpaused
+  units with weekly minutes; "Remove" in the app clears `weekly_minutes` and
+  never deletes the row (Nova's facts hang off it).
+- Copy: every `student_goals` row went onto the same student's career unit of
+  the same name (trimmed, ignoring case), setting `weekly_minutes`, confirming
+  and un-pausing it; with several matches an unpaused one, then the newest;
+  with none, a new confirmed unit (`source` `'student'`, the goal's
+  `created_at`). The copy is `copy_student_goals_to_career_units(uuid[])`,
+  callable by no client role, kept only for its SQL test and dropped with
+  `student_goals`.
+- `student_goals`: client INSERT, UPDATE, DELETE revoked; SELECT of own rows
+  stays. To be dropped later.
+- `student_gates.career_unit_id`: optional goal. Composite foreign key
+  `(career_unit_id, user_id)` to `career_units (id, user_id)` (unique
+  constraint `career_units_id_user_id_key`), so a deadline can only name its
+  own student's goal. `ON DELETE SET NULL (career_unit_id)`: deleting the goal
+  keeps the deadline.
+- Grants on `career_units`: `anon` nothing; `authenticated` SELECT, INSERT,
+  UPDATE (own rows by RLS `own_career_units_only`; no client deletes);
+  `service_role` SELECT, INSERT, UPDATE, DELETE.
+- `student_semester_summary` lists goals from `career_units` with
+  `weekly_minutes` set (paused ones included), in the same shape. Saved
+  summaries are not rewritten.
+
+SQL checks: `scripts/test_one_goal.sql`.
+
 ## Migrations
 
 Migrations live under `supabase/migrations/`, timestamp-prefixed, applied in

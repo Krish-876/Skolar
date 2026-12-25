@@ -303,8 +303,9 @@ def test_own_topics_of_a_closed_semester_leave_the_plan_on_break():
     started = (TODAY - timedelta(days=3)).isoformat()
     prof = {**profile(subjects, tracks=[{"user_id": ME, "track": "dsa", "started_on": started, "paused_at": None}],
                       semesters=[CLOSED_S1, OPEN_S2]),
-            "student_goals": [{"id": uid(80001), "user_id": ME, "title": "Research", "weekly_minutes": 120,
-                               "created_at": "2026-12-01T00:00:00+00:00"}]}
+            "career_units": [{"id": uid(80001), "user_id": ME, "name": "Research", "weekly_minutes": 120,
+                              "created_at": "2026-12-01T00:00:00+00:00",
+                              "confirmed_at": "2026-12-01T00:00:00+00:00", "paused_at": None}]}
     r = raw([own, own_exam, track], prof=prof)
     assert set(chosen(r)) == {track["id"]}
     week = build(r)

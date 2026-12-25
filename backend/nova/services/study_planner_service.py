@@ -51,8 +51,9 @@ the same ids and changes nothing. A task not reused is left as it is: overdue on
 (until apply_study_plan marks them missed), future ones in the week are dropped. Done, dropped and
 missed ids are never sent.
 
-Weekly goal minimums: the student's ``student_goals`` rows, embedded in the profile read (so no
-extra query, and only this student's rows). With no goals the plan is exactly as above. Goal time is
+Weekly goal minimums: the student's ``career_units`` rows with ``weekly_minutes`` set that are
+confirmed and not paused, embedded in the profile read (so no extra query, and only this student's
+rows). A paused goal reserves no time. With no goals the plan is exactly as above. Goal time is
 reserved before topics are planned (see :func:`reserve_goal_time`): per calendar week (Monday to
 Sunday), ``weekly_minutes`` minus the focused minutes on the goal's tasks that week, spread over the
 remaining study days in 15-minute steps (blocks of at least 25 minutes where possible), never more
@@ -335,7 +336,9 @@ _PROFILE_SELECT = (
     "user_subjects(id, user_id, semester, subject_id, custom_subject_id, "
     "subjects(name, short_name), custom_subjects(name, course_code), "
     "user_subject_exams(exam_type, exam_date)), "
-    "student_goals(id, user_id, title, weekly_minutes, created_at), "
+    # Named by its foreign key: other tables (student_gates, staleness_tracker, nova_why_log, ...)
+    # link to both users and career_units.
+    "career_units!career_units_user_id_fkey(id, user_id, name, weekly_minutes, confirmed_at, paused_at, created_at), "
     "student_semesters(user_id, label, starts_on, ends_on, closed_at)"
 )
 _TOPIC_SELECT = (
@@ -1622,7 +1625,8 @@ def reason_text(
 
 @dataclass(frozen=True)
 class Goal:
-    """A ``student_goals`` row of this student."""
+    """A weekly goal of this student: a confirmed, unpaused ``career_units`` row with
+    ``weekly_minutes`` set. ``title`` is the unit's name."""
 
     id: str
     title: str
@@ -1652,17 +1656,23 @@ def goal_key(title: Any) -> str:
 
 
 def student_goals(profile: Mapping[str, Any] | None, user_id: str) -> list[Goal]:
-    """The student's goals from the profile read, oldest first. Rows of another student (or with no
-    owner) are never used; a row that breaks the table's checks is skipped, and so is a second row
-    with the same title ignoring case."""
+    """The student's weekly goals from the profile read (``career_units``), oldest first. Only
+    confirmed, unpaused units with ``weekly_minutes`` set count: a paused goal reserves no time.
+    Rows of another student (or with no owner) are never used; a row that breaks the table's checks
+    is skipped, and so is a second row with the same name ignoring case."""
     if not profile or _uuid(profile.get("id")) not in (None, user_id):
         return []
-    rows = [g for g in profile.get("student_goals") or [] if isinstance(g, Mapping) and _uuid(g.get("user_id")) == user_id]
+    rows = [
+        g for g in profile.get("career_units") or []
+        if isinstance(g, Mapping) and _uuid(g.get("user_id")) == user_id
+        and g.get("confirmed_at") is not None and g.get("paused_at") is None
+        and g.get("weekly_minutes") is not None
+    ]
     rows.sort(key=lambda g: (str(g.get("created_at") or ""), str(_uuid(g.get("id")) or "")))
     out: list[Goal] = []
     seen: set[str] = set()
     for g in rows:
-        gid, title, minutes = _uuid(g.get("id")), g.get("title"), _int(g.get("weekly_minutes"))
+        gid, title, minutes = _uuid(g.get("id")), g.get("name"), _int(g.get("weekly_minutes"))
         if gid is None or not isinstance(title, str) or minutes is None:
             continue
         title = title.strip()
