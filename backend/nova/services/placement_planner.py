@@ -251,6 +251,13 @@ def estimate_pace(topics: Sequence[Topic], cfg: PlannerConfig = DEFAULT_CONFIG) 
     of that completed estimate, so untimed work is never read as fast work.  The ratio is
     shrunk towards 1.0 by a prior of ``pace_prior_minutes`` estimated minutes, then clamped.
     """
+    sum_est, sum_focus = timed_evidence(topics, cfg)
+    pace = (cfg.pace_prior_minutes + sum_focus) / (cfg.pace_prior_minutes + sum_est)
+    return min(cfg.pace_max, max(cfg.pace_min, pace))
+
+
+def timed_evidence(topics: Sequence[Topic], cfg: PlannerConfig = DEFAULT_CONFIG) -> tuple[float, float]:
+    """(estimated, focused) minutes of the timed completed work that :func:`estimate_pace` uses."""
     sum_est = 0.0
     sum_focus = 0.0
     for t in topics:
@@ -266,8 +273,7 @@ def estimate_pace(topics: Sequence[Topic], cfg: PlannerConfig = DEFAULT_CONFIG) 
             continue
         sum_est += completed
         sum_focus += t.focused_minutes
-    pace = (cfg.pace_prior_minutes + sum_focus) / (cfg.pace_prior_minutes + sum_est)
-    return min(cfg.pace_max, max(cfg.pace_min, pace))
+    return sum_est, sum_focus
 
 
 def remaining_minutes(t: Topic, pace: float, cfg: PlannerConfig = DEFAULT_CONFIG) -> int:

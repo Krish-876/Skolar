@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from shared.http import cors_kwargs, docs_kwargs, global_exception_handler
 from shared.log_redaction import install_log_redaction
 from nova.api.deps import require_same_user
-from nova.api.routers import chat, facts, health, proposals, reasoning, study_plan, subjects
+from nova.api.routers import chat, facts, forecast, health, proposals, reasoning, study_plan, subjects
 from nova.api.startup import require_env
 
 logging.basicConfig(level=logging.WARNING)
@@ -40,3 +40,4 @@ app.include_router(reasoning.router, dependencies=_owned)
 app.include_router(subjects.router, dependencies=_owned)
 app.include_router(proposals.router, dependencies=_owned)
 app.include_router(study_plan.router, dependencies=_owned)
+app.include_router(forecast.router, dependencies=_owned)
