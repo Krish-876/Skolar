@@ -1,41 +1,26 @@
+import 'package:Skolar/core/notifications/app_notifications.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+/// Ids of the notifications shown during a focus session. Other features
+/// (deadline reminders) use other ids, so cancelling these leaves them alone.
+const focusExitWarningId = 9001;
+const focusCancelledId = 9002;
+const focusNotificationIds = [focusExitWarningId, focusCancelledId];
 
 class FocusNotificationService {
   FocusNotificationService._();
 
-  static final FlutterLocalNotificationsPlugin _notificationsPlugin =
-      FlutterLocalNotificationsPlugin();
+  static FlutterLocalNotificationsPlugin get _notificationsPlugin =>
+      AppNotifications.instance.plugin;
 
   static bool _isInitialized = false;
 
-  /// Initialize local notification channels and permissions.
+  /// Sets up the shared notifications and asks for permission, once.
   static Future<void> init() async {
     if (_isInitialized) return;
-
-    const androidSettings = AndroidInitializationSettings(
-      '@mipmap/ic_launcher',
-    );
-    const iosSettings = DarwinInitializationSettings(
-      requestAlertPermission: true,
-      requestBadgePermission: true,
-      requestSoundPermission: true,
-    );
-
-    const initSettings = InitializationSettings(
-      android: androidSettings,
-      iOS: iosSettings,
-    );
-
-    await _notificationsPlugin.initialize(initSettings);
-
-    // Request Android 13+ notification permissions
-    final androidImpl = _notificationsPlugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >();
-    await androidImpl?.requestNotificationsPermission();
-
+    if (!await AppNotifications.instance.ensureInitialized()) return;
     _isInitialized = true;
+    await AppNotifications.instance.requestPermission();
   }
 
   /// Show warning when user leaves the app during active focus.
@@ -65,7 +50,7 @@ class FocusNotificationService {
     );
 
     await _notificationsPlugin.show(
-      9001,
+      focusExitWarningId,
       'Focus Session in Progress',
       'Return to Skolar to keep your session alive. Leaving again will cancel your focus.',
       notificationDetails,
@@ -99,17 +84,19 @@ class FocusNotificationService {
     );
 
     await _notificationsPlugin.show(
-      9002,
+      focusCancelledId,
       'Focus Session Cancelled',
       'Your session was cancelled because you left the app during focus time.',
       notificationDetails,
     );
   }
 
-  /// Cancel any pending focus notifications.
+  /// Cancels the focus notifications only: deadline reminders stay.
   static Future<void> cancelAll() async {
-    try {
-      await _notificationsPlugin.cancelAll();
-    } catch (_) {}
+    for (final id in focusNotificationIds) {
+      try {
+        await _notificationsPlugin.cancel(id);
+      } catch (_) {}
+    }
   }
 }

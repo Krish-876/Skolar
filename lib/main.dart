@@ -1,5 +1,8 @@
 import 'package:Skolar/core/loading/loading_overlay.dart';
+import 'package:Skolar/core/notifications/app_notifications.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/features/deadline_reminders/deadline_reminders.dart';
+import 'package:Skolar/features/study_setup/data/datasources/study_setup_datasource.dart';
 import 'package:Skolar/features/study_setup/data/datasources/upcoming_events_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -28,6 +31,22 @@ void main() async {
 
   clearSavedEventsOnSignOut(Supabase.instance.client.auth.onAuthStateChange);
 
+  // Tapping a reminder opens the home page.
+  AppNotifications.instance.onOpenHome = () {
+    if (Supabase.instance.client.auth.currentSession != null) {
+      goRouterProvider.go(AppRoutes.dashboard);
+    }
+  };
+  final gates = StudySetupSupabaseDataSource(Supabase.instance.client);
+  final reminders = DeadlineReminders(
+    loadGates: gates.getOpenGates,
+    isSignedIn: () => gates.userId != null,
+  );
+  syncRemindersWithAuth(
+    Supabase.instance.client.auth.onAuthStateChange,
+    reminders,
+  );
+
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       systemNavigationBarColor: Colors.transparent,
@@ -35,7 +54,15 @@ void main() async {
     ),
   );
 
-  runApp(const ProviderScope(child: NovaApp()));
+  runApp(
+    ProviderScope(
+      overrides: [deadlineRemindersProvider.overrideWithValue(reminders)],
+      child: const NovaApp(),
+    ),
+  );
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => AppNotifications.instance.openHomeIfLaunchedFromNotification(),
+  );
 }
 
 class NovaApp extends ConsumerWidget {

@@ -42,6 +42,8 @@ dependencies:
   dotlottie_loader: ^0.0.6
   wakelock_plus: ^1.5.2
   url_launcher: ^6.3.3
+  flutter_timezone: ^5.1.1
+  timezone: ^0.10.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

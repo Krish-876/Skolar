@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:Skolar/core/errors/either.dart';
 import 'package:Skolar/core/errors/failures.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/deadline_reminders/deadline_reminders.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
     show ChunkyButton;
 
@@ -94,11 +97,14 @@ class _GateSheetState extends ConsumerState<GateSheet> {
     );
   }
 
-  /// Runs [action]; on success refreshes the card and closes the sheet.
+  /// Runs [action]; on success refreshes the card and the reminders, and
+  /// closes the sheet. [saving] also asks for notification permission, the
+  /// first time only.
   Future<void> _run(
     Future<Either<Failure, void>> Function(StudySetupRepository repository)
-    action,
-  ) async {
+    action, {
+    bool saving = false,
+  }) async {
     setState(() {
       _saving = true;
       _error = null;
@@ -114,12 +120,17 @@ class _GateSheetState extends ConsumerState<GateSheet> {
       return;
     }
     ref.invalidate(upcomingEventsProvider);
+    final reminders = ref.read(deadlineRemindersProvider);
+    unawaited(() async {
+      if (saving) await reminders.askPermissionOnce();
+      await reminders.reschedule();
+    }());
     Navigator.of(context).pop();
   }
 
   Future<void> _save() async {
     final gate = _validated();
-    if (gate != null) await _run((r) => r.saveGate(gate));
+    if (gate != null) await _run((r) => r.saveGate(gate), saving: true);
   }
 
   Future<void> _delete() async {
