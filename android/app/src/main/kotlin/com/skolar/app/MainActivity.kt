@@ -1,4 +1,4 @@
-package com.example.nova
+package com.skolar.app
 
 import android.app.PictureInPictureParams
 import android.content.Context
