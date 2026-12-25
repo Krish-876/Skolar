@@ -15,6 +15,7 @@ from typing import Any, cast
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.services.activity_facts import build_activity_facts, fetch_activity_rows
 from nova.services.clients import is_thread_safe_supabase
+from nova.services.level_check_service import load_state, summary
 from nova.services.local_date import student_today
 from nova.services.study_planner_service import (
     CAPACITY_KEY,
@@ -603,6 +604,23 @@ def _subject_topics(supabase: Client, user_subjects: list[dict], extra: Callable
     return topics
 
 
+def _fetch_level_check(supabase: Client, user_id: str) -> dict[str, Any]:
+    """coding_language and level_check (see FactsSnapshot). A failed read is logged and both read
+    as not known, like knowledge levels: chat then asks instead of assuming."""
+    empty: dict[str, Any] = {"coding_language": None, "level_check": {}}
+    uid = _uuid(user_id)
+    if uid is None:
+        return empty
+    try:
+        state, catalog = load_state(supabase, uid)
+    except Exception:
+        logger.warning("Could not fetch the level check for Nova facts; read as not known.", exc_info=True)
+        return empty
+    facts = summary(state, catalog) if catalog is not None else {}
+    facts.pop("language", None)
+    return {"coding_language": state.language, "level_check": facts}
+
+
 def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
     """The student's full snapshot.
 
@@ -642,6 +660,7 @@ def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str
     career_f = submit(_fetch_career_units, supabase, user_id)
     plans_f = submit(_fetch_study_plans, supabase, user_id)
     knowledge_f = submit(_fetch_knowledge_levels, supabase, user_id)
+    level_check_f = submit(_fetch_level_check, supabase, user_id)
 
     # The dependent chain, on this thread. Each step runs only if the one before it succeeded.
     semester_f = _done(_semester_fields, supabase, user_id, student_today())
@@ -689,6 +708,7 @@ def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str
         "study_minutes_by_weekday": study_minutes_from_config(config, user_id),
     }
     knowledge = knowledge_f.result()
+    level_check = level_check_f.result()
 
     return FactsSnapshot(
         snapshot_taken_at=snapshot_taken_at,
@@ -712,6 +732,7 @@ def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str
         topics=topics,
         **activity,
         knowledge_levels=knowledge,
+        **level_check,
         semester=semester["semester"],
         past_semesters=semester["past_semesters"],
     )
@@ -791,6 +812,9 @@ def fetch_partial(
 
     if "student_knowledge" in dirty_tables:
         patch["knowledge_levels"] = _fetch_knowledge_levels(supabase, user_id)
+
+    if dirty_tables & {"student_coding_language", "student_problem_results"}:
+        patch.update(_fetch_level_check(supabase, user_id))
 
     topic_sources = {
         "question_results", "staleness_tracker", "user_topic_weights", "topics",

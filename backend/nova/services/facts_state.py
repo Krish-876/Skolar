@@ -46,6 +46,8 @@ _TABLE_TO_FIELDS = {
     "activity_log": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "nova_config": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "student_knowledge": ["knowledge_levels"],
+    "student_coding_language": ["coding_language", "level_check"],
+    "student_problem_results": ["coding_language", "level_check"],
     "users": ["full_name", "academic_year", "branch", "current_semester", "dual_branch", "study_capacity"],
     # The open semester decides which subjects are current.
     "student_semesters": [

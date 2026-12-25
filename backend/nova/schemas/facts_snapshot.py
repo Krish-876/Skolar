@@ -37,6 +37,15 @@ class FactsSnapshot(BaseModel):
     # The student's own level per track: {"os": "learning", ...}, levels not_started | learning |
     # comfortable. A track that is absent is UNKNOWN; {} when nothing is saved (or the read failed).
     knowledge_levels: dict[str, str] = Field(default_factory=dict)
+    # The one language the student codes in: cpp | java | python | other; None = never asked (or
+    # the read failed). Code, examples and links follow it; Nova never suggests another.
+    coding_language: str | None = None
+    # The level check for programming and DSA (level_check_service.summary): parts (status of
+    # each), next_part, ended, known (topic names), likely_known ({topic, confirm_with}: the one
+    # problem that confirms it), not_for_language (names). {} when the student has no language and
+    # no result (or the read failed). With any part tried, the level check decides for programming
+    # and DSA instead of knowledge_levels.
+    level_check: dict[str, Any] = Field(default_factory=dict)
     # The open semester, the only "current" one: {label, name ("3-1"), year_of_study, semester,
     # starts_on, ends_on, credits, on_break, ended}; None when the student has none. user_subjects
     # and user_subject_exams hold this semester's subjects only.

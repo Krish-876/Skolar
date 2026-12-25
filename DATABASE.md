@@ -575,6 +575,41 @@ chooses each student's route) and adds what they need:
   started neither track do not change) and
   `scripts/test_programming_dsa_tracks.sql` (on a database, rolled back).
 
+## Level Check, Coding Language and Problem Results (`20270103090000`)
+
+`20270103090000_level_check.sql` adds what the level check in
+`docs/curriculum/programming-and-dsa.md` needs. It is additive: a student
+with no saved language and no result gets the same plan and forecast as
+before.
+
+- New nullable columns, filled from the document: `study_resources.est_minutes`
+  (minutes for a linked problem, 1–600; NULL for learning links) and
+  `study_topics.move_on_check_not_cpp` (the move-on check for students not
+  working in C++, for the 8 topics whose check names C++-only problems).
+- Content, read-only for students (RLS `SELECT` only, no write grant; the
+  service role only reads): `level_check_parts` (the 4 parts, in order, with
+  their time), `level_check_problems` (11 problems, fixed ids `b01c0000-…`,
+  each testing one topic) and `level_check_part_topics` (what passing a part,
+  or passing a part above it, makes a topic: `known` or `likely_known`).
+- `student_coding_language` (one row per student: `cpp`, `java`, `python` or
+  `other`). The app writes it through RLS; Nova writes it only by confirming a
+  `coding_language` proposal (`nova_confirm_coding_language`, service role
+  only, keeps a value saved after the proposal was made).
+- `student_problem_results`: one result (`alone`, `with_help`, `could_not`)
+  for a level-check problem (one row per problem per student) or for a linked
+  `practice` problem (many rows allowed). Exactly one of the two is set. The
+  database sets `recorded_on` (today in India) and `created_at`. A signed-in
+  student can change only the outcome, and only on `recorded_on`; after that
+  the row stays (update or delete raises `PR001`). Deleting a student always
+  goes through: rows removed by the cascade from `users` skip the rule. The service role reads
+  results and never writes them. Results do not move any date yet.
+- RLS: a student reads and writes only their own language and result rows
+  (`user_id = auth.uid()`); `anon` has no access. The `proposal_type` CHECK
+  is widened to `coding_language` only while it lacks it.
+- Checks: `backend/tests/test_level_check_*.py` and
+  `scripts/test_level_check.sql` (on a database, rolled back; runs both
+  migrations, this one twice).
+
 ## Migrations
 
 Migrations live under `supabase/migrations/`, timestamp-prefixed, applied in

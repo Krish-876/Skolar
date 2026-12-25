@@ -15,13 +15,22 @@ is split into time on placement (track) topics -- sessions of tasks linked to a 
 and other study (every other session).  A day's planned minutes are its tasks' timers, dropped tasks
 left out; they make the day a record even when nothing was studied.  Only complete calendar weeks
 before today's week are read (see placement_forecast rule 3).  Placement time counts every track
-topic, even when the request names only some areas.  Problem results are not stored yet, so none
-are passed (see placement_forecast rule 9).
+topic, even when the request names only some areas.
+
+Level check and coding language (level_check): the profile read embeds the student's language and
+problem results.  Only for a student with either is the level-check content read (two more
+queries).  Then every stored result is passed as a problem result (area = the track of the topic
+or of the level-check part; counted, never moving a date: placement_forecast rule 9), and, when the
+level check changes something (level_check_service, LevelCheckState.active): known and
+not-for-language topics carry that ``standing`` and are left out; a likely known topic is sized as
+its one confirming problem (that problem's minutes, a counter of 1, ``confirm_problem`` set); a
+student not coding in C++ gets each topic's minutes and problem count without the 'cpp' problems.
+Every other student's forecast is exactly what it was.
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, cast
@@ -30,6 +39,7 @@ from nova.services.knowledge_tracks import TRACKS
 from nova.services.placement_forecast import (
     CORE_AREAS,
     DEFAULT_FORECAST_CONFIG,
+    LEFT_OUT_STANDINGS,
     ForecastInput,
     GateKind,
     SemesterRecord,
@@ -37,6 +47,9 @@ from nova.services.placement_forecast import (
     TrackTopic,
     week_start,
 )
+from nova.services.level_check import KNOWN, LIKELY, NOT_FOR_LANGUAGE, Catalog, Result, evaluate, topic_view
+from nova.services.level_check_service import PROFILE_EMBED, load_catalog, needs_catalog, student_from_profile
+from nova.services.placement_forecast import ProblemResult
 from nova.services.placement_planner import Topic
 from nova.services.study_planner_service import (
     CAPACITY_KEY,
@@ -54,7 +67,8 @@ from nova.services.study_planner_service import (
 
 _PROFILE_SELECT = (
     "id, campus_id, student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
-    "student_tracks(user_id, track, started_on, paused_at)"
+    "student_tracks(user_id, track, started_on, paused_at), "
+    + PROFILE_EMBED
 )
 _TOPIC_SELECT = (
     "id, scope, campus_id, user_id, track, name, est_minutes, sort_order, counter_total, is_optional, is_active, "
@@ -79,6 +93,7 @@ class RawForecastData:
     topics: list[dict[str, Any]]
     tasks: list[dict[str, Any]]
     activity: list[dict[str, Any]]
+    level_check_catalog: Catalog | None = None  # read only for a student with a language or a result
 
 
 def load_forecast_data(supabase: Any, user_id: str, today: date) -> RawForecastData:
@@ -132,7 +147,8 @@ def load_forecast_data(supabase: Any, user_id: str, today: date) -> RawForecastD
         .or_(f"task_id.not.is.null,completed_on.gte.{since}")
         .order("id")
     )
-    return RawForecastData(profile, config, topics, tasks, activity)
+    catalog = load_catalog(supabase) if needs_catalog(*student_from_profile(profile, uid)) else None
+    return RawForecastData(profile, config, topics, tasks, activity, catalog)
 
 
 def _track_rows(raw: RawForecastData, uid: str, campus: str | None) -> dict[str, Mapping[str, Any]]:
@@ -205,30 +221,54 @@ def forecast_input(
             bucket = placement_day if linked is not None and linked in rows else other_day
             bucket[day] = bucket.get(day, 0.0) + secs
 
+    language, results = student_from_profile(profile, uid)
+    catalog = raw.level_check_catalog
+    state = evaluate(catalog, language, results) if catalog is not None else None
+    if state is not None and not state.active:
+        state = None
+
     topics: list[TrackTopic] = []
     for tid, row in rows.items():
         progress: Mapping[str, Any] = next(
             (p for p in row.get("study_progress") or [] if _uuid(p.get("user_id")) == uid), {}
         )
         status = progress.get("status") if progress.get("status") in STATUSES else "todo"
+        est = min(6000, max(1, _int(row.get("est_minutes")) or 1))
         total = _int(row.get("counter_total"))
         total = total if total is not None and total > 0 else None
+        cat = catalog.topics.get(tid) if state is not None and catalog is not None and row.get("scope") == "base" else None
+        if cat is not None and catalog is not None and state is not None:
+            est, total = topic_view(cat, catalog.practice.get(tid, ()), state.language)
         done = min(total, max(0, _int(progress.get("counter_done")) or 0)) if total is not None else None
+        standing = state.standings.get(tid) if cat is not None and state is not None else None
+        kind = standing.kind if standing is not None else None
+        confirm = standing.confirm if standing is not None and kind == LIKELY else None
+        if confirm is not None and status not in ("done", "skipped"):
+            est, total, done, status = min(6000, max(1, confirm.est_minutes or 1)), 1, 0, "todo"
         topics.append(
             TrackTopic(
                 topic=Topic(
                     id=tid,
                     subject=str(row.get("track")),
-                    est_minutes=min(6000, max(1, _int(row.get("est_minutes")) or 1)),
+                    est_minutes=est,
                     prerequisites=tuple(links[tid]),
                     template_order=_int(row.get("sort_order")) or 0,
                     status=status,
-                    focused_minutes=per_topic.get(tid, 0.0) / 60.0,
+                    focused_minutes=0.0 if confirm is not None else per_topic.get(tid, 0.0) / 60.0,
                     counter_done=done,
                     counter_total=total,
                 ),
                 area=str(row.get("track")).strip(),
                 must_have=row.get("is_optional") is not True,
+                standing=(
+                    kind
+                    if kind in (KNOWN, NOT_FOR_LANGUAGE, LIKELY)
+                    else FAILED
+                    if state is not None and cat is not None and tid in state.failed_topics
+                    else None
+                ),
+                confirm_problem=confirm.title if confirm is not None else None,
+                confirm_url=confirm.url if confirm is not None else None,
             )
         )
     topics.sort(key=lambda t: (t.area, t.topic.template_order, t.topic.id))
@@ -250,13 +290,36 @@ def forecast_input(
         stated_minutes=_capacity(raw.config, uid),
         history=history,
         semesters=semesters,
+        problem_results=problem_results(catalog, results),
         areas=areas,
         gate_kind=gate_kind,
     )
 
 
+def problem_results(catalog: Catalog | None, results: Sequence[Result]) -> list[ProblemResult]:
+    """Every stored result whose problem is still known: area = the track of its topic (a linked
+    problem) or of its level-check part.  Counted by the forecast, never moving a date (rule 9)."""
+    if catalog is None:
+        return []
+    part_track = {p.id: p.track for p in catalog.parts}
+    check = {p.id: (part_track.get(p.part), p.topic_id) for p in catalog.problems}
+    linked = {
+        problem.id: (catalog.topics[tid].track, tid)
+        for tid, problems in catalog.practice.items()
+        if tid in catalog.topics
+        for problem in problems
+    }
+    out = []
+    for r in results:
+        area, topic = (check.get(r.level_check_problem_id or "") or linked.get(r.resource_id or "") or (None, None))
+        if area:
+            out.append(ProblemResult(day=r.recorded_on, area=area, outcome=r.outcome, topic_id=topic))  # type: ignore[arg-type]
+    return sorted(out, key=lambda p: (p.day, p.area, p.topic_id or ""))
+
+
 DEFAULT_TRACK = "dsa"
 _FINISHED = ("done", "skipped")
+FAILED = "failed"  # TrackTopic.standing of a topic failed on the level check
 
 
 def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[str, Any] | None:
@@ -281,6 +344,17 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
     track with unfinished must-have topics always gives a topic.  None only when neither the tracks
     of 1 or 2 nor any core track has an unfinished must-have topic.  ``track_state`` says whether the
     topic's track is "active", "paused" or "not_started".
+
+    Level check (only for a student it changes, see :func:`forecast_input`): a known or
+    not-for-language topic counts as finished, so it is never named and is a met prerequisite.
+    Within the tracks chosen from, a topic the student failed on the level check (and has not done
+    or skipped) comes first, in map order (track, ``sort_order``, id).  For it, and for the chain
+    below it, a likely known prerequisite counts as met; a prerequisite that is neither known nor
+    likely known is named first (its own unmet prerequisite before it, and so on).  With no failed
+    topic left, the order above applies, confirmations included.  A likely known topic is named
+    as its one confirming problem: ``confirm_problem`` gives that
+    problem's title, link and minutes (``est_minutes`` is the same minutes).  Every other topic has
+    no ``confirm_problem`` key, so its answer is exactly what it was.
     """
     uid = _uuid(user_id) or user_id
     profile = raw.profile or {}
@@ -311,13 +385,27 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
         def open_(tid: str) -> bool:
             """Still to do in one of ``tracks``, and something the app can open."""
             t = by_id.get(tid)
-            return t is not None and t.area in tracks and t.topic.status not in _FINISHED and nameable(tid)
+            return (
+                t is not None
+                and t.area in tracks
+                and t.topic.status not in _FINISHED
+                and t.standing not in LEFT_OUT_STANDINGS
+                and nameable(tid)
+            )
 
         def order(t: TrackTopic) -> tuple[int, int, str]:
             return (tracks.index(t.area), t.topic.template_order, t.topic.id)
 
         def waiting_on(t: TrackTopic) -> list[TrackTopic]:
             return sorted((by_id[p] for p in t.topic.prerequisites if open_(p)), key=order)
+
+        failed = sorted((t for t in inp.topics if t.standing == FAILED and open_(t.topic.id)), key=order)
+        if failed:
+            pick, seen = failed[0], {failed[0].topic.id}
+            while needed := [b for b in waiting_on(pick) if b.standing != LIKELY and b.topic.id not in seen]:
+                pick = needed[0]
+                seen.add(pick.topic.id)
+            return pick
 
         must = sorted((t for t in inp.topics if t.must_have and open_(t.topic.id)), key=order)
         pick = next((t for t in must if not waiting_on(t)), None)
@@ -337,7 +425,7 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
                 break
     if pick is None:
         return None
-    return {
+    out: dict[str, Any] = {
         "id": pick.topic.id,
         "name": name_of(pick.topic.id),
         "track": pick.area,
@@ -346,3 +434,6 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
         "est_minutes": pick.topic.est_minutes,
         "source": source,
     }
+    if pick.confirm_problem is not None and pick.confirm_url is not None:
+        out["confirm_problem"] = {"title": pick.confirm_problem, "url": pick.confirm_url, "minutes": pick.topic.est_minutes}
+    return out

@@ -63,6 +63,19 @@ enum NextTopicSource {
   nextTrack,
 }
 
+/// The one problem that confirms a topic the level check made likely known.
+class ConfirmProblem {
+  final String title;
+  final String url;
+  final int minutes;
+
+  const ConfirmProblem({
+    required this.title,
+    required this.url,
+    required this.minutes,
+  });
+}
+
 class NextTopic {
   final String id;
   final String name;
@@ -71,6 +84,9 @@ class NextTopic {
   final int minutes;
   final NextTopicSource source;
 
+  /// Set only for a likely known topic: it is suggested as this problem.
+  final ConfirmProblem? confirm;
+
   const NextTopic({
     required this.id,
     required this.name,
@@ -78,7 +94,12 @@ class NextTopic {
     required this.trackState,
     required this.minutes,
     this.source = NextTopicSource.activeTrack,
+    this.confirm,
   });
+
+  /// The card's line for this topic: `Confirm: <problem>` for a likely known
+  /// topic, else its name.
+  String get title => confirm == null ? name : 'Confirm: ${confirm!.title}';
 
   /// "New to coding? Start with Programming" is offered only to a student
   /// with no active track who is being offered to start DSA.
@@ -169,6 +190,18 @@ class PlacementForecast {
         'next_track' => NextTopicSource.nextTrack,
         _ => NextTopicSource.activeTrack,
       },
+      confirm: _confirm(t['confirm_problem']),
+    );
+  }
+
+  static ConfirmProblem? _confirm(Object? c) {
+    if (c is! Map) return null;
+    final title = c['title'], url = c['url'];
+    if (title is! String || title.trim().isEmpty || url is! String) return null;
+    return ConfirmProblem(
+      title: title.trim(),
+      url: url,
+      minutes: (c['minutes'] as num?)?.toInt() ?? 0,
     );
   }
 

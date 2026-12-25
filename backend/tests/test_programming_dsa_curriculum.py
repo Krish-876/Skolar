@@ -318,8 +318,11 @@ def test_migration_is_additive_safe_to_run_twice_and_touches_no_student_rows():
 
 
 def test_migration_is_newer_than_every_other_one():
+    # Only migrations that build on this seed come after it (the level check needs its topics).
+    builds_on_it = {"20270103090000_level_check.sql"}
     others = [p.name for p in (ROOT / "supabase" / "migrations").glob("*.sql") if p != SEED]
-    assert SEED.name > max(others)
+    assert SEED.name > max(n for n in others if n not in builds_on_it)
+    assert all(n > SEED.name for n in builds_on_it)
 
 
 # --------------------------------------------------------------------------- track names

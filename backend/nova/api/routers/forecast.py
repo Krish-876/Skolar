@@ -42,6 +42,12 @@ class ForecastArea(BaseModel):
     problem_results: dict[str, int]
 
 
+class ConfirmProblem(BaseModel):
+    title: str
+    url: str
+    minutes: int
+
+
 class NextTopic(BaseModel):
     id: str
     name: str
@@ -58,6 +64,14 @@ class NextTopic(BaseModel):
             "next core track with work left (dsa, os, then the rest; not active) because the tracks "
             "above are finished."
         ),
+    )
+    confirm_problem: ConfirmProblem | None = Field(
+        None,
+        description=(
+            "Only for a topic the level check made likely known: the one problem that confirms it. "
+            "Solved alone, the topic is known. Left out for every other topic."
+        ),
+        exclude_if=lambda v: v is None,  # every other answer stays exactly as it was
     )
 
 

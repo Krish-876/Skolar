@@ -86,6 +86,14 @@ topics are reported in ``knowledge_gaps``. A plan made from those reads is saved
 :func:`levels_used`); a level that changed meanwhile is a PlanConflictError and nothing is saved.
 Track topics are written with the track's name ("Operating Systems"), never its id.
 
+Level check and coding language: the profile read embeds the student's student_coding_language
+row and student_problem_results rows (no extra query). Only when the student has a saved language
+or any result are two more reads made (level_check_service.load_catalog), and only when that
+changes something (a language other than C++, or a result) do the rules of
+:func:`level_check_state` apply; otherwise the plan is exactly what it was before. Known and
+not-for-language topics are not planned; a likely known topic is planned as its one confirming
+problem. The response then carries ``level_check``.
+
 Concurrency: :func:`plan_week` holds a per-user lock from loading to saving, so two requests of one
 student never both plan from the same tasks. The lock lives in this process only: with several
 server processes or machines, two requests of one student can still overlap (apply_study_plan then
@@ -106,6 +114,17 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, cast
 
 from nova.services.knowledge_tracks import track_name, track_short_name
+from nova.services.level_check import (
+    CHECK_TRACKS,
+    KNOWN,
+    LIKELY,
+    NOT_FOR_LANGUAGE,
+    Catalog,
+    LevelCheckState,
+    topic_view,
+)
+from nova.services.level_check import evaluate as evaluate_level_check
+from nova.services.level_check_service import PROFILE_EMBED, load_catalog, needs_catalog, student_from_profile
 from nova.services.placement_planner import (
     DEFAULT_CONFIG,
     ExistingTask,
@@ -328,6 +347,9 @@ class RawPlanData:
     # Prerequisite topics of interview topics that the topics query did not return (not enrolled,
     # inactive, unreadable).
     prereq_topics: list[dict[str, Any]] = field(default_factory=list)
+    # The level check's content, read only for a student with a saved coding language or a
+    # level-check result (see apply_level_check); None = not read, nothing changes.
+    level_check_catalog: Catalog | None = None
 
 
 _PROFILE_SELECT = (
@@ -339,7 +361,8 @@ _PROFILE_SELECT = (
     # Named by its foreign key: other tables (student_gates, staleness_tracker, nova_why_log, ...)
     # link to both users and career_units.
     "career_units!career_units_user_id_fkey(id, user_id, name, weekly_minutes, confirmed_at, paused_at, created_at), "
-    "student_semesters(user_id, label, starts_on, ends_on, closed_at)"
+    "student_semesters(user_id, label, starts_on, ends_on, closed_at), "
+    + PROFILE_EMBED
 )
 _TOPIC_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, "
@@ -464,6 +487,8 @@ def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
         .order("id")
     )
     raw = RawPlanData(profile, config, topics, tasks, activity)
+    if needs_catalog(*student_from_profile(profile, uid)):
+        raw.level_check_catalog = load_catalog(supabase)
     if any(_may_plan_interview(t, profile) for t in topics):
         raw.knowledge = _load_knowledge(supabase, uid)
         raw.knowledge_loaded = True
@@ -574,6 +599,7 @@ class TopicChoice:
     behind_weeks: dict[str, int] = field(default_factory=dict)  # per active track
     knowledge_gaps: list[dict[str, Any]] = field(default_factory=list)  # see apply_knowledge
     held_topics: set[str] = field(default_factory=set)  # interview topics left out (see build_week_plan)
+    level_check: dict[str, Any] | None = None  # see level_check_state; None = not used
 
 
 def _subject_name(us: Mapping[str, Any], short: bool) -> str:
@@ -668,6 +694,32 @@ def _week_end(started: date, week: int) -> date | None:
         return None
 
 
+def level_check_state(raw: RawPlanData, user_id: str) -> LevelCheckState | None:
+    """The level check and coding language for this plan, or None when they change nothing (no
+    language other than C++ and no level-check result): the plan is then exactly what it was
+    before they existed.
+
+    With a state, for programming and DSA base topics only (see level_check):
+    * known and not-for-language topics are left out, like done ones, and count as met wherever a
+      prerequisite or a foundation is checked;
+    * a likely known topic is planned as its one confirming problem ("Confirm <topic>: <problem>",
+      that problem's minutes, a counter of 1); links from other topics to it are dropped, so they
+      do not wait for it, and it counts as a met foundation; it is never marked done;
+    * a student not coding in C++ gets each topic's minutes and problem count without the problems
+      stored as 'cpp' (level_check.topic_view);
+    * with any level-check result, the level stated for programming and DSA is not used:
+      apply_knowledge treats those tracks as 'learning' (held only by unmet foundations).
+    """
+    if raw.level_check_catalog is None:
+        return None
+    profile = raw.profile or {}
+    if _uuid(profile.get("id")) not in (None, user_id):
+        return None
+    language, results = student_from_profile(profile, user_id)
+    state = evaluate_level_check(raw.level_check_catalog, language, results)
+    return state if state.active else None
+
+
 def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
     """Topics to plan, with deadlines and progress. Pure."""
     uid = _uuid(user_id) or user_id
@@ -675,6 +727,9 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
     if _uuid(profile.get("id")) not in (None, uid):
         profile = {}
     campus_id = _uuid(profile.get("campus_id"))
+    lc = level_check_state(raw, uid)
+    catalog = raw.level_check_catalog if lc is not None else None
+    left_out: dict[str, list[str]] = {KNOWN: [], NOT_FOR_LANGUAGE: []}
 
     tracks: dict[str, date] = {}
     for tr in profile.get("student_tracks") or []:
@@ -758,6 +813,10 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         status = progress.get("status") if progress.get("status") in ("todo", "in_progress", "done", "skipped") else "todo"
         if status in ("done", "skipped"):
             continue
+        standing = lc.standings.get(tid) if lc is not None and row.get("scope") == "base" else None
+        if standing is not None and standing.kind in (KNOWN, NOT_FOR_LANGUAGE):
+            left_out[standing.kind].append(tid)
+            continue  # known, or not for the student's language: never planned again
 
         exam_date = exams_of(subject_key).get(exam_type) if (us is not None and exam_type) else None
         if exam_date is not None and exam_date < today and target is None:
@@ -788,8 +847,11 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         for tr in profile.get("student_tracks") or []
         if _uuid(tr.get("user_id")) in (None, uid) and isinstance(tr.get("track"), str) and tr.get("paused_at")
     }
+    met = {tid: s.kind for tid, s in lc.standings.items()} if lc is not None else {}
+    likely_ids = {tid for tid, kind in met.items() if kind == LIKELY}
     knowledge = apply_knowledge(
         [r for r, *_ in picked], raw, uid, campus_id, tracks, paused - set(tracks), by_subject,
+        met=met, checked_tracks=set(CHECK_TRACKS) if lc is not None and lc.has_results else set(),
     )
     if knowledge.held:
         # Held work is not in the plan, so the status does not count it; build_week_plan warns.
@@ -831,7 +893,7 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         unlocked = knowledge.unlocked.get(tid, set())
         for link in picked_row.get("study_topic_prereqs") or []:
             p = _uuid(link.get("prereq_id"))
-            if p and p in ids and p != tid and p not in ps and p not in unlocked:
+            if p and p in ids and p != tid and p not in ps and p not in unlocked and p not in likely_ids:
                 ps.append(p)  # a prerequisite that is not planned counts as met
         prereqs[tid] = sorted(ps)
     prereqs, stuck = _break_cycles(prereqs)
@@ -839,31 +901,52 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         warnings.append({"code": "prerequisite_cycle_ignored", "topics": stuck})
 
     topics: list[StudyTopic] = []
+    confirming: list[dict[str, Any]] = []
     for picked_row, us, deadline, group, progress in picked:
         tid = str(_uuid(picked_row.get("id")))
+        est = min(6000, max(1, _int(picked_row.get("est_minutes")) or 1))
         total = _int(picked_row.get("counter_total"))
         total = total if total is not None and total > 0 else None
+        cat = catalog.topics.get(tid) if catalog is not None and lc is not None and picked_row.get("scope") == "base" else None
+        if cat is not None and catalog is not None and lc is not None:
+            est, total = topic_view(cat, catalog.practice.get(tid, ()), lc.language)
         done = _int(progress.get("counter_done")) if total is not None else None
         if total is not None:
             done = min(total, max(0, done or 0))
         name = str(picked_row.get("name") or "").strip() or "Study topic"
+        status = "in_progress" if progress.get("status") == "in_progress" else "todo"
+        standing = lc.standings.get(tid) if cat is not None and lc is not None else None
+        if standing is not None and standing.kind == LIKELY and standing.confirm is not None:
+            problem = standing.confirm
+            confirming.append({"id": tid, "problem_id": problem.id, "problem": problem.title})
+            name = f"Confirm {name}: {problem.title}"
+            est, total, done, status = min(6000, max(1, problem.est_minutes or 1)), 1, 0, "todo"
         topics.append(
             StudyTopic(
                 id=tid,
                 name=name,
                 group=group,
                 user_subject_id=_uuid(us.get("id")) if us is not None else None,
-                est_minutes=min(6000, max(1, _int(picked_row.get("est_minutes")) or 1)),
+                est_minutes=est,
                 prereqs=tuple(prereqs[tid]),
                 deadline=deadline,
                 sort_order=_int(picked_row.get("sort_order")) or 0,
-                status="in_progress" if progress.get("status") == "in_progress" else "todo",
+                status=status,
                 focused_minutes=max(0.0, focused_s.get(tid, 0.0) / 60.0),
                 counter_done=done,
                 counter_total=total,
                 is_optional=picked_row.get("is_optional") is True,
             )
         )
+    level_report: dict[str, Any] | None = None
+    if lc is not None:
+        level_report = {
+            "language": lc.language,
+            "known_left_out": sorted(left_out[KNOWN]),
+            "not_for_language_left_out": sorted(left_out[NOT_FOR_LANGUAGE]),
+            "confirming": sorted(confirming, key=lambda c: c["id"]),
+            "stated_level_not_used": sorted(CHECK_TRACKS) if lc.has_results else [],
+        }
 
     exams_without: list[dict[str, Any]] = []
     for key, us in by_subject.items():
@@ -880,12 +963,15 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
                     }
                 )
     exams_without.sort(key=lambda e: (e["exam_date"], e["subject"], e["exam_type"]))
-    return TopicChoice(topics, exams_without, warnings, behind_weeks, knowledge.gaps, set(knowledge.held))
+    return TopicChoice(topics, exams_without, warnings, behind_weeks, knowledge.gaps, set(knowledge.held), level_report)
 
 
 # --------------------------------------------------------------------------- #
 # Knowledge levels (interview-stage topics only)
 # --------------------------------------------------------------------------- #
+
+
+_MET_STATES = ("done", KNOWN, LIKELY, NOT_FOR_LANGUAGE)  # a foundation in one of these is met
 
 
 @dataclass
@@ -914,9 +1000,17 @@ def apply_knowledge(
     active_tracks: Mapping[str, date],
     paused_tracks: set[Any],
     by_subject: Mapping[tuple[str, str], Mapping[str, Any]],
+    *,
+    met: Mapping[str, str] | None = None,
+    checked_tracks: set[str] | None = None,
 ) -> KnowledgeResult:
     """The knowledge rules. They apply only to picked topics with stage 'interview'; with no such
     topic this returns an empty result and the plan is exactly what it was without them.
+
+    ``met`` (topic -> known | likely_known | not_for_language, from the level check) and
+    ``checked_tracks`` (tracks whose stated level the level check replaces) are empty unless
+    level_check_state applies: a foundation in ``met`` is met and reported with that status, and an
+    interview topic of a checked track is judged as 'learning' (reported as level 'level_check').
 
     * A foundation prerequisite (a prerequisite with stage 'foundation') is met only when this
       student's progress on it is 'done'. Skipped, unreadable, inactive, not enrolled or in a track
@@ -940,7 +1034,10 @@ def apply_knowledge(
     if not interview:
         return result
 
+    met = met or {}
     levels = knowledge_levels(raw.knowledge, uid)
+    for checked in checked_tracks or ():
+        levels[checked] = "learning"
     planned_ids = {str(_uuid(r.get("id"))) for r in picked_rows}
     rows_by_id: dict[str, Mapping[str, Any]] = {}
     for r in [*raw.topics, *raw.prereq_topics]:
@@ -965,6 +1062,8 @@ def apply_knowledge(
         visible = row.get("is_active") is True and _readable(row, uid, campus_id)
         if status == "done":
             state = "done"
+        elif fid in met:
+            state = met[fid]
         elif fid in planned_ids:
             state = status if status in ("todo", "in_progress") else "todo"
         elif not visible:
@@ -1002,13 +1101,14 @@ def apply_knowledge(
                 state = foundation_state(p)
                 if state is not None and all(f["id"] != p for f in foundations):
                     foundations.append(state)
-        unmet = [f for f in foundations if f["status"] != "done"]
+        unmet = [f for f in foundations if f["status"] not in _MET_STATES]
         reason: str | None = None
         if unmet and level != "comfortable":
             reason = "foundations_not_done"
         elif not foundations and level in (None, "not_started"):
             reason = "level_unknown" if level is None else "level_not_started"
-        info[tid] = {"row": row, "track": track, "level": level, "unmet": unmet, "reason": reason, "links": links}
+        shown = "level_check" if track in (checked_tracks or ()) else level
+        info[tid] = {"row": row, "track": track, "level": shown, "unmet": unmet, "reason": reason, "links": links}
 
     # 2. Cascade: an interview topic is also held when a prerequisite is a held interview topic,
     # directly or through other interview topics. Only links between interview topics count; a
@@ -1833,9 +1933,12 @@ class WeekPlan:
     levels_used: dict[str, str | None] | None = None
     # The latest day dated work can wait until (see start_by_response); None when not on_track.
     start_by: dict[str, Any] | None = None
+    # What the level check and coding language changed (see level_check_state); None = not used,
+    # and then the key is left out of the response.
+    level_check: dict[str, Any] | None = None
 
     def as_response(self) -> dict[str, Any]:
-        return {
+        body = {
             "status": self.status,
             "today": self.today.isoformat(),
             "until": self.until.isoformat(),
@@ -1849,6 +1952,9 @@ class WeekPlan:
             "knowledge_gaps": self.knowledge_gaps,
             "start_by": self.start_by,
         }
+        if self.level_check is not None:
+            body["level_check"] = self.level_check
+        return body
 
 
 def _focus_floor(config: Sequence[Mapping[str, Any]], user_id: str) -> int:
@@ -1931,7 +2037,7 @@ def build_week_plan(
         gaps, report_warnings = knowledge_report(no_days)
         return WeekPlan(status, today, until, no_days, [], _empty_changes(), False,
                         choice.exams_without_topics, [], report_warnings, 0, {"topics": len(choice.topics)},
-                        dict(choice.behind_weeks), gaps, levels_used(raw, uid))
+                        dict(choice.behind_weeks), gaps, levels_used(raw, uid), level_check=choice.level_check)
 
     if not stated or sum(stated.values()) == 0:
         return empty("needs_hours")
@@ -2271,6 +2377,7 @@ def build_week_plan(
         levels_used=levels_used(raw, uid),
         # Computed on copies after everything above, so it never changes the plan, ids or payload.
         start_by=start_by_response(start_by(choice.topics, setup)) if ev is not None and status == "on_track" else None,
+        level_check=choice.level_check,
     )
 
 

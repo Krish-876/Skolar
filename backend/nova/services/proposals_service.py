@@ -15,6 +15,13 @@ this message state it; anything that does not match is dropped, never guessed.
 Confirming runs nova_confirm_knowledge_level, which upserts student_knowledge
 in one transaction unless a newer level was saved after the proposal was made.
 
+coding_language proposals (the one language the student codes in) follow the same gate: code
+matches the language in the student's own words in this message (coding_language_words), never the
+model's word for it alone, and drops anything that does not name exactly one language. Confirming
+runs nova_confirm_coding_language, which saves the same student_coding_language row the app writes
+unless a newer one was saved after the proposal was made. For programming and DSA the level check
+decides, so a knowledge_level proposal for those tracks is dropped: Nova offers the check instead.
+
 Supersession (spec §2a's contradiction rule) is resolved at confirm time,
 not at proposal-creation time, so a proposal sitting unconfirmed for a while
 never goes stale against facts that changed in the meantime.
@@ -34,8 +41,10 @@ from nova.schemas.proposals import (
     ProposalSummary,
     RawProposedFact,
 )
+from nova.services.coding_language_words import language_from_words, mentions
 from nova.services.knowledge_tracks import track_for, track_name
 from nova.services.knowledge_words import LEVEL_WORDS, level_from_words
+from nova.services.level_check import CHECK_TRACKS
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +113,8 @@ def _knowledge_level_payload(
         reason = "unknown track"
     elif level is None:
         reason = "unknown level"
+    elif track in CHECK_TRACKS:
+        reason = "the level check decides for this track"
     elif not _stated_in(fact.student_words, question):
         reason = "not stated by the student in this message"
     elif track in seen:
@@ -117,6 +128,44 @@ def _knowledge_level_payload(
         return None
     seen.add(track)
     return {"track": track, "level": level}, f"{track_name(track)}: {LEVEL_WORDS[level]}"
+
+
+CODING_LANGUAGE_SUMMARY = {
+    "cpp": "You code in C++",
+    "java": "You code in Java",
+    "python": "You code in Python",
+    "other": "You code in a language other than C++, Java or Python",
+}
+
+
+def _coding_language_payload(
+    fact: RawProposedFact, snapshot: dict, question: str | None, seen: set[str]
+) -> tuple[dict[str, Any], str] | None:
+    """(payload, summary) for a coding_language proposal, or None to drop it. The language comes
+    from the student's whole message (languages they reject left out), so a quote cut from "not
+    C++" never saves C++; the quote may name no other language, and the model's ``language`` may
+    only agree. Logs only why, never any chat text."""
+    language = language_from_words(question if question else fact.student_words)
+    quoted = {m.language for m in mentions(fact.student_words) if not m.rejected}
+    named = language_from_words(fact.language) if fact.language else None
+    reason = None
+    if language is None:
+        reason = "no single language in the student's words"
+    elif not quoted <= {language}:
+        reason = "the quoted words name another language"
+    elif fact.language and named != language:
+        reason = "the model named a different language"
+    elif not _stated_in(fact.student_words, question):
+        reason = "not stated by the student in this message"
+    elif "coding_language" in seen:
+        reason = "duplicate in one turn"
+    elif snapshot.get("coding_language") == language:
+        reason = "language already saved"
+    if reason is not None or language is None:
+        logger.info("Dropped a coding_language proposal: %s", reason)
+        return None
+    seen.add("coding_language")
+    return {"language": language}, CODING_LANGUAGE_SUMMARY[language]
 
 
 def _summarize(fact: RawProposedFact, subject_name: str | None, career_name: str | None) -> str:
@@ -148,8 +197,12 @@ def create_proposals(
     seen_tracks: set[str] = set()
 
     for fact in raw_facts:
-        if fact.kind == "knowledge_level":
-            staged = _knowledge_level_payload(fact, snapshot, question, seen_tracks)
+        if fact.kind in ("knowledge_level", "coding_language"):
+            staged = (
+                _knowledge_level_payload(fact, snapshot, question, seen_tracks)
+                if fact.kind == "knowledge_level"
+                else _coding_language_payload(fact, snapshot, question, seen_tracks)
+            )
             if staged is None:
                 continue
             payload, summary = staged
@@ -447,6 +500,21 @@ def _confirm_knowledge_level(supabase: Client, user_id: str, proposal_id: str) -
     raise ValueError(f"No pending proposal {proposal_id} for this student")
 
 
+def _confirm_coding_language(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
+    """One transaction in the database (nova_confirm_coding_language), as for knowledge_level."""
+    result = supabase.rpc(
+        "nova_confirm_coding_language", {"p_user_id": user_id, "p_proposal_id": proposal_id}
+    ).execute()
+    outcome = result.data
+    if isinstance(outcome, list):
+        outcome = outcome[0] if outcome else None
+    if outcome == "confirmed":
+        return ProposalResolution(id=proposal_id, kind="coding_language", status="confirmed")
+    if outcome == "superseded":
+        return ProposalResolution(id=proposal_id, kind="coding_language", status="rejected", superseded=True)
+    raise ValueError(f"No pending proposal {proposal_id} for this student")
+
+
 def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> ProposalResolution:
     now = datetime.now(timezone.utc).isoformat()
 
@@ -470,6 +538,8 @@ def confirm_proposal(supabase: Client, user_id: str, proposal_id: str) -> Propos
 
     if peek[0]["proposal_type"] == "knowledge_level":
         return _confirm_knowledge_level(supabase, user_id, proposal_id)
+    if peek[0]["proposal_type"] == "coding_language":
+        return _confirm_coding_language(supabase, user_id, proposal_id)
 
     existing_unit: dict[str, Any] | None = None
     new_id = str(uuid.uuid4())
@@ -544,4 +614,5 @@ PROPOSAL_KIND_TO_DIRTY_TABLE: dict[str, str] = {
     "nova_history": "nova_history",
     "career_unit": "career_units",
     "knowledge_level": "student_knowledge",
+    "coding_language": "student_coding_language",
 }

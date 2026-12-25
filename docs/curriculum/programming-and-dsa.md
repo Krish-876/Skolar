@@ -75,14 +75,33 @@ problems stay a fresh test.
 **Order.** The student chooses which part to start with. If they pass it (every problem
 accepted alone within the time), offer the next part up. If they fail it, go down one part.
 The check ends when the student stops, passes DSA hard, fails programming, or fails a part
-when the part below it is already passed.
+when the part below it is already passed. It also ends when the student fails DSA basics
+after solving at least one DSA level-check problem alone: programming is then already proved
+(see below), so the programming part is not offered. A student who stops in the middle of a
+part carries on with that part next time.
+
+**Results.** For each problem the student taps one result: *solved alone* (accepted with no
+hints, no solutions and no AI help, within the time shown for the part), *needed help* or
+*couldn't solve*. A result can be corrected on the day it was recorded (the date in India).
+After that it stays: a problem seen before is no longer a fresh test. The student can still
+learn the topic normally.
+
+**A topic the check tested.** A topic counts as known when every level-check problem that
+tests it was solved alone, in a passed part or not. A topic with a problem that was not
+solved alone is *failed*: it is never known or likely known, whatever any other rule below
+says, and is learnt normally. The one exception is a programming topic proved by a DSA
+problem solved alone (below).
 
 **Passing a part means "likely known", not known.**
 
 * The topics the check tested directly (the "Counts as known" column) count as known.
 * Every other must-have topic in that part (the last column) is confirmed later with one
-  problem from its own linked problems. Nova may move on to later topics meanwhile, but
-  must not count those topics as done until they are confirmed.
+  problem from its own linked problems: the hardest one usable in the student's language
+  (see [Problem kinds](#problem-kinds)). Only that problem confirms it: solved alone, the
+  topic is known; needed help or couldn't solve, it is learnt normally. Nova may move on to
+  later topics meanwhile, but must not count those topics as done until they are confirmed.
+* A likely known topic with no linked problem usable in the student's language cannot be
+  confirmed, so it is learnt normally.
 * Extra topics in a passed part are not counted as known; they stay optional.
 * P11 applies only to students working in C++.
 * D28 and D29 are never "likely known": see below.
@@ -92,16 +111,81 @@ when the part below it is already passed.
 * An untried DSA part below a passed part counts as "likely known", as if it had been
   passed: every must-have topic in it, including the ones its level-check problems test,
   is confirmed later with one problem from its own linked problems.
-* Passing any DSA part proves programming, so P1 to P10 and P12 count as known without
-  the programming part being tried. P11 is still offered to students working in C++, and
-  P13 is confirmed by its own check.
 
-**Failing a part.** The route goes through that part, starting at the earliest topic named
-beside a failed problem, or at an earlier topic that one still needs.
+**Solving a DSA problem alone proves programming.** Any DSA level-check problem solved alone
+(in a passed part, a failed one, or one stopped in the middle) proves programming, even when
+the programming part was tried and failed: P1 to P10 and P12 count as known, and P13 is likely
+known, confirmed by its own hardest usable problem. It also makes D1 ("Your first LeetCode
+problems") known: solving any LeetCode problem alone shows the student can already work on
+LeetCode. P11 is not affected: it is still offered to students working in C++, and skipped for
+the others.
+
+**Failing a part.** In a failed part (or one the student stopped in the middle of), the
+topics whose problems were all solved alone still count as known, and their must-have
+prerequisites in the same part, directly or through other topics of that part, are likely
+known. Every other topic of the part is learnt normally.
+
+**The check and the self-stated level.** For `programming` and `dsa`, once the student has any
+level-check result it decides, and the level they stated for those tracks is not used. A
+student who only says they know DSA is offered the level check instead.
 
 The level check does not show speed under contest conditions or explaining aloud, so D28
-and D29 are offered to every student who reaches them. The migration does not store the
-level check or its results; that is a later change.
+and D29 are offered to every student who reaches them. The level check and every result are
+stored by `supabase/migrations/20270103090000_level_check.sql`; the rules are in
+`backend/nova/services/level_check.py`.
+
+## Problem kinds
+
+The kind of each linked problem, in the order of the topic's Linked problems column, from
+the kinds in [How the minutes were worked out](#how-the-minutes-were-worked-out). Entries
+without a link are not listed. A problem's minutes are its kind's minutes
+(`study_resources.est_minutes`). The hardest problem is the one with the most minutes; of
+two with the same minutes, the later one.
+
+* P1: guided
+* P2: guided, guided, CF 800
+* P3: CF 900-1000, CF 800, CF 800
+* P4: guided, CF 800, CF 800
+* P5: guided, CF 800, CF 800, CF 800
+* P6: CF 800, CF 900-1000, CF 800
+* P7: guided, CF 800, CF 800
+* P8: guided, CF 800, CF 800
+* P9: guided, CF 800, CF 800, CF 900-1000, CF 800
+* P10: CF 900-1000, CF 800, CF 800
+* P11: guided
+* P13: LC easy, LC easy
+* PX1: guided, guided
+* D1: guided, guided, guided
+* D2: LC easy, LC easy, LC easy, LC easy
+* D3: LC easy, LC easy, LC easy
+* D4: LC easy, LC easy, LC easy, LC medium
+* D5: LC easy, LC easy, LC medium
+* D6: LC medium, LC medium
+* D7: LC easy, LC easy, LC easy, LC easy
+* D8: LC easy, LC easy, LC easy, LC easy
+* D9: LC easy, LC easy, LC medium, LC medium
+* D10: LC easy, LC easy, LC easy, LC medium
+* D11: LC easy, LC medium, LC medium
+* D12: LC easy, LC medium, LC medium
+* D13: LC easy, LC easy, LC medium, LC medium
+* DX1: LC easy, LC easy, LC easy
+* D14: LC medium, LC medium, LC medium
+* D15: LC easy, LC medium, LC medium, LC medium
+* D16: LC easy, LC medium, LC medium
+* D17: LC medium, LC medium, LC medium
+* D18: LC easy, LC medium, LC medium
+* D19: LC medium, LC medium, LC medium
+* D20: LC easy, LC medium, LC medium
+* D21: LC easy, LC easy, LC medium, LC medium
+* D22: LC medium, LC medium, LC medium, LC medium
+* D23: LC easy, LC medium, LC medium, LC medium
+* D24: LC medium, LC medium, LC medium, LC medium
+* D25: LC medium, LC medium, LC medium, LC medium
+* DX2: LC medium, LC medium, LC medium
+* DX3: LC medium, LC medium
+* D26: LC hard, LC hard, LC hard, LC hard
+* D27: LC hard, LC hard, LC hard, LC hard
+* DX4: LC hard, LC hard, LC hard, LC hard
 
 ## Must-have or extra (`is_optional`)
 
@@ -144,6 +228,33 @@ for placements (`why_it_matters`), how deep to go (`how_deep`) and what to skip
 * **C++-only topics** are marked "C++ only" in the Language column: only P11 (references
   and pointers). There is no topic-level language column: the mark lives in this document,
   and P11's "why it matters" note starts with "C++ only." so Nova can see it.
+* **The student's language** is one saved setting (`student_coding_language`): C++, Java,
+  Python or other. Skolar asks which one they know and never suggests switching, to C++ or to
+  anything else. Chat, the weekly plan, the links and the forecast all read this one setting.
+  With no language saved, everything is exactly as it was before the setting existed.
+* **Saving it from chat.** When a student says which language they know or want to use, Nova
+  asks to remember it. Code reads the language from the student's own words and leaves out any
+  language they reject ("I know Java, not C++" saves Java; "I don't know Java" saves nothing).
+  If two languages remain, or they only name C, nothing is saved and Nova asks which of C++,
+  Java, Python or another language they want to use.
+* **Students not working in C++** (Java, Python or other): P11 is skipped. A linked problem
+  stored with language `'cpp'` (the HackerRank C++ tutorial steps) does not count for them:
+  the topic's problem count leaves it out and its minutes come off the topic's minutes. Their
+  move-on check is the one listed below, where the topic has one. In the programming track
+  they are told plainly that the beginner steps are written in C++ for now; learning links in
+  C++ are still shown, marked C++.
+
+Move-on checks for students not working in C++ (`study_topics.move_on_check_not_cpp`), for
+every topic with a linked problem stored as `'cpp'`, except P11:
+
+* P1: You wrote and ran a program in your language that prints a message, then changed the message and ran it again yourself.
+* P2: 50A accepted.
+* P4: Both Codeforces problems accepted.
+* P5: All three Codeforces problems accepted.
+* P7: Both Codeforces problems accepted, each using at least one function of your own that the rest of the program calls.
+* P8: Both Codeforces problems accepted, using an array that can grow.
+* P9: All four Codeforces problems accepted.
+* PX1: You grouped related values into a struct or class of your own and used it in a program that runs.
 
 ## Stages
 
@@ -184,6 +295,18 @@ placement date; that is a separate change.
 The app shows only `primary` and `backup` links
 (`lib/features/placement/data/placement_datasource.dart`), so it ignores practice rows
 until it is taught to show them.
+
+`20270103090000_level_check.sql` adds, without changing any existing row a student owns:
+
+* The level check, from the table above: `level_check_parts` (part, order, track, time),
+  `level_check_problems` (each problem and the topic it tests) and `level_check_part_topics`
+  (each part's must-have topics, what passing the part makes them, and what passing a DSA
+  part above it makes them). Read-only for students.
+* `study_resources.est_minutes` for every linked problem, from [Problem kinds](#problem-kinds),
+  and `study_topics.move_on_check_not_cpp`.
+* The student's own rows: `student_coding_language` (one row) and `student_problem_results`
+  (one row per tap, on a level-check problem or a linked problem). A student reads and writes
+  only their own rows.
 
 ## Track names
 

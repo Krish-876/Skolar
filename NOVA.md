@@ -102,6 +102,7 @@ earlier planned design that assumed a `/nova/*` prefix — don't assume one.
 | `GET` | `/chat/{user_id}/history` | Saved chat, newest 50 messages oldest first (`limit`, `before` for older pages), each proposal with its real status |
 | `DELETE` | `/chat/{user_id}/history` | Delete the saved chat and the in-memory history; a reply still being generated is not saved |
 | `GET` | `/facts/{user_id}` | Raw facts snapshot for this student |
+| `GET` | `/level-check/{user_id}` | The student's coding language, level-check parts and next part, and each programming/DSA topic's standing (known, likely known with its confirming problem, not for their language), minutes, problems usable in their language and move-on check |
 | `POST` | `/reasoning/{user_id}/run` | Run a reasoning pass (`trigger_type: 'full_pass' \| 'minor_trigger_rerank'`, optional `question`) → ranked study plan. A fresh plan with items is also saved in the chat history |
 | `GET` | `/proposals/{user_id}/pending` | List unconfirmed proposals from this user's conversation |
 | `POST` | `/proposals/{user_id}/{proposal_id}/confirm` | Confirm one proposal — writes the real row |
@@ -217,6 +218,29 @@ saves "still learning", in either order of confirming. A level changed any
 other way after the proposal was made is kept. `student_knowledge` has no id, so a `knowledge_level`
 proposal never has a `resulting_row_id`.
 
+For `programming` and `dsa` the level check decides, not a stated level:
+`knowledge_level` proposals for those tracks are dropped, the prompt tells
+Nova to offer the level check when a student says "I know DSA", and once the
+check was tried a saved `student_knowledge` level for them is no longer shown
+to Nova or used by the planner.
+
+`coding_language` proposals (migration `20270103090000_level_check.sql`) save
+the language a student codes in to `student_coding_language`, the one setting
+the app's screen, chat, the weekly plan, links and the forecast all read.
+Code matches the language from the student's whole message
+(`backend/nova/services/coding_language_words.py`: C++, Java, Python or
+other), leaving out languages the student rejects ("I know Java, not C++"
+is Java; "I don't know Java" is none). It drops the proposal when none or
+more than one remain, or only plain C, when the quoted words name another
+language, the model's language disagrees, the words are not in that message,
+or the same language is already saved. On a turn where the student, speaking
+about themselves, leaves two languages or only C, `ask_nova` adds a system
+note just before their message telling Nova to propose nothing and ask which
+of C++, Java, Python or another language they want to use. Confirming runs `nova_confirm_coding_language`
+(service role only), which keeps a language saved after the proposal was made
+(`rejected`, `superseded: true`). Payload `{"language"}`, no subject or career
+unit, no `resulting_row_id`.
+
 Every write to `student_knowledge` (this confirm, the app's own level choice,
 the service role) takes the same per-user lock as `apply_study_plan`, by
 triggers from migration `20261225110000_apply_study_plan_checked.sql`, so a
@@ -233,7 +257,8 @@ Endpoints, request flow, and schemas are listed in
 [Nova API Service](#nova-api-service-backendnova) above. Full schemas:
 
 ```python
-ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit", "knowledge_level"]
+ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit", "knowledge_level",
+                       "coding_language"]
 ProposalSummary{id, turn_id, kind, summary}         # what the client renders as a confirm/reject chip
 PendingProposal(ProposalSummary){created_at}
 ProposalResolution{id, kind, status: "confirmed"|"rejected", resulting_row_id?, superseded=false}
@@ -246,7 +271,7 @@ The staging table itself (`nova_unconfirmed_proposals`, migration
 id                  uuid, primary key, default gen_random_uuid()
 user_id             uuid, not null, references users.id ON DELETE CASCADE
 turn_id             uuid, not null — groups everything proposed in one chat turn
-proposal_type       text, not null, check (standing_flag|situation_flag|nova_history|career_unit|knowledge_level)
+proposal_type       text, not null, check (standing_flag|situation_flag|nova_history|career_unit|knowledge_level|coding_language)
 user_subject_id     uuid, nullable, references user_subjects.id ON DELETE CASCADE
 career_unit_id      uuid, nullable, references career_units.id ON DELETE CASCADE
 payload             jsonb, not null
@@ -257,8 +282,9 @@ resolved_at         timestamptz, nullable
 created_at          timestamptz, not null, default now()
 ```
 
-`knowledge_level` rows: payload `{"track", "level"}`, no subject or career
-unit, and `resulting_row_id` always NULL; every other kind keeps the original
+`knowledge_level` rows: payload `{"track", "level"}`, and `coding_language`
+rows: payload `{"language"}`; both have no subject or career unit and
+`resulting_row_id` always NULL; every other kind keeps the original
 status rules. A chat turn's proposals share its `turn_id` with the turn's
 `nova_chat_messages` rows, so the history shows each proposal's real state.
 
@@ -639,7 +665,11 @@ Derived live at reasoning/chat time by `backend/nova/services/facts_service.py`
 (`FactsSnapshot`), not stored as a materialized table. It joins
 `user_subject_exams`, `nova_capacity_log`, `staleness_tracker`,
 `standing_flags` + `situation_flags`, `nova_history`, `career_units`,
-`question_results` + `user_topic_weights`, and `study_plans`. Two spec
+`question_results` + `user_topic_weights`, and `study_plans`; `coding_language`
+and `level_check` (known, likely known with the problem that confirms it, not
+for their language, part results, next part) come from
+`student_coding_language` and `student_problem_results`, and read the
+level-check content only for a student who has either. Two spec
 fields don't exist yet: `academic_pressure` (no field, no computation
 anywhere — the `nova_config` seed row for it is unread) and `fixability`
 (only appears as prompt prose, not a distinct computed value).
