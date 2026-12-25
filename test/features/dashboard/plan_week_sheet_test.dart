@@ -958,6 +958,52 @@ void main() {
       expect(w.repo.calls, hasLength(2));
     });
 
+    final closings = <String, Future<void> Function(WidgetTester)>{
+      'Done': (tester) => tester.tap(find.text('Done')),
+      'back': (tester) => tester.binding.handlePopRoute(),
+      'a tap outside': (tester) => tester.tapAt(const Offset(10, 10)),
+      'a drag': (tester) =>
+          tester.drag(find.text(goalPausedNotice), const Offset(0, 600)),
+    };
+    for (final MapEntry(key: how, value: close) in closings.entries) {
+      testWidgets('after saving onto a paused goal, closing by $how refreshes '
+          'the goals and the plan', (tester) async {
+        final w = _World()
+          ..goals.goals.add(
+            const StudentGoal(
+              id: 'g2',
+              title: 'Reading',
+              weeklyMinutes: 90,
+              paused: true,
+            ),
+          );
+        await _pump(tester, w);
+        await _open(tester);
+        await _tapInSheet(tester, 'Add a weekly goal');
+        await tester.enterText(find.byKey(const Key('goal_title')), 'reading');
+        await tester.enterText(find.byKey(const Key('goal_minutes')), '120');
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(find.text(goalPausedNotice), findsOneWidget);
+        expect(w.repo.calls, hasLength(1));
+
+        await close(tester);
+        await tester.pumpAndSettle();
+        expect(find.text(goalPausedNotice), findsNothing);
+        expect(
+          find.text('WEEKLY GOALS'),
+          findsOneWidget,
+        ); // the plan stays open
+        expect(_inSheet(find.text('2 h a week')), findsOneWidget);
+        expect(
+          _inSheet(find.byKey(const ValueKey('goal_paused_g2'))),
+          findsOneWidget,
+        );
+        expect(w.repo.calls, hasLength(2));
+        expect(w.repo.calls.last.dryRun, isTrue);
+      });
+    }
+
     testWidgets('adding the name of an active goal sets its time, no notice', (
       tester,
     ) async {

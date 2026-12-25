@@ -766,15 +766,21 @@ class _WeeklyGoals extends ConsumerWidget {
 }
 
 /// Opens [GoalSheet] to add a weekly goal, or to edit, pause, resume or
-/// remove [goal]. Completes with true when something changed.
-Future<bool?> showGoalSheet(BuildContext context, {StudentGoal? goal}) =>
-    showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: AppTheme.surface,
-      builder: (_) => GoalSheet(goal: goal),
-    );
+/// remove [goal]. Completes with true when something changed, however the
+/// sheet was closed: a goal saved onto a paused goal keeps the sheet open to
+/// say so, and the student may then leave by Done, back, a tap outside or a
+/// drag.
+Future<bool?> showGoalSheet(BuildContext context, {StudentGoal? goal}) async {
+  var changed = false;
+  final result = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: AppTheme.surface,
+    builder: (_) => GoalSheet(goal: goal, onChanged: () => changed = true),
+  );
+  return changed ? true : result;
+}
 
 /// Said after adding a goal whose name is a paused goal: its time is set,
 /// but it stays paused.
@@ -793,7 +799,11 @@ class GoalSheet extends ConsumerStatefulWidget {
   /// Null to add a new goal.
   final StudentGoal? goal;
 
-  const GoalSheet({super.key, this.goal});
+  /// Told when a change was saved but the sheet stays open (a goal saved onto
+  /// a paused goal), so the caller refreshes however the sheet is closed.
+  final VoidCallback? onChanged;
+
+  const GoalSheet({super.key, this.goal, this.onChanged});
 
   @override
   ConsumerState<GoalSheet> createState() => _GoalSheetState();
@@ -864,6 +874,7 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
     }
     if (!mounted) return;
     if (result == GoalSaveResult.savedButPaused) {
+      widget.onChanged?.call();
       setState(() {
         _saving = false;
         _notice = goalPausedNotice;

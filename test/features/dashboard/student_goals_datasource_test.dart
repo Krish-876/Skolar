@@ -13,12 +13,27 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class _Server {
   List<Map<String, dynamic>> rows = [];
   String? failCode;
+
+  /// How many resume writes (`paused_at: null`) still fail, with 500.
+  int failResumes = 0;
   final requests = <http.Request>[];
 
   Iterable<http.Request> get writes => requests.where((r) => r.method != 'GET');
 
   Future<http.Response> _handle(http.Request r) async {
     requests.add(r);
+    if (r.method == 'PATCH' &&
+        failResumes > 0 &&
+        (jsonDecode(r.body) as Map).containsKey('paused_at') &&
+        (jsonDecode(r.body) as Map)['paused_at'] == null) {
+      failResumes--;
+      return http.Response(
+        jsonEncode({'code': 'XX000', 'message': 'boom', 'details': null}),
+        500,
+        request: r,
+        headers: {'content-type': 'application/json'},
+      );
+    }
     final failing = r.method != 'GET' && failCode != null;
     return http.Response(
       jsonEncode(
@@ -193,6 +208,73 @@ void main() {
           ),
         );
       }
+    });
+
+    test(
+      'resume pauses an active same-name unit first, then resumes',
+      () async {
+        // Two rows of the same name: the paused weekly goal and an active unit
+        // with no weekly minutes (as onboarding can add).
+        final s = _Server()
+          ..rows = [
+            _unit('g1', 'Reading', minutes: 90, paused: true),
+            _unit('u2', ' reading '),
+            _unit('u3', 'Reading list'),
+            _unit('u4', 'Reading', paused: true),
+          ];
+        await s.dataSource.resumeGoal('g1');
+        final writes = s.writes.toList();
+        expect(writes, hasLength(2));
+        expect(writes[0].method, 'PATCH');
+        expect(jsonDecode(writes[0].body), {'paused_at': _stamp});
+        expect(writes[0].url.queryParameters['id'], 'in.("u2")');
+        expect(writes[0].url.queryParameters['user_id'], 'eq.user-1');
+        expect(writes[0].url.queryParameters['weekly_minutes'], 'is.null');
+        expect(writes[0].url.queryParameters['paused_at'], 'is.null');
+        expect(jsonDecode(writes[1].body), {'paused_at': null});
+        expect(writes[1].url.queryParameters['id'], 'eq.g1');
+        expect(s.requests.where((r) => r.method == 'DELETE'), isEmpty);
+      },
+    );
+
+    test('a failed resume works when tried again', () async {
+      final s = _Server()
+        ..rows = [
+          _unit('g1', 'Reading', minutes: 90, paused: true),
+          _unit('u2', 'Reading'),
+        ]
+        ..failResumes = 1;
+      await expectLater(
+        s.dataSource.resumeGoal('g1'),
+        throwsA(isA<StudentGoalException>()),
+      );
+      expect(s.writes.map((w) => jsonDecode(w.body)), [
+        {'paused_at': _stamp},
+        {'paused_at': null},
+      ]);
+      // The first step stayed done: the other unit is paused now.
+      s.rows = [
+        _unit('g1', 'Reading', minutes: 90, paused: true),
+        _unit('u2', 'Reading', paused: true),
+      ];
+      s.requests.clear();
+      await s.dataSource.resumeGoal('g1');
+      expect(s.writes.map((w) => jsonDecode(w.body)), [
+        {'paused_at': null},
+      ]);
+    });
+
+    test('unitsToPauseBeforeResume: same name, active, no weekly minutes', () {
+      final rows = [
+        _unit('g1', 'DSA', minutes: 120, paused: true),
+        _unit('a', 'dsa'),
+        _unit('b', ' DSA '),
+        _unit('c', 'DSA', paused: true),
+        _unit('d', 'DSA practice'),
+      ];
+      expect(unitsToPauseBeforeResume(rows, 'g1'), ['a', 'b']);
+      expect(unitsToPauseBeforeResume(rows, 'missing'), isEmpty);
+      expect(unitsToPauseBeforeResume([rows.first], 'g1'), isEmpty);
     });
 
     test('remove clears weekly_minutes and never deletes the unit', () async {

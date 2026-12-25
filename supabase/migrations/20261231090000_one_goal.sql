@@ -60,7 +60,7 @@ ALTER TABLE public.career_units
     ADD CONSTRAINT career_units_id_user_id_key UNIQUE (id, user_id);
 
 -- ---------------------------------------------------------------------------
--- 2. Copy student_goals into career_units
+-- 2. The copy of student_goals into career_units (run in section 3)
 -- ---------------------------------------------------------------------------
 -- A function only so scripts/test_one_goal.sql can run this exact copy on its
 -- own fixture students (p_user_ids; null = everyone, as below). Internal: no
@@ -101,12 +101,21 @@ $$;
 
 REVOKE ALL ON FUNCTION public.copy_student_goals_to_career_units(uuid[]) FROM PUBLIC, anon, authenticated, service_role;
 
-SELECT public.copy_student_goals_to_career_units();
-
 -- ---------------------------------------------------------------------------
--- 3. student_goals: kept, read-only for clients
+-- 3. student_goals: lock, make read-only for clients, then copy
 -- ---------------------------------------------------------------------------
-REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.student_goals FROM PUBLIC, anon, authenticated;
+-- One block, in this order, so no goal saved while the migration runs is
+-- missed: the EXCLUSIVE lock waits for writes already in progress to commit
+-- and blocks new ones (plain reads still work); once client writes are
+-- revoked, the copy reads every row there will ever be. The lock is held
+-- until the migration's transaction ends.
+DO $$
+BEGIN
+    LOCK TABLE public.student_goals IN EXCLUSIVE MODE;
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.student_goals FROM PUBLIC, anon, authenticated;
+    PERFORM public.copy_student_goals_to_career_units();
+END
+$$;
 
 COMMENT ON TABLE public.student_goals IS
     'Deprecated: copied to career_units.weekly_minutes by 20261231090000_one_goal.sql and no longer read by the app, the planner or the semester summary. Clients can only read it. To be dropped.';

@@ -35,6 +35,32 @@ Map<String, dynamic>? pickGoalMatch(
   return matches.first;
 }
 
+/// The units to pause before the weekly goal [goalId] is resumed: the
+/// student's other active units with the same name (trimmed, ignoring case)
+/// and no weekly minutes, such as one onboarding added while the goal was
+/// paused. Resuming beside one of them would break
+/// career_units_user_active_name_uidx (one unpaused unit per exact name).
+List<String> unitsToPauseBeforeResume(
+  Iterable<Map<String, dynamic>> rows,
+  String goalId,
+) {
+  String key(Object? name) => '${name ?? ''}'.trim().toLowerCase();
+  Map<String, dynamic>? goal;
+  for (final r in rows) {
+    if (r['id'] == goalId) goal = r;
+  }
+  if (goal == null) return const [];
+  final name = key(goal['name']);
+  return [
+    for (final r in rows)
+      if (r['id'] != goalId &&
+          r['paused_at'] == null &&
+          r['weekly_minutes'] == null &&
+          key(r['name']) == name)
+        r['id'] as String,
+  ];
+}
+
 /// Weekly goals in `career_units` through Supabase. RLS limits every call to
 /// the student's own rows; the user_id filters say so again. Nothing here
 /// deletes a career unit.
@@ -124,8 +150,32 @@ class StudentGoalsSupabaseDataSource implements StudentGoalsRepository {
   @override
   Future<void> pauseGoal(String goalId) => _set(goalId, {'paused_at': _stamp});
 
+  /// Two steps: pause the same-name units in the way (never deleted or
+  /// merged), then resume. If the second step fails, trying again works: the
+  /// first then finds nothing left to pause.
   @override
-  Future<void> resumeGoal(String goalId) => _set(goalId, {'paused_at': null});
+  Future<void> resumeGoal(String goalId) => _guard(() async {
+    final userId = _userId;
+    final rows = await _client
+        .from(_table)
+        .select('id, name, weekly_minutes, paused_at')
+        .eq('user_id', userId);
+    final others = unitsToPauseBeforeResume(rows, goalId);
+    if (others.isNotEmpty) {
+      await _client
+          .from(_table)
+          .update({'paused_at': _stamp})
+          .eq('user_id', userId)
+          .inFilter('id', others)
+          .isFilter('weekly_minutes', null)
+          .isFilter('paused_at', null);
+    }
+    await _client
+        .from(_table)
+        .update({'paused_at': null})
+        .eq('id', goalId)
+        .eq('user_id', userId);
+  });
 
   @override
   Future<List<GoalOption>> getGoalOptions() => _guard(() async {

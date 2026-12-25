@@ -514,8 +514,11 @@ Nova chat, the weekly plan and deadlines share.
   (`career_units_user_goal_name_key` on `(user_id, lower(btrim(name)))` where
   `weekly_minutes` is not null). `career_units_user_active_name_uidx` stays:
   onboarding's `ON CONFLICT (user_id, name) WHERE paused_at IS NULL` uses it,
-  and it is also why resuming a goal can clash with an unpaused unit of the
-  exact same name. The planner reserves time only for confirmed, unpaused
+  and it is also why a paused weekly goal can sit beside an active unit of
+  the same name with no weekly minutes (onboarding can add one). Resuming the
+  goal (the app's Resume, or Nova confirming the interest) therefore first
+  pauses those units, then resumes; rows are never deleted or merged, and a
+  failed resume can simply be tried again. The planner reserves time only for confirmed, unpaused
   units with weekly minutes; "Remove" in the app clears `weekly_minutes` and
   never deletes the row (Nova's facts hang off it).
 - Copy: every `student_goals` row went onto the same student's career unit of
@@ -524,9 +527,14 @@ Nova chat, the weekly plan and deadlines share.
   with none, a new confirmed unit (`source` `'student'`, the goal's
   `created_at`). The copy is `copy_student_goals_to_career_units(uuid[])`,
   callable by no client role, kept only for its SQL test and dropped with
-  `student_goals`.
+  `student_goals`. One DO block locks `student_goals` (EXCLUSIVE), revokes
+  client writes and runs the copy, in that order, so no goal saved during the
+  update is missed.
 - `student_goals`: client INSERT, UPDATE, DELETE revoked; SELECT of own rows
-  stays. To be dropped later.
+  stays. To be dropped later. It is **not a rollback copy**: it is frozen at
+  the moment of the copy, and goals added, changed, paused or removed after
+  it live only in `career_units`. After this migration, fix forward; do not
+  go back to an older app or planner that reads or writes `student_goals`.
 - `student_gates.career_unit_id`: optional goal. Composite foreign key
   `(career_unit_id, user_id)` to `career_units (id, user_id)` (unique
   constraint `career_units_id_user_id_key`), so a deadline can only name its

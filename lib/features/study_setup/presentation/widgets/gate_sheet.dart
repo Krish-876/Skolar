@@ -53,6 +53,11 @@ class _GateSheetState extends ConsumerState<GateSheet> {
   late DateTime? _dueDate = widget.gate?.dueDate;
   late DateTime? _checkedOn = widget.gate?.checkedOn;
   late String? _careerUnitId = widget.gate?.careerUnitId;
+
+  /// Whether the student picked a different goal than the deadline had. When
+  /// editing, the goal is sent only then, so an untouched form never
+  /// overwrites a link that changed elsewhere.
+  bool _goalChanged = false;
   bool _saving = false;
   String? _error;
 
@@ -63,6 +68,8 @@ class _GateSheetState extends ConsumerState<GateSheet> {
     _sourceUrl.dispose();
     super.dispose();
   }
+
+  bool get _editing => widget.gate?.id != null;
 
   DateTime get _today {
     final now = ref.read(setupClockProvider)();
@@ -137,7 +144,12 @@ class _GateSheetState extends ConsumerState<GateSheet> {
 
   Future<void> _save() async {
     final gate = _validated();
-    if (gate != null) await _run((r) => r.saveGate(gate), saving: true);
+    if (gate != null) {
+      await _run(
+        (r) => r.saveGate(gate, goalChanged: !_editing || _goalChanged),
+        saving: true,
+      );
+    }
   }
 
   Future<void> _delete() async {
@@ -238,7 +250,12 @@ class _GateSheetState extends ConsumerState<GateSheet> {
               ),
             ),
         ],
-        onChanged: _saving ? null : (id) => setState(() => _careerUnitId = id),
+        onChanged: _saving
+            ? null
+            : (id) => setState(() {
+                _careerUnitId = id;
+                _goalChanged = id != widget.gate?.careerUnitId;
+              }),
       ),
     );
   }

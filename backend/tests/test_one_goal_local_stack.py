@@ -45,9 +45,12 @@ from nova.services.proposals_service import confirm_proposal, create_proposals  
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def _student(svc: Client, tag: str) -> dict:
+def _student(svc: Client, tag: str, created: list[str]) -> dict:
+    """A signed-in student. The auth user's id goes into ``created`` as soon as it exists, so the
+    fixture deletes it even if a later step here fails."""
     email, password = f"{tag}-{uuid.uuid4().hex[:8]}@example.test", f"Pw-{uuid.uuid4()}"
     uid = str(svc.auth.admin.create_user({"email": email, "password": password, "email_confirm": True}).user.id)
+    created.append(uid)
     svc.table("users").insert({"id": uid, "email": email}).execute()
     signer = create_client(URL, ANON_KEY)  # type: ignore[arg-type]
     token = signer.auth.sign_in_with_password({"email": email, "password": password}).session.access_token
@@ -59,15 +62,15 @@ def _student(svc: Client, tag: str) -> dict:
 @pytest.fixture
 def stack():
     svc: Client = create_client(URL, SERVICE_KEY)  # type: ignore[arg-type]
-    users: list[dict] = []
+    created: list[str] = []
     try:
-        a, b = _student(svc, "goal-a"), _student(svc, "goal-b")
-        users += [a, b]
+        a = _student(svc, "goal-a", created)
+        b = _student(svc, "goal-b", created)
         yield {"svc": svc, "a": a, "b": b}
     finally:
-        for u in users:
+        for uid in created:
             try:
-                svc.auth.admin.delete_user(u["id"])  # cascades to public.users and everything of theirs
+                svc.auth.admin.delete_user(uid)  # cascades to public.users and everything of theirs
             except Exception:  # noqa: S110 - best-effort cleanup on a throwaway stack
                 pass
 
@@ -169,3 +172,43 @@ def test_one_goal_record(stack):
     with pytest.raises(APIError) as no_anon:
         anon.table("career_units").select("id").execute()
     assert _code(no_anon) == "42501"
+
+
+def test_resuming_a_weekly_goal_beside_an_active_unit_of_the_same_name(stack):
+    """A paused weekly goal beside an active unit of the exact same name and no weekly minutes (as
+    onboarding can add while the goal is paused). Resuming the goal alone breaks
+    career_units_user_active_name_uidx; pausing the other unit first makes it work, for Nova and
+    for the student (RLS). Nothing is deleted."""
+    svc, a = stack["svc"], stack["a"]
+    me, student = a["id"], a["db"]
+    now = datetime.now(timezone.utc).isoformat()
+
+    def unit(name: str, minutes: int | None, paused: bool) -> dict:
+        return svc.table("career_units").insert(
+            {"user_id": me, "name": name, "weekly_minutes": minutes, "confirmed_at": now,
+             "paused_at": now if paused else None, "source": "student" if minutes else "onboarding"}
+        ).execute().data[0]
+
+    def row(unit_id: str) -> dict:
+        return svc.table("career_units").select("paused_at, weekly_minutes").eq("id", unit_id).execute().data[0]
+
+    # Nova: confirming the interest resumes the goal and pauses the other unit.
+    dsa_goal, dsa_other = unit("DSA", 120, True), unit("DSA", None, False)
+    proposal = create_proposals(svc, me, str(uuid.uuid4()), [RawProposedFact(kind="career_unit", text="dsa")],
+                                get_facts_snapshot(svc, me).model_dump())[0]
+    assert confirm_proposal(svc, me, proposal.id).resulting_row_id == dsa_goal["id"]
+    assert row(dsa_goal["id"]) == {"paused_at": None, "weekly_minutes": 120}
+    assert row(dsa_other["id"])["paused_at"] is not None
+
+    # The student, through PostgREST: the clash first, then the two steps (what the app does).
+    goal, other = unit("Reading", 90, True), unit("Reading", None, False)
+    with pytest.raises(APIError) as clash:
+        student.table("career_units").update({"paused_at": None}).eq("id", goal["id"]).execute()
+    assert _code(clash) == "23505"
+    student.table("career_units").update({"paused_at": now}).in_("id", [other["id"]]).is_(
+        "weekly_minutes", "null").is_("paused_at", "null").execute()
+    student.table("career_units").update({"paused_at": None}).eq("id", goal["id"]).execute()
+    assert row(goal["id"]) == {"paused_at": None, "weekly_minutes": 90}
+    assert row(other["id"])["paused_at"] is not None
+    names = [r["name"] for r in svc.table("career_units").select("name").eq("user_id", me).execute().data]
+    assert sorted(names) == ["DSA", "DSA", "Reading", "Reading"]

@@ -19,8 +19,9 @@ abstract class StudentGoalsRepository {
 
   Future<void> pauseGoal(String goalId);
 
-  /// Fails with [StudentGoalErrorKind.duplicateTitle] when another active goal
-  /// has the same name.
+  /// First pauses the student's other active units of the same name that
+  /// have no weekly minutes (never deleting or merging them), then resumes.
+  /// Safe to try again after a failure.
   Future<void> resumeGoal(String goalId);
 
   /// Every career unit of the student, for the deadline form's goal picker.

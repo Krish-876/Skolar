@@ -278,6 +278,9 @@ void main() {
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('gate_lead_days')), '10');
+      // No goals: the form, still open, has no goal picker.
+      expect(find.text('Add a deadline'), findsOneWidget);
+      expect(find.byKey(const Key('gate_goal')), findsNothing);
       await _tapVisible(tester, find.text('Save'));
 
       final write = _gateWrites(s).single;
@@ -290,9 +293,8 @@ void main() {
         'lead_days': 10,
         'source_url': null,
         'checked_on': null,
-        'career_unit_id': null,
+        'career_unit_id': null, // a new deadline always sends its goal
       });
-      expect(find.byKey(const Key('gate_goal')), findsNothing); // no goals
       expect(find.text('Add a deadline'), findsNothing);
       expect(find.text('Hostel form'), findsOneWidget);
     });
@@ -356,6 +358,7 @@ void main() {
       expect(body['title'], 'Elective registration');
       expect(body['lead_days'], 4);
       expect(body.containsKey('user_id'), isFalse);
+      expect(body.containsKey('career_unit_id'), isFalse); // goal not changed
     });
 
     testWidgets('deletes only after confirming', (tester) async {
@@ -433,17 +436,42 @@ void main() {
       expect(body['career_unit_id'], 'cu-1');
     });
 
-    testWidgets('editing shows its paused goal, keeps it, and can clear it', (
-      tester,
-    ) async {
+    testWidgets('editing shows its paused goal; the goal is sent only when '
+        'changed', (tester) async {
       final s = FakeServer()
         ..gateRows = [_gate('2026-03-20', careerUnitId: 'cu-2')];
       await _pump(tester, s, goals: goals);
       await tester.tap(find.text('Course registration'));
       await tester.pumpAndSettle();
       expect(find.text('Reading (paused)'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('gate_title')), 'Renamed');
       await _tapVisible(tester, find.text('Save'));
-      expect(jsonDecode(_gateWrites(s).last.body)['career_unit_id'], 'cu-2');
+      final untouched = jsonDecode(_gateWrites(s).last.body) as Map;
+      expect(untouched['title'], 'Renamed');
+      expect(untouched.containsKey('career_unit_id'), isFalse);
+
+      // Picking the goal it already has is no change either.
+      await tester.tap(find.text('Course registration'));
+      await tester.pumpAndSettle();
+      await openPicker(tester);
+      await tester.tap(find.text('Reading (paused)').last);
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Save'));
+      expect(
+        (jsonDecode(_gateWrites(s).last.body) as Map).containsKey(
+          'career_unit_id',
+        ),
+        isFalse,
+      );
+
+      // Another goal is sent.
+      await tester.tap(find.text('Course registration'));
+      await tester.pumpAndSettle();
+      await openPicker(tester);
+      await tester.tap(find.text('Research').last);
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Save'));
+      expect(jsonDecode(_gateWrites(s).last.body)['career_unit_id'], 'cu-1');
 
       await tester.tap(find.text('Course registration'));
       await tester.pumpAndSettle();
@@ -669,6 +697,24 @@ void main() {
       expect(events.last.gate!.leadDays, 30);
       expect(events.last.gate!.kind, GateKind.registration);
       expect(events.last.sourceId, 'g-1');
+    });
+
+    test('a gate keeps its goal through a save', () async {
+      const cache = UpcomingEventsCache();
+      final linked = UpcomingEvent.fromGate(
+        StudentGate.fromRow(_gate('2026-04-01', careerUnitId: 'cu-1')),
+      );
+      final unlinked = UpcomingEvent.fromGate(
+        StudentGate.fromRow(_gate('2026-04-02', id: 'g-2')),
+      );
+      await cache.save(
+        'user-1',
+        (events: [linked, unlinked], hasPast: false),
+        _today,
+        stillSignedIn: () => true,
+      );
+      final events = (await cache.load('user-1'))!.data.events;
+      expect(events.map((e) => e.gate!.careerUnitId), ['cu-1', null]);
     });
 
     test('a gate saved without its details is dropped, not the rest', () async {

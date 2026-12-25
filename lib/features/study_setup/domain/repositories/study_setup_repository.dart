@@ -26,7 +26,11 @@ abstract class StudySetupRepository {
   Future<Either<Failure, UpcomingEvents>> getUpcomingEvents(DateTime today);
 
   /// Inserts [gate] when it has no id, else updates it.
-  Future<Either<Failure, void>> saveGate(StudentGate gate);
+  /// When editing, `career_unit_id` is sent only if [goalChanged].
+  Future<Either<Failure, void>> saveGate(
+    StudentGate gate, {
+    bool goalChanged = true,
+  });
   Future<Either<Failure, void>> markGateDone(String gateId);
   Future<Either<Failure, void>> deleteGate(String gateId);
 }
