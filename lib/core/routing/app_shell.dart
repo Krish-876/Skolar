@@ -107,6 +107,9 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
   /// The user is dragging the pages, or they are still settling.
   bool _scrolling = false;
 
+  /// The user's finger is moving the pages.
+  bool _dragging = false;
+
   /// The pages are being moved to the branch's tab, not by the user.
   bool _jumping = false;
 
@@ -136,11 +139,14 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
     // If one was built here, its state moves over to go_router's.
     _visited.add(index);
     _early.remove(index);
-    if (index == _requested) _requested = null;
+    final requested = _requested;
+    if (index == requested) _requested = null;
     if (index == oldWidget.navigationShell.currentIndex) return;
-    // A swipe's switch is still on its way: this is a step towards it.
-    if (_requested != null) return;
-    if (_scrolling) {
+    // A swipe's own switch arriving, or a step towards it: not a change from
+    // elsewhere, even if the user has started another swipe since.
+    if (requested != null) return;
+    if (_dragging) {
+      // The pages are under the user's finger: they follow once it lets go.
       _externalChange = true;
     } else {
       // Moving the pages sends scroll notifications, so not while building.
@@ -148,38 +154,60 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
     }
   }
 
-  /// Moves the pages straight to the branch's tab, past any in between.
+  /// Moves the pages straight to the branch's tab, past any in between, and
+  /// stops them settling on another.
   void _jumpToBranch() {
-    if (!mounted || !_controller.hasClients || _scrolling) return;
-    if (_controller.page == _index.toDouble()) return;
-    _jumping = true;
-    _controller.jumpToPage(_index);
-    _jumping = false;
+    if (!mounted || !_controller.hasClients || _dragging) return;
+    _externalChange = false;
+    if (_controller.page != _index.toDouble()) {
+      _jumping = true;
+      _controller.jumpToPage(_index);
+      _jumping = false;
+    }
+    // The jump's own scroll notifications were ignored, its end among them.
+    if (_scrolling) setState(() => _scrolling = false);
+    _shownTab?.value = _index;
   }
+
+  /// The tab the nav bar shows as selected, if [AppShell] is above.
+  ValueNotifier<int>? get _shownTab =>
+      context.getInheritedWidgetOfExactType<_ShownTab>()?.notifier;
 
   bool _onScroll(ScrollNotification notification) {
     // Only the pages themselves; tabs' own scroll views are deeper.
     if (notification.depth != 0 || _jumping) return false;
     if (notification is ScrollStartNotification) {
+      _dragging = notification.dragDetails != null;
       if (!_scrolling) setState(() => _scrolling = true);
     } else if (notification is ScrollUpdateNotification) {
+      _dragging = notification.dragDetails != null;
       final page = _controller.page;
       if (page != null) {
         // Build a tab as soon as the swipe starts to show it.
         _buildEarly(page.floor());
         _buildEarly(page.ceil());
+        // The nav bar shows the tab most of the screen belongs to.
+        _shownTab?.value = page.round();
+      }
+      if (_externalChange && !_dragging) {
+        // The finger let go: go to the branch now, not after settling.
+        SchedulerBinding.instance.addPostFrameCallback((_) => _jumpToBranch());
       }
     } else if (notification is ScrollEndNotification) {
-      setState(() => _scrolling = false);
+      _dragging = false;
       if (_externalChange) {
-        _externalChange = false;
         SchedulerBinding.instance.addPostFrameCallback((_) => _jumpToBranch());
         return false;
       }
-      final page = _controller.page?.round();
-      if (page != null && page != (_requested ?? _index)) {
-        _requested = page;
-        widget.navigationShell.goBranch(page);
+      final page = _controller.page;
+      // A finger caught the pages before they settled: the scroll ends, but
+      // the swipe goes on. Its drag, or the settling after it, ends on a page.
+      if (page == null || (page - page.round()).abs() > _settled) return false;
+      setState(() => _scrolling = false);
+      final settled = page.round();
+      if (settled != (_requested ?? _index)) {
+        _requested = settled;
+        widget.navigationShell.goBranch(settled);
       }
     }
     return false;
@@ -264,6 +292,21 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
   }
 }
 
+/// How far from a whole page the pages may stop and count as settled.
+const double _settled = 1e-3;
+
+/// Gives [SwipeTabs] the tab the nav bar of [AppShell] shows as selected, so a
+/// swipe can move the highlight before the branch changes.
+class _ShownTab extends InheritedWidget {
+  const _ShownTab({required this.notifier, required super.child});
+
+  final ValueNotifier<int> notifier;
+
+  @override
+  bool updateShouldNotify(_ShownTab oldWidget) =>
+      notifier != oldWidget.notifier;
+}
+
 /// The match for [route] among [matches], at any depth.
 ShellRouteMatch? _shellMatch(List<RouteMatchBase> matches, RouteBase route) {
   for (final m in matches) {
@@ -313,11 +356,24 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   bool _isNavBarVisible = true;
 
+  /// The tab shown as selected: the branch, or the tab a swipe is passing
+  /// through.
+  late final ValueNotifier<int> _shownTab = ValueNotifier(
+    widget.navigationShell.currentIndex,
+  );
+
+  @override
+  void dispose() {
+    _shownTab.dispose();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     final index = widget.navigationShell.currentIndex;
     if (oldWidget.navigationShell.currentIndex != index) {
+      _shownTab.value = index;
       // Always show bottom nav when switching tabs
       _isNavBarVisible = true;
       FocusManager.instance.primaryFocus?.unfocus();
@@ -329,7 +385,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     final showDock = ref.watch(dockVisibilityProvider);
     final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final showBar = _isNavBarVisible && showDock && !isKeyboardOpen;
-    final currentIndex = widget.navigationShell.currentIndex;
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -376,7 +431,10 @@ class _AppShellState extends ConsumerState<AppShell> {
               }
               return false;
             },
-            child: widget.navigationShell,
+            child: _ShownTab(
+              notifier: _shownTab,
+              child: widget.navigationShell,
+            ),
           ),
           Positioned(
             left: 0,
@@ -415,39 +473,42 @@ class _AppShellState extends ConsumerState<AppShell> {
                             ),
                           ],
                         ),
-                        child: Row(
-                          children: [
-                            const SizedBox(width: 4),
-                            _PillNavItem(
-                              icon: Icons.space_dashboard_rounded,
-                              isSelected: currentIndex == 0,
-                              onTap: () => _selectTab(0),
-                            ),
-                            const SizedBox(width: 28),
-                            _PillNavItem(
-                              icon: Icons.assignment_rounded,
-                              isSelected: currentIndex == 1,
-                              onTap: () => _selectTab(1),
-                            ),
-                            const Spacer(),
-                            _CenterNovaButton(
-                              isSelected: currentIndex == 2,
-                              onTap: () => _selectTab(2),
-                            ),
-                            const Spacer(),
-                            _PillNavItem(
-                              icon: Icons.notes_rounded,
-                              isSelected: currentIndex == 3,
-                              onTap: () => _selectTab(3),
-                            ),
-                            const SizedBox(width: 28),
-                            _PillNavItem(
-                              icon: Icons.person_rounded,
-                              isSelected: currentIndex == 4,
-                              onTap: () => _selectTab(4),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: _shownTab,
+                          builder: (context, currentIndex, _) => Row(
+                            children: [
+                              const SizedBox(width: 4),
+                              _PillNavItem(
+                                icon: Icons.space_dashboard_rounded,
+                                isSelected: currentIndex == 0,
+                                onTap: () => _selectTab(0),
+                              ),
+                              const SizedBox(width: 28),
+                              _PillNavItem(
+                                icon: Icons.assignment_rounded,
+                                isSelected: currentIndex == 1,
+                                onTap: () => _selectTab(1),
+                              ),
+                              const Spacer(),
+                              _CenterNovaButton(
+                                isSelected: currentIndex == 2,
+                                onTap: () => _selectTab(2),
+                              ),
+                              const Spacer(),
+                              _PillNavItem(
+                                icon: Icons.notes_rounded,
+                                isSelected: currentIndex == 3,
+                                onTap: () => _selectTab(3),
+                              ),
+                              const SizedBox(width: 28),
+                              _PillNavItem(
+                                icon: Icons.person_rounded,
+                                isSelected: currentIndex == 4,
+                                onTap: () => _selectTab(4),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                          ),
                         ),
                       ),
                     ),
