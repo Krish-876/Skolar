@@ -14,11 +14,13 @@ student may read, and :func:`build_week_plan` checks ownership again on every ro
 
 RULES
 -----
-Topics: active, and readable by this student: own student topics; base topics and own-campus
-college topics whose subject is enrolled (see :func:`enrolled_subjects`: the subjects of the
-student's open ``student_semesters`` row once it has started, plus any subject of an older semester
+Topics: active, and readable by this student: own student topics, base topics and own-campus
+college topics. A topic with a subject needs that subject enrolled, whatever its scope (see
+:func:`enrolled_subjects`: the subjects of the student's open ``student_semesters`` row once it has started, plus any subject of an older semester
 with an exam today or later; before the open semester's ``starts_on`` the student is on break and
-no subject of it is planned, while goals, deadlines and track topics continue). A topic with a ``track`` also needs that track in ``student_tracks``, not paused. Done and skipped topics are left out, and so are topics whose matching exam is before
+no subject of it is planned, while goals, deadlines and track topics continue). One exception: the
+student's own topic with a ``target_date`` today or later is planned even when its subject is not
+enrolled, because the student set that date. Topics without a subject need no enrolment. A topic with a ``track`` also needs that track in ``student_tracks``, not paused. Done and skipped topics are left out, and so are topics whose matching exam is before
 today, unless the student set a ``target_date``. A prerequisite that is not planned (done,
 skipped, unreadable, not enrolled) counts as met. Prerequisite cycles are broken, never fatal:
 only the links between topics of one cycle are dropped; links from topics outside it stay.
@@ -733,8 +735,16 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         us = by_subject.get(subject_key) if subject_key else None
         track = row.get("track") if isinstance(row.get("track"), str) else None
 
-        if row.get("scope") != "student" and subject_key is not None and us is None:
-            continue  # subject not enrolled
+        progress: Mapping[str, Any] = next(
+            (p for p in row.get("study_progress") or [] if _uuid(p.get("user_id")) == uid),
+            {},
+        )
+        target = _date(progress.get("target_date"))
+        if subject_key is not None and us is None:
+            # Subject not enrolled (e.g. its semester is closed). The student's own topic still
+            # counts while its target_date is ahead: the student set that date.
+            if not (row.get("scope") == "student" and target is not None and target >= today):
+                continue
         if track is not None and track not in tracks:
             continue  # no such track, or paused
 
@@ -742,15 +752,10 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         if us is not None and subject_key is not None and exam_type:
             exam_topics.add((subject_key, exam_type))
 
-        progress: Mapping[str, Any] = next(
-            (p for p in row.get("study_progress") or [] if _uuid(p.get("user_id")) == uid),
-            {},
-        )
         status = progress.get("status") if progress.get("status") in ("todo", "in_progress", "done", "skipped") else "todo"
         if status in ("done", "skipped"):
             continue
 
-        target = _date(progress.get("target_date"))
         exam_date = exams_of(subject_key).get(exam_type) if (us is not None and exam_type) else None
         if exam_date is not None and exam_date < today and target is None:
             continue  # its exam has passed
