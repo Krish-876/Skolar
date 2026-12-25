@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_shell.dart';
+import 'package:Skolar/core/theme/app_theme.dart';
 
 /// Tabs whose page has been built, in the order they were built.
 final List<int> _built = [];
@@ -92,6 +93,42 @@ double _pixels(WidgetTester tester, String key) => tester
     )
     .position
     .pixels;
+
+double _page(WidgetTester tester) =>
+    tester.widget<PageView>(find.byType(PageView)).controller!.page!;
+
+/// The tab the nav bar shows as selected.
+int _selected(WidgetTester tester) {
+  const icons = [
+    Icons.space_dashboard_rounded,
+    Icons.assignment_rounded,
+    Icons.auto_awesome_rounded,
+    Icons.notes_rounded,
+    Icons.person_rounded,
+  ];
+  final selected = [
+    for (var i = 0; i < icons.length; i++)
+      if (i == 2
+          ? (tester
+                            .widget<AnimatedContainer>(
+                              find.ancestor(
+                                of: find.byIcon(icons[i]),
+                                matching: find.byType(AnimatedContainer),
+                              ),
+                            )
+                            .decoration!
+                        as BoxDecoration)
+                    .border!
+                    .top
+                    .color ==
+                AppTheme.accentPurple
+          : tester.widget<Icon>(find.byIcon(icons[i])).color ==
+                AppTheme.accentPurple)
+        i,
+  ];
+  expect(selected, hasLength(1));
+  return selected.single;
+}
 
 void main() {
   late ProviderContainer container;
@@ -309,5 +346,212 @@ void main() {
     expect(_built, [0, 1]);
     await gesture.up();
     await tester.pumpAndSettle();
+  });
+
+  /// Flings the pages to the left (or right, with [back]) by half a screen,
+  /// then lets [frames] frames pass: not enough for them to settle.
+  Future<void> flingLeft(
+    WidgetTester tester, {
+    int frames = 10,
+    bool back = false,
+  }) async {
+    await tester.fling(
+      find.byType(PageView),
+      Offset(back ? 400 : -400, 0),
+      1500,
+    );
+    for (var i = 0; i < frames; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  testWidgets('a second swipe before the first settles carries on', (
+    tester,
+  ) async {
+    final router = await pumpApp(tester);
+    await flingLeft(tester);
+    // Most of the way to tab 1, but still moving.
+    expect(_page(tester), greaterThan(0.5));
+    expect(_page(tester), lessThan(1));
+
+    await flingLeft(tester, frames: 0);
+    await tester.pumpAndSettle();
+    expect(_path(router), '/t2');
+    expect(_page(tester), 2);
+    expect(find.text('Tab 2'), findsOneWidget);
+  });
+
+  testWidgets('catching the pages mid-swipe does not switch the tab', (
+    tester,
+  ) async {
+    final router = await pumpApp(tester);
+    await flingLeft(tester);
+    final caught = _page(tester);
+    expect(caught, greaterThan(0.5));
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await tester.pump();
+    await tester.pump();
+    // Held still under the finger, on the way to tab 1.
+    expect(_page(tester), caught);
+    expect(_path(router), '/t0');
+
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(_path(router), '/t1');
+    expect(_page(tester), 1);
+  });
+
+  testWidgets('quick swipes in a row end where the pages stop', (tester) async {
+    final router = await pumpApp(tester);
+    for (var i = 0; i < 3; i++) {
+      await flingLeft(tester, frames: 6);
+    }
+    await tester.pumpAndSettle();
+    // Each swipe carried on from where the one before had got to: none was
+    // undone, and the tab is the one the pages stopped on.
+    final forward = _page(tester).toInt();
+    expect(forward, greaterThanOrEqualTo(2));
+    expect(_page(tester), forward);
+    expect(_path(router), '/t$forward');
+    expect(_selected(tester), forward);
+
+    for (var i = 0; i < 2; i++) {
+      await flingLeft(tester, frames: 6, back: true);
+    }
+    await tester.pumpAndSettle();
+    final back = _page(tester).toInt();
+    expect(back, lessThanOrEqualTo(forward - 2));
+    expect(_page(tester), back);
+    expect(_path(router), '/t$back');
+    expect(_selected(tester), back);
+    // No tab was built twice on the way.
+    expect(_built.toSet(), hasLength(_built.length));
+  });
+
+  testWidgets('a nav tap while a swipe settles goes straight to its tab', (
+    tester,
+  ) async {
+    final router = await pumpApp(tester);
+    await flingLeft(tester, frames: 2);
+    expect(_page(tester), lessThan(1));
+
+    await tester.tap(find.byIcon(Icons.person_rounded));
+    await tester.pump();
+    await tester.pump();
+    // No settling on tab 1 first.
+    expect(_path(router), '/t4');
+    expect(_page(tester), 4);
+    await tester.pumpAndSettle();
+    expect(_path(router), '/t4');
+    expect(_page(tester), 4);
+    expect(_selected(tester), 4);
+  });
+
+  testWidgets('the nav icon follows a swipe past halfway', (tester) async {
+    final router = await pumpApp(tester);
+    expect(_selected(tester), 0);
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    final width = tester.getSize(find.byType(PageView)).width;
+    // Past the touch slop, so the pages follow the finger from here.
+    await gesture.moveBy(const Offset(-40, 0));
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(_page(tester), 0);
+
+    await gesture.moveBy(Offset(-width * 0.3, 0));
+    await tester.pump();
+    expect(_page(tester), lessThan(0.5));
+    expect(_selected(tester), 0);
+
+    await gesture.moveBy(Offset(-width * 0.3, 0));
+    await tester.pump();
+    expect(_page(tester), greaterThan(0.5));
+    // The icon moves on, but the branch waits for the swipe to end.
+    expect(_selected(tester), 1);
+    expect(_path(router), '/t0');
+
+    // Back under halfway: the icon comes back too.
+    await gesture.moveBy(Offset(width * 0.2, 0));
+    await tester.pump();
+    expect(_selected(tester), 0);
+
+    await gesture.moveBy(Offset(-width * 0.3, 0));
+    await tester.pump();
+    expect(_selected(tester), 1);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(_path(router), '/t1');
+    expect(_selected(tester), 1);
+  });
+
+  testWidgets('the nav icon comes back when a swipe snaps back', (
+    tester,
+  ) async {
+    final router = await pumpApp(tester);
+    await swipe(tester, -150);
+    expect(_path(router), '/t0');
+    expect(_selected(tester), 0);
+  });
+
+  testWidgets('quick swipes back and forth keep the tab steady', (
+    tester,
+  ) async {
+    final router = await pumpApp(tester, '/t2');
+    // The branch the pages last came to rest on.
+    var rested = _path(router);
+    final center = tester.getCenter(find.byType(PageView));
+    var clock = Duration.zero;
+    // The most the pages moved in one frame with no finger moving them.
+    var biggestStep = 0.0;
+    Future<void> frames(int count) async {
+      for (var i = 0; i < count; i++) {
+        final before = _page(tester);
+        clock += const Duration(milliseconds: 16);
+        await tester.pump(const Duration(milliseconds: 16));
+        final step = (_page(tester) - before).abs();
+        if (step > biggestStep) biggestStep = step;
+      }
+    }
+
+    /// A swipe as a finger makes it: it rests for a few frames before
+    /// moving, then flicks over several frames.
+    Future<void> flick(double dx) async {
+      final gesture = await tester.startGesture(center);
+      await frames(3);
+      // Caught mid-slide: the branch stays where the pages last rested, and
+      // the icon shows the tab most of the screen belongs to.
+      if (_page(tester) != _page(tester).roundToDouble()) {
+        expect(_path(router), rested);
+      }
+      expect(_selected(tester), _page(tester).round());
+      for (var i = 0; i < 5; i++) {
+        clock += const Duration(milliseconds: 16);
+        await gesture.moveBy(Offset(dx / 5, 0), timeStamp: clock);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up(timeStamp: clock);
+    }
+
+    for (final gap in [2, 4, 6, 8, 12, 20]) {
+      for (var i = 0; i < 6; i++) {
+        await flick(i.isOdd ? 300 : -300);
+        await frames(gap);
+      }
+      await frames(120);
+      final page = _page(tester);
+      expect(page, page.roundToDouble());
+      expect(_path(router), '/t${page.toInt()}');
+      expect(_selected(tester), page.toInt());
+      expect(find.text('Tab ${page.toInt()}'), findsOneWidget);
+      rested = _path(router);
+    }
+    // Settling glides a little each frame; a jump moves a big part of a page.
+    expect(biggestStep, lessThan(0.2));
+    expect(tester.takeException(), isNull);
   });
 }

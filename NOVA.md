@@ -114,6 +114,27 @@ with a plain message and the header `X-Nova-Limit: model`, and
 `/reasoning/{user_id}/run` returns the last plan (or none) with
 `rate_limited: true`; the app shows a friendly message for both.
 
+Chat and starter-suggestion model calls make one attempt per key: on a 429 or
+a timeout (30 s read, 5 s connect) the backup key is tried at once, with no
+SDK sleep-and-retry. A suggestions request makes no model call while a chat
+request of the same student is running, and a chat request that finds a
+suggestions model call running starts on the backup key
+(`nova/services/chat_traffic.py`). Each chat and suggestions request logs one
+`nova.timing` line at INFO with step durations (auth, session, facts, each
+model call, saves), the status, and events such as `primary_rate_limited`,
+`primary_retry_after_30s` or `fallback_backup`. It never holds message text,
+student data or ids.
+
+Nova uses one service-role Supabase client for every request
+(`get_supabase_client` in `nova/services/clients.py`), rebuilt only when
+`SUPABASE_URL` or `SUPABASE_KEY` changes. Its httpx client has HTTP/2 off, a
+30 s timeout (5 s to connect) and follows redirects. The full facts read runs
+its independent reads on 6 threads at once, and that is only safe over
+HTTP/1.1: httpx's HTTP/2 connection breaks when threads share it. Any other
+Supabase client (such as a plain `create_client()`) is read one call at a time.
+Nothing signs in on this client or sets a per-user header; tokens are checked
+with `shared/auth.py`'s own client.
+
 `full_pass` vs `minor_trigger_rerank` currently only changes one thing —
 `_REASONING_EFFORT` in `reasoning_service.py` picks `"high"` vs `"medium"`
 Groq reasoning effort. Both run the identical full-snapshot prompt through

@@ -2,10 +2,10 @@
 import logging
 
 from groq import Groq
-from supabase import Client, create_client
+from supabase import Client
 
 from nova.api.sessions import UserSession, get_or_create_session
-from nova.services.clients import get_clients, get_supabase_credentials
+from nova.services.clients import get_clients, get_supabase_client, get_supabase_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ def get_supabase_and_groq() -> tuple[Client, Groq, Groq | None]:
 def get_supabase() -> Client:
     """Supabase only, for routes that make no LLM call (no Groq key needed)."""
     url, key = get_supabase_credentials()
-    return create_client(url, key)
+    return get_supabase_client(url, key)
 
 
 def get_session(user_id: str, clients: tuple) -> UserSession:
