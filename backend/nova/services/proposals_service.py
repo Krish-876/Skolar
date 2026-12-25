@@ -318,6 +318,45 @@ def _confirm_flag_or_history(
     return new_row["id"]
 
 
+def _career_unit_rank(row: dict[str, Any]) -> tuple[int, int]:
+    """Which same-name unit a confirmation goes to: the weekly goal (weekly_minutes set; at most
+    one per name) first, then an unpaused unit. Ties keep the newest first."""
+    return (0 if row.get("weekly_minutes") is not None else 1, 0 if row.get("paused_at") is None else 1)
+
+
+def pause_same_name_units(supabase: Client, user_id: str, goal_id: str, name: str, now: str) -> list[str]:
+    """Before a weekly goal is resumed: pause the student's other active units with the same name
+    (trimmed, ignoring case) and no weekly_minutes, such as one onboarding added while the goal
+    was paused. Otherwise resuming could break career_units_user_active_name_uidx (one unpaused
+    unit per exact name). Rows are never deleted or merged. Safe to run again: a retry after a
+    failed resume finds nothing left to pause. Returns the ids it paused."""
+    needle = name.strip().lower()
+    active = cast(
+        list[dict[str, Any]],
+        (
+            supabase.table("career_units")
+            .select("id, name")
+            .eq("user_id", user_id)
+            .is_("paused_at", "null")
+            .is_("weekly_minutes", "null")
+            .execute()
+            .data
+        ),
+    )
+    ids = [r["id"] for r in active if r["id"] != goal_id and (r.get("name") or "").strip().lower() == needle]
+    if ids:
+        (
+            supabase.table("career_units")
+            .update({"paused_at": now, "updated_at": now})
+            .eq("user_id", user_id)
+            .in_("id", ids)
+            .is_("paused_at", "null")
+            .is_("weekly_minutes", "null")
+            .execute()
+        )
+    return ids
+
+
 def _find_existing_career_unit(supabase: Client, user_id: str, name: str) -> dict[str, Any] | None:
     needle = name.strip().lower()
 
@@ -329,7 +368,7 @@ def _find_existing_career_unit(supabase: Client, user_id: str, name: str) -> dic
         list[dict[str, Any]],
         (
             supabase.table("career_units")
-            .select("id, name, paused_at, confirmed_at")
+            .select("id, name, weekly_minutes, paused_at, confirmed_at, created_at")
             .eq("user_id", user_id)
             .order("created_at", desc=True)
             .execute()
@@ -337,6 +376,7 @@ def _find_existing_career_unit(supabase: Client, user_id: str, name: str) -> dic
         ),
     )
     existing = [row for row in all_rows if (row.get("name") or "").strip().lower() == needle]
+    existing.sort(key=_career_unit_rank)  # stable: newest first within a rank
     return existing[0] if existing else None
 
 
@@ -350,7 +390,8 @@ def _confirm_career_unit(
     """Career units use pause/resume, not supersession (README's stated
     design) - a repeated interest un-pauses the existing row (``existing``,
     whose id was already recorded as resulting_row_id) instead of creating a
-    duplicate."""
+    duplicate. Resuming a paused weekly goal first pauses the other active units of the same name
+    (see pause_same_name_units). weekly_minutes is never touched."""
     name = proposal["payload"]["name"]
     description = proposal["payload"].get("description")
     now = datetime.now(timezone.utc).isoformat()
@@ -359,6 +400,8 @@ def _confirm_career_unit(
         row = existing
         update: dict[str, Any] = {"updated_at": now}
         if row["paused_at"] is not None:
+            if row.get("weekly_minutes") is not None:
+                pause_same_name_units(supabase, user_id, row["id"], row.get("name") or name, now)
             update["paused_at"] = None
         if row["confirmed_at"] is None:
             update["confirmed_at"] = now

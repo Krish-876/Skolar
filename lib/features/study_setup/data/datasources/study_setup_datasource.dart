@@ -21,8 +21,9 @@ abstract class StudySetupDataSource {
   /// Every gate not yet done, past ones included, soonest first.
   Future<List<StudentGate>> getOpenGates();
 
-  /// Inserts [gate] when it has no id, else updates it.
-  Future<void> saveGate(StudentGate gate);
+  /// Inserts [gate] when it has no id, else updates it. An update sends
+  /// `career_unit_id` only when [goalChanged]; an insert always sends it.
+  Future<void> saveGate(StudentGate gate, {bool goalChanged = true});
   Future<void> markGateDone(String gateId, DateTime at);
   Future<void> deleteGate(String gateId);
 }
@@ -142,7 +143,10 @@ class StudySetupSupabaseDataSource implements StudySetupDataSource {
     _signedInUserId; // signed out is an error, not "no gates"
     final rows = await _client
         .from(_gatesTable)
-        .select('id, title, kind, due_date, lead_days, source_url, checked_on')
+        .select(
+          'id, title, kind, due_date, lead_days, source_url, checked_on, '
+          'career_unit_id',
+        )
         .eq('user_id', _signedInUserId)
         // No date filter: a missed gate stays until marked done or deleted.
         .isFilter('done_at', null)
@@ -151,7 +155,7 @@ class StudySetupSupabaseDataSource implements StudySetupDataSource {
   }
 
   @override
-  Future<void> saveGate(StudentGate gate) async {
+  Future<void> saveGate(StudentGate gate, {bool goalChanged = true}) async {
     final userId = _signedInUserId;
     final id = gate.id;
     if (id == null) {
@@ -160,9 +164,11 @@ class StudySetupSupabaseDataSource implements StudySetupDataSource {
         ...gate.toRow(),
       });
     } else {
+      final row = gate.toRow();
+      if (!goalChanged) row.remove('career_unit_id');
       await _client
           .from(_gatesTable)
-          .update(gate.toRow())
+          .update(row)
           .eq('id', id)
           .eq('user_id', userId);
     }

@@ -148,13 +148,16 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
     final blocked = taskRemovalBlockedReason(ref.watch, task) ?? _refused;
     final topicName = task.studyTopicName;
     final linked = task.fromNova && task.studyTopicId != null;
-    // Goals are read only for a task that could be a goal's.
+    // Goals are read only for a task that could be a goal's. A paused goal
+    // plans nothing, so its tasks do not come back.
     final goalTask =
         task.fromNova &&
         task.studyTopicId == null &&
         isGoalTask(
           task,
-          ref.watch(studentGoalsProvider).valueOrNull ?? const [],
+          (ref.watch(studentGoalsProvider).valueOrNull ?? const []).where(
+            (g) => !g.paused,
+          ),
         );
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),

@@ -124,8 +124,8 @@ RESET ROLE;
 INSERT INTO public.user_subject_exams (user_subject_id, exam_type, exam_date) VALUES
     ('55555555-0000-0000-0000-00000000000a', 'compre', '2026-12-10'),   -- OS: over by the close
     ('55555555-0000-0000-0000-00000000000b', 'compre', '2027-01-03');   -- DBMS: still ahead at the close
-INSERT INTO public.student_goals (id, user_id, title, weekly_minutes, created_at) VALUES
-    ('77777777-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000000aa', 'DSA practice', 180, '2026-08-02');
+INSERT INTO public.career_units (id, user_id, name, weekly_minutes, confirmed_at, source, created_at) VALUES
+    ('77777777-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000000aa', 'DSA practice', 180, '2026-08-02', 'student', '2026-08-02');
 INSERT INTO public.student_gates (user_id, title, kind, due_date, done_at) VALUES
     ('aaaaaaaa-0000-0000-0000-0000000000aa', 'Internship form', 'form', '2026-11-01', '2026-10-30 10:00+05:30'),
     ('aaaaaaaa-0000-0000-0000-0000000000aa', 'Project proposal', 'proposal', '2026-12-01', NULL),

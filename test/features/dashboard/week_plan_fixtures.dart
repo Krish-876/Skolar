@@ -148,14 +148,24 @@ class FakeWeekPlanRepository implements WeekPlanRepository {
 
 Never failWith(WeekPlanErrorKind kind) => throw WeekPlanException(kind);
 
-/// Weekly goals in memory. [fail] makes every call throw it.
+/// Weekly goals in memory, like career_units: adding a name that is already a
+/// goal (ignoring case) sets its minutes and keeps it paused; removing clears
+/// it from the weekly goals. [fail] makes every call throw it.
 class FakeStudentGoalsRepository implements StudentGoalsRepository {
-  FakeStudentGoalsRepository([List<StudentGoal>? goals])
-    : goals = goals ?? <StudentGoal>[];
+  FakeStudentGoalsRepository([
+    List<StudentGoal>? goals,
+    List<GoalOption>? options,
+  ]) : goals = goals ?? <StudentGoal>[],
+       options = options ?? <GoalOption>[];
 
   final List<StudentGoal> goals;
+
+  /// What [getGoalOptions] returns (every career unit, for the deadline form).
+  final List<GoalOption> options;
   final saved = <StudentGoal>[];
-  final deleted = <String>[];
+  final removed = <String>[];
+  final paused = <String>[];
+  final resumed = <String>[];
   StudentGoalException? fail;
   var _ids = 0;
 
@@ -166,26 +176,70 @@ class FakeStudentGoalsRepository implements StudentGoalsRepository {
   }
 
   @override
-  Future<void> saveGoal(StudentGoal goal) async {
+  Future<GoalSaveResult> saveGoal(StudentGoal goal) async {
     if (fail != null) throw fail!;
     saved.add(goal);
-    final i = goals.indexWhere((g) => g.id != null && g.id == goal.id);
-    final stored = StudentGoal(
-      id: goal.id ?? 'goal-${++_ids}',
-      title: goal.title,
-      weeklyMinutes: goal.weeklyMinutes,
-    );
-    if (i >= 0) {
-      goals[i] = stored;
-    } else {
-      goals.add(stored);
+    final key = goal.title.trim().toLowerCase();
+    final i = goal.id != null
+        ? goals.indexWhere((g) => g.id == goal.id)
+        : goals.indexWhere((g) => g.title.trim().toLowerCase() == key);
+    if (i < 0) {
+      goals.add(
+        StudentGoal(
+          id: 'goal-${++_ids}',
+          title: goal.title,
+          weeklyMinutes: goal.weeklyMinutes,
+        ),
+      );
+      return GoalSaveResult.saved;
     }
+    final old = goals[i];
+    goals[i] = StudentGoal(
+      id: old.id,
+      title: goal.id != null ? goal.title : old.title,
+      weeklyMinutes: goal.weeklyMinutes,
+      paused: old.paused,
+    );
+    return goal.id == null && old.paused
+        ? GoalSaveResult.savedButPaused
+        : GoalSaveResult.saved;
   }
 
   @override
-  Future<void> deleteGoal(String goalId) async {
+  Future<void> removeGoal(String goalId) async {
     if (fail != null) throw fail!;
-    deleted.add(goalId);
+    removed.add(goalId);
     goals.removeWhere((g) => g.id == goalId);
+  }
+
+  void _setPaused(String goalId, bool value) {
+    final i = goals.indexWhere((g) => g.id == goalId);
+    final g = goals[i];
+    goals[i] = StudentGoal(
+      id: g.id,
+      title: g.title,
+      weeklyMinutes: g.weeklyMinutes,
+      paused: value,
+    );
+  }
+
+  @override
+  Future<void> pauseGoal(String goalId) async {
+    if (fail != null) throw fail!;
+    paused.add(goalId);
+    _setPaused(goalId, true);
+  }
+
+  @override
+  Future<void> resumeGoal(String goalId) async {
+    if (fail != null) throw fail!;
+    resumed.add(goalId);
+    _setPaused(goalId, false);
+  }
+
+  @override
+  Future<List<GoalOption>> getGoalOptions() async {
+    if (fail != null) throw fail!;
+    return List.of(options);
   }
 }

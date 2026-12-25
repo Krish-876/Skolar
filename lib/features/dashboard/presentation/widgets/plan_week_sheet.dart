@@ -9,6 +9,7 @@ import 'package:Skolar/core/routing/app_shell.dart' show kDockInset;
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
 import 'package:Skolar/features/dashboard/domain/entities/week_plan.dart';
+import 'package:Skolar/features/dashboard/domain/repositories/student_goals_repository.dart';
 import 'package:Skolar/features/dashboard/domain/repositories/week_plan_repository.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
@@ -437,7 +438,10 @@ class _PlanView extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(planStatusMessage(plan, hasGoals: goals.isNotEmpty), style: _body),
+        Text(
+          planStatusMessage(plan, hasGoals: goals.any((g) => !g.paused)),
+          style: _body,
+        ),
         if (startByMessage(plan) case final startBy?)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -640,7 +644,7 @@ String optionText(PlanOption o) => switch (o) {
               'everything else would fit.'
         : 'Pause your weekly goals: without the time set aside for '
               '${goals.join(', ')}, everything else would fit. Nova won\'t '
-              'do this for you. Change or delete a goal under Weekly goals.',
+              'do this for you. Pause, change or remove a goal under Weekly goals.',
 };
 
 /// A goal minimum that did not fit, in plain words.
@@ -652,8 +656,9 @@ String goalShortText(GoalShort s) =>
 String goalMinutesLabel(int weeklyMinutes) =>
     '${minutesLabel(weeklyMinutes)} a week';
 
-/// The student's weekly goals, with add, edit and delete. Shown on every
-/// preview; a goal that did not fit says so.
+/// The student's weekly goals, with add, edit, pause, resume and remove.
+/// Shown on every preview; a paused goal is marked "Paused", and a goal that
+/// did not fit says so.
 class _WeeklyGoals extends ConsumerWidget {
   const _WeeklyGoals({required this.plan, required this.onChanged});
 
@@ -703,9 +708,20 @@ class _WeeklyGoals extends ConsumerWidget {
                   Expanded(
                     child: Text(
                       g.title,
-                      style: _body.copyWith(fontWeight: FontWeight.w600),
+                      style: _body.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: g.paused ? Colors.white54 : null,
+                      ),
                     ),
                   ),
+                  if (g.paused) ...[
+                    Text(
+                      'Paused',
+                      key: ValueKey('goal_paused_${g.id}'),
+                      style: _muted.copyWith(color: AppTheme.star),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Text(goalMinutesLabel(g.weeklyMinutes), style: _muted),
                   const SizedBox(width: 6),
                   const Icon(
@@ -749,16 +765,26 @@ class _WeeklyGoals extends ConsumerWidget {
   }
 }
 
-/// Opens [GoalSheet] to add a weekly goal, or to edit or delete [goal].
-/// Completes with true when something was saved or deleted.
-Future<bool?> showGoalSheet(BuildContext context, {StudentGoal? goal}) =>
-    showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: AppTheme.surface,
-      builder: (_) => GoalSheet(goal: goal),
-    );
+/// Opens [GoalSheet] to add a weekly goal, or to edit, pause, resume or
+/// remove [goal]. Completes with true when something changed, however the
+/// sheet was closed: a goal saved onto a paused goal keeps the sheet open to
+/// say so, and the student may then leave by Done, back, a tap outside or a
+/// drag.
+Future<bool?> showGoalSheet(BuildContext context, {StudentGoal? goal}) async {
+  var changed = false;
+  final result = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: AppTheme.surface,
+    builder: (_) => GoalSheet(goal: goal, onChanged: () => changed = true),
+  );
+  return changed ? true : result;
+}
+
+/// Said after adding a goal whose name is a paused goal: its time is set,
+/// but it stays paused.
+const goalPausedNotice = 'This goal is paused. Resume it to plan time for it.';
 
 /// What a failed goal change means, in plain words.
 String goalErrorMessage(StudentGoalException e) => switch (e.kind) {
@@ -773,7 +799,11 @@ class GoalSheet extends ConsumerStatefulWidget {
   /// Null to add a new goal.
   final StudentGoal? goal;
 
-  const GoalSheet({super.key, this.goal});
+  /// Told when a change was saved but the sheet stays open (a goal saved onto
+  /// a paused goal), so the caller refreshes however the sheet is closed.
+  final VoidCallback? onChanged;
+
+  const GoalSheet({super.key, this.goal, this.onChanged});
 
   @override
   ConsumerState<GoalSheet> createState() => _GoalSheetState();
@@ -786,6 +816,10 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
   );
   bool _saving = false;
   String? _error;
+
+  /// Set when the goal was saved onto a paused goal: the sheet stays open to
+  /// say so, and closing it reports the change.
+  String? _notice;
 
   @override
   void dispose() {
@@ -820,13 +854,16 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
     );
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  /// Runs [action]; closes the sheet with true unless it fails (the message
+  /// is shown) or it returns [GoalSaveResult.savedButPaused] (the notice is).
+  Future<void> _run(Future<Object?> Function() action) async {
     setState(() {
       _saving = true;
       _error = null;
     });
+    final Object? result;
     try {
-      await action();
+      result = await action();
     } on StudentGoalException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -835,23 +872,45 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
       });
       return;
     }
-    if (mounted) Navigator.of(context).pop(true);
+    if (!mounted) return;
+    if (result == GoalSaveResult.savedButPaused) {
+      widget.onChanged?.call();
+      setState(() {
+        _saving = false;
+        _notice = goalPausedNotice;
+      });
+      return;
+    }
+    Navigator.of(context).pop(true);
   }
+
+  StudentGoalsRepository get _repository =>
+      ref.read(studentGoalsRepositoryProvider);
 
   Future<void> _save() async {
     final goal = _validated();
     if (goal == null) return;
-    await _run(() => ref.read(studentGoalsRepositoryProvider).saveGoal(goal));
+    await _run(() => _repository.saveGoal(goal));
   }
 
-  Future<void> _delete() async {
+  Future<void> _pauseOrResume() async {
+    final goal = widget.goal!;
+    await _run(
+      () => goal.paused
+          ? _repository.resumeGoal(goal.id!)
+          : _repository.pauseGoal(goal.id!),
+    );
+  }
+
+  Future<void> _remove() async {
     final yes = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppTheme.surface,
-        title: const Text('Delete this goal?', style: _title),
+        title: const Text('Remove this goal?', style: _title),
         content: const Text(
-          'Nova stops setting time aside for it. Tasks already done stay done.',
+          'Nova stops setting time aside for it. Tasks already done stay done, '
+          'and Nova still remembers it as one of your goals.',
           style: _body,
         ),
         actions: [
@@ -862,7 +921,7 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text(
-              'Delete',
+              'Remove',
               style: TextStyle(color: AppTheme.wishlist),
             ),
           ),
@@ -870,17 +929,36 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
       ),
     );
     if (yes == true && mounted) {
-      await _run(
-        () => ref
-            .read(studentGoalsRepositoryProvider)
-            .deleteGoal(widget.goal!.id!),
-      );
+      await _run(() => _repository.removeGoal(widget.goal!.id!));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final editing = widget.goal?.id != null;
+    final paused = widget.goal?.paused ?? false;
+    final notice = _notice;
+    if (notice != null) {
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Goal saved', style: _title),
+              const SizedBox(height: 8),
+              Text(notice, key: const Key('goal_notice'), style: _body),
+              const SizedBox(height: 16),
+              ChunkyButton(
+                label: 'Done',
+                onTap: () => Navigator.of(context).pop(true),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     InputDecoration field(String label, {String? hint}) => InputDecoration(
       labelText: label,
       hintText: hint,
@@ -917,6 +995,13 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
               "week's count again.",
               style: _muted,
             ),
+            if (paused) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Paused: Nova plans no time for it until you resume it.',
+                style: _body.copyWith(color: AppTheme.star),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               key: const Key('goal_title'),
@@ -953,8 +1038,23 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
             if (editing) ...[
               const SizedBox(height: 12),
               ChunkyButton(
-                label: 'Delete',
-                icon: Icons.delete_outline_rounded,
+                label: paused ? 'Resume' : 'Pause',
+                icon: paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                enabled: !_saving,
+                color: AppTheme.surface,
+                border: Border.all(
+                  color: AppTheme.onboardingButtonBorder,
+                  width: 2,
+                ),
+                shadow: AppTheme.chunkyButtonShadowOutline,
+                textColor: AppTheme.onSecondary,
+                fontWeight: FontWeight.w600,
+                onTap: _saving ? null : _pauseOrResume,
+              ),
+              const SizedBox(height: 12),
+              ChunkyButton(
+                label: 'Remove',
+                icon: Icons.remove_circle_outline_rounded,
                 enabled: !_saving,
                 color: AppTheme.surface,
                 border: Border.all(
@@ -964,7 +1064,7 @@ class _GoalSheetState extends ConsumerState<GoalSheet> {
                 shadow: AppTheme.chunkyButtonShadowOutline,
                 textColor: AppTheme.wishlist,
                 fontWeight: FontWeight.w600,
-                onTap: _saving ? null : _delete,
+                onTap: _saving ? null : _remove,
               ),
             ],
           ],

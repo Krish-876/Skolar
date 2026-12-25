@@ -1,5 +1,6 @@
 -- ============================================================
--- student_goals RLS and checks (20261227090000_student_goals.sql).
+-- student_goals RLS and checks (20261227090000_student_goals.sql; client
+-- writes revoked by 20261231090000_one_goal.sql).
 --
 -- HOW TO RUN (against a local/dev DB with the migrations applied, never prod):
 --   psql "$env:SUPABASE_DB_URL" -f scripts/test_student_goals.sql
@@ -77,38 +78,29 @@ SELECT pg_temp.ok((SELECT updated_at > '2020-01-02' FROM public.student_goals
 DELETE FROM public.student_goals WHERE user_id = 'aaaaaaaa-0000-0000-0000-0000000000aa';
 
 -- ---- student A ------------------------------------------------------------
+-- Since 20261231090000_one_goal.sql weekly goals live in career_units and
+-- clients can only read this table (own rows).
+INSERT INTO public.student_goals (id, user_id, title, weekly_minutes) VALUES
+    ('aaaaaaaa-1111-0000-0000-0000000000aa', 'aaaaaaaa-0000-0000-0000-0000000000aa', 'Reading', 120);
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"aaaaaaaa-0000-0000-0000-0000000000aa","role":"authenticated"}', true),
        set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-0000-0000-0000000000aa', true);
 
--- user_id defaults to the caller.
-SELECT pg_temp.ok(pg_temp.affected($$INSERT INTO public.student_goals (id, title, weekly_minutes)
-    VALUES ('aaaaaaaa-1111-0000-0000-0000000000aa', 'Reading', 120)$$) = 1,
-    'A inserts own goal');
-SELECT pg_temp.ok((SELECT user_id FROM public.student_goals
-    WHERE id = 'aaaaaaaa-1111-0000-0000-0000000000aa') = 'aaaaaaaa-0000-0000-0000-0000000000aa',
-    'user_id defaults to auth.uid()');
-SELECT pg_temp.expect_error($$INSERT INTO public.student_goals (title, weekly_minutes)
-    VALUES ('READING ', 60)$$, '23505');
-SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.student_goals SET weekly_minutes = 150
-    WHERE id = 'aaaaaaaa-1111-0000-0000-0000000000aa'$$) = 1, 'A edits own goal');
 SELECT pg_temp.ok((SELECT count(*) FROM public.student_goals) = 1, 'A sees only own rows');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.student_goals
     WHERE user_id = 'bbbbbbbb-0000-0000-0000-0000000000bb'), 'A cannot read B''s goals');
-SELECT pg_temp.expect_error($$INSERT INTO public.student_goals (user_id, title, weekly_minutes)
-    VALUES ('bbbbbbbb-0000-0000-0000-0000000000bb', 'Planted', 60)$$, '42501');
-SELECT pg_temp.expect_error($$UPDATE public.student_goals SET user_id = 'bbbbbbbb-0000-0000-0000-0000000000bb'
+SELECT pg_temp.expect_error($$INSERT INTO public.student_goals (title, weekly_minutes)
+    VALUES ('Writing', 60)$$, '42501');
+SELECT pg_temp.expect_error($$UPDATE public.student_goals SET weekly_minutes = 150
     WHERE id = 'aaaaaaaa-1111-0000-0000-0000000000aa'$$, '42501');
-SELECT pg_temp.ok(pg_temp.affected($$UPDATE public.student_goals SET weekly_minutes = 15
-    WHERE id = 'bbbbbbbb-1111-0000-0000-0000000000bb'$$) = 0, 'A cannot update B''s goal');
-SELECT pg_temp.ok(pg_temp.affected($$DELETE FROM public.student_goals
-    WHERE id = 'bbbbbbbb-1111-0000-0000-0000000000bb'$$) = 0, 'A cannot delete B''s goal');
-SELECT pg_temp.ok(pg_temp.affected($$DELETE FROM public.student_goals
-    WHERE id = 'aaaaaaaa-1111-0000-0000-0000000000aa'$$) = 1, 'A deletes own goal');
+SELECT pg_temp.expect_error($$DELETE FROM public.student_goals
+    WHERE id = 'aaaaaaaa-1111-0000-0000-0000000000aa'$$, '42501');
 RESET ROLE;
 
 SELECT pg_temp.ok((SELECT title = 'Research' AND weekly_minutes = 180 FROM public.student_goals
     WHERE id = 'bbbbbbbb-1111-0000-0000-0000000000bb'), 'B''s goal is unchanged');
+SELECT pg_temp.ok((SELECT weekly_minutes = 120 FROM public.student_goals
+    WHERE id = 'aaaaaaaa-1111-0000-0000-0000000000aa'), 'A''s goal is unchanged');
 
 -- ---- anon -----------------------------------------------------------------
 SET LOCAL ROLE anon;
