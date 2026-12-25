@@ -1,0 +1,94 @@
+{
+  "campus": "BPHC",
+  "entries": [
+    {
+      "id": "ps1-cgpa",
+      "title": "PS-I CGPA",
+      "when": "During 2-1",
+      "body": "This is the last semester that counts for your PS-I CGPA.",
+      "from": { "year": 2, "semester": 1 },
+      "to": { "year": 2, "semester": 1 },
+      "status": "students_say",
+      "source_url": null,
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "internship-prep",
+      "title": "Internship prep",
+      "when": "From 2-1 to 2-2",
+      "body": "Internship drives usually open about a month before 3-1. Be ready by the end of 2-2: PS-I takes up the summer.",
+      "from": { "year": 2, "semester": 1 },
+      "to": { "year": 2, "semester": 2 },
+      "status": "students_say",
+      "source_url": null,
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "ps1-form",
+      "title": "PS-I form",
+      "when": "End of 2-2",
+      "body": "The preference form usually opens in the last days of 2-2. Higher CGPA is matched first. About 7.8 is usually safe for an online station.",
+      "from": { "year": 2, "semester": 2 },
+      "to": { "year": 2, "semester": 2 },
+      "status": "students_say",
+      "source_url": null,
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "ps1",
+      "title": "PS-I",
+      "when": "Summer after 2-2",
+      "body": "About 8 weeks. An outside internship does not replace it.",
+      "break_before": { "year": 3, "semester": 1 },
+      "status": "usual",
+      "source_url": "https://ps1.pilani.online/faq-2024-25.pdf",
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "internship-drives",
+      "title": "Internship drives",
+      "when": "About a month before 3-1",
+      "body": "Day 0 companies come first. Most ask for 7+ CGPA.",
+      "from": { "year": 3, "semester": 1 },
+      "to": { "year": 3, "semester": 1 },
+      "status": "students_say",
+      "source_url": null,
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "minimum-cgpa",
+      "title": "Minimum CGPA",
+      "when": "Every semester",
+      "body": "Below 4.5, or more than one E grade, brings you under the Academic Counselling Board.",
+      "from": { "year": 1, "semester": 1 },
+      "to": { "year": 5, "semester": 2 },
+      "status": "usual",
+      "source_url": "https://www.bits-pilani.ac.in/wp-content/uploads/Academic-Regulations-2023.pdf",
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "ps2",
+      "title": "PS-II",
+      "when": "Final year",
+      "body": "One semester, about 5.5 months. PS-I must be done first.",
+      "from": { "year": 4, "semester": 1 },
+      "to": { "year": 4, "semester": 2 },
+      "status": "usual",
+      "source_url": "https://swd.bits-pilani.ac.in/Files/ORIENTATION/05_PSD.pdf",
+      "checked_on": "2026-12-25"
+    },
+    {
+      "id": "gsoc-2027",
+      "title": "GSoC 2027 applications",
+      "when": "Opens 15 Mar 2027, closes 30 Mar 2027 at 11:30 pm IST",
+      "body": "Google Summer of Code. Open to students in every year.",
+      "from": { "year": 1, "semester": 1 },
+      "to": { "year": 5, "semester": 2 },
+      "status": "confirmed",
+      "source_url": "https://developers.google.com/open-source/gsoc/resources/downloads/GSoC2027Flyer.pdf",
+      "checked_on": "2026-12-25",
+      "opens_on": "2027-03-15",
+      "closes_on": "2027-03-30"
+    }
+  ]
+}
