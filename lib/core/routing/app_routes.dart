@@ -34,6 +34,7 @@ import 'package:Skolar/features/nova_chat/presentation/pages/nova_chat_page.dart
 import 'dart:async';
 
 import 'package:Skolar/features/math_game/presentation/pages/math_game_page.dart';
+import 'package:Skolar/features/road_ahead/presentation/pages/road_ahead_page.dart';
 
 /// Lets a page know when it's covered by another route (didPushNext) or
 /// becomes the topmost route again (didPopNext) — used by
@@ -94,6 +95,9 @@ class AppRoutes {
   static const String mathGame = '/math-game';
   static const String studyHours = '/study-hours';
   static const String supportUs = '/support-us';
+
+  /// Read-only: what usually comes next at the student's college.
+  static const String roadAhead = '/road-ahead';
 
   /// Full-screen streak animation, opened after the first task of the day.
   static const String streak = '/streak';
@@ -240,6 +244,12 @@ final goRouterProvider = GoRouter(
       builder: (_, _) => const StreakAnimationPage(),
     ),
     GoRoute(path: AppRoutes.mathGame, builder: (_, _) => const MathGamePage()),
+    GoRoute(
+      path: AppRoutes.roadAhead,
+      // No animations on this screen, its route included.
+      pageBuilder: (_, state) =>
+          NoTransitionPage(key: state.pageKey, child: const RoadAheadPage()),
+    ),
     GoRoute(
       path: AppRoutes.supportUs,
       builder: (_, _) => const SupportUsPage(),

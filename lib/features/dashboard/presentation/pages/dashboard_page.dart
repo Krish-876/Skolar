@@ -9,6 +9,7 @@ import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_quick_a
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/finished_topic_listener.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
+import 'package:Skolar/features/road_ahead/presentation/widgets/road_ahead_home_card.dart';
 import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/semester_status_card.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
@@ -181,6 +182,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ),
             ),
             const SemesterStatusCard(),
+            const RoadAheadHomeCard(),
             const SetupPromptCard(),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
