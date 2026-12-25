@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from nova.api.deps import get_session, get_supabase, get_supabase_and_groq, rate_limit
 from nova.api.sessions import clear_history, history_epoch, save_turn_if_current
 from nova.schemas.api import ChatHistoryResponse, ChatRequest, ChatResponse
-from nova.services import chat_history_service, suggestions_cache
+from nova.services import chat_history_service, chat_traffic, suggestions_cache
 from nova.services.chat_service import (
     FALLBACK_SUGGESTIONS,
     GROQ_MODEL,
@@ -18,6 +18,7 @@ from nova.services.chat_service import (
     is_rate_limit_error,
 )
 from nova.services.proposals_service import create_proposals
+from shared import request_timing
 from shared.http import server_error
 
 router = APIRouter(tags=["chat"])
@@ -38,17 +39,26 @@ def get_suggestions(
     clients: tuple = Depends(get_supabase_and_groq),
 ):
     """Personal starter prompts, cached per student for 6 hours (see suggestions_cache). The
-    fallback list is returned when the model gives none, and is never cached."""
+    fallback list is returned when the model gives none, and is never cached. No model call is
+    made while a chat request of the same student is running (see chat_traffic)."""
+    request_timing.set_route("chat_suggestions")
     _supabase, groq, groq_backup = clients
-    session = get_session(user_id, clients)
+    with request_timing.step("session"):
+        session = get_session(user_id, clients)
 
     try:
-        snapshot, _patch = session.facts_state.get()
+        with request_timing.step("facts"):
+            snapshot, _patch = session.facts_state.get()
         snapshot_dict = snapshot.model_dump(mode="json")
         cached = suggestions_cache.get(user_id, snapshot_dict)
         if cached is not None:
+            request_timing.event("cache_hit")
             return SuggestionsResponse(suggestions=cached)
-        suggestions = generate_model_suggestions(groq, snapshot_dict, groq_backup, GROQ_MODEL)
+        if chat_traffic.is_chat_running(user_id):
+            request_timing.event("skipped_chat_running")
+            return SuggestionsResponse(suggestions=list(FALLBACK_SUGGESTIONS))
+        with chat_traffic.suggestions_running(user_id):
+            suggestions = generate_model_suggestions(groq, snapshot_dict, groq_backup, GROQ_MODEL)
         if suggestions:
             suggestions_cache.put(user_id, snapshot_dict, suggestions)
             return SuggestionsResponse(suggestions=suggestions)
@@ -96,15 +106,23 @@ def chat(
     _limited: str = Depends(rate_limit("nova")),
     clients: tuple = Depends(get_supabase_and_groq),
 ):
+    request_timing.set_route("chat")
+    with chat_traffic.chat_running(user_id):
+        return _chat(user_id, req, clients)
+
+
+def _chat(user_id: str, req: ChatRequest, clients: tuple) -> ChatResponse:
     supabase, groq, groq_backup = clients
-    session = get_session(user_id, clients)
+    with request_timing.step("session"):
+        session = get_session(user_id, clients)
     epoch = history_epoch(user_id)
     # One id for the saved turn and, when there are any, its proposals, so the history can show
     # each proposal's real state later.
     turn_id = str(uuid.uuid4())
 
     try:
-        snapshot, _patch = session.facts_state.get()
+        with request_timing.step("facts"):
+            snapshot, _patch = session.facts_state.get()
         snapshot_dict = snapshot.model_dump(mode="json")
         parsed = ask_nova(
             groq,
@@ -113,13 +131,16 @@ def chat(
             session.history_snapshot(),
             groq_backup,
             GROQ_MODEL,
+            # The starter-suggestions call for this student is using the primary key right now.
+            backup_first=chat_traffic.are_suggestions_running(user_id),
         )
         response = parsed.response
 
         if parsed.raw_proposed_facts:
-            proposals = create_proposals(
-                supabase, user_id, turn_id, parsed.raw_proposed_facts, snapshot_dict, question=req.question
-            )
+            with request_timing.step("proposals_save"):
+                proposals = create_proposals(
+                    supabase, user_id, turn_id, parsed.raw_proposed_facts, snapshot_dict, question=req.question
+                )
             if proposals:
                 response.turn_id = turn_id
                 response.pending_proposals = proposals
@@ -134,21 +155,22 @@ def chat(
 
     session.facts_state.commit()
     answer_model_text = chat_history_service.build_model_text(response.type, response.message, response.data)
-    save_turn_if_current(
-        user_id,
-        epoch,
-        session,
-        chat_history_service.question_model_text(req.question),
-        answer_model_text,
-        save=lambda: chat_history_service.save_turn(
-            supabase,
+    with request_timing.step("history_save"):
+        save_turn_if_current(
             user_id,
-            turn_id,
-            req.question,
-            response.message,
-            response.type,
-            response.data,
+            epoch,
+            session,
+            chat_history_service.question_model_text(req.question),
             answer_model_text,
-        ),
-    )
+            save=lambda: chat_history_service.save_turn(
+                supabase,
+                user_id,
+                turn_id,
+                req.question,
+                response.message,
+                response.type,
+                response.data,
+                answer_model_text,
+            ),
+        )
     return response

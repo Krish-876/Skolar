@@ -23,6 +23,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from supabase import Client, create_client
 
+from shared import request_timing
 from shared.rate_limiting import SlidingWindowRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -132,9 +133,11 @@ def get_current_user_id(
     cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
     cached = _token_cache.get(cache_key)
     if cached is not None:
+        request_timing.event("auth_cached")
         return cached
     try:
-        response = get_auth_client().auth.get_user(token)
+        with request_timing.step("auth"):
+            response = get_auth_client().auth.get_user(token)
         user = response.user if response else None
     except Exception:
         # Never log the token or the raw exception text (may echo the token).

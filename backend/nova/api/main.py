@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from shared.http import cors_kwargs, docs_kwargs, global_exception_handler
 from shared.log_redaction import install_log_redaction
+from shared.request_timing import RequestTimingMiddleware
 from nova.api.deps import require_same_user
 from nova.api.routers import chat, facts, health, proposals, reasoning, study_plan, subjects
 from nova.api.startup import require_env
@@ -29,6 +30,8 @@ app = FastAPI(title="Nova API", lifespan=lifespan, **docs_kwargs())
 
 app.add_exception_handler(Exception, global_exception_handler)
 app.add_middleware(CORSMiddleware, **cors_kwargs())
+# One timing line per chat request: step names and durations only (shared/request_timing.py).
+app.add_middleware(RequestTimingMiddleware)
 
 # Health stays public. Every router below carries {user_id} paths, so the
 # ownership dependency is applied once here (a route-walk test enforces it).
