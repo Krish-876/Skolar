@@ -12,7 +12,7 @@ from nova.api.deps import get_supabase, rate_limit
 from nova.services.knowledge_tracks import track_for
 from nova.services.local_date import student_today
 from nova.services.placement_forecast import ForecastValidationError, forecast
-from nova.services.placement_forecast_service import forecast_input, load_forecast_data
+from nova.services.placement_forecast_service import forecast_input, load_forecast_data, next_topic
 from nova.services.study_planner_service import PlanRequestError
 from shared.http import server_error
 
@@ -40,6 +40,25 @@ class ForecastArea(BaseModel):
     must_have_hours_left: float
     topics_left: int
     problem_results: dict[str, int]
+
+
+class NextTopic(BaseModel):
+    id: str
+    name: str
+    track: str
+    track_name: str
+    track_state: Literal["active", "paused", "not_started"] = Field(
+        ..., description="The topic's track: started and active, paused, or not started yet."
+    )
+    est_minutes: int
+    source: Literal["active_track", "first_track", "next_track"] = Field(
+        ...,
+        description=(
+            "Why it was chosen: from an active track; from DSA because no track is active; or from the "
+            "next core track with work left (dsa, os, then the rest; not active) because the tracks "
+            "above are finished."
+        ),
+    )
 
 
 class ForecastResponse(BaseModel):
@@ -82,6 +101,15 @@ class ForecastResponse(BaseModel):
     evidence: dict[str, Any]
     problem_results: dict[str, int]
     notes: list[dict[str, Any]]
+    next_topic: NextTopic | None = Field(
+        ...,
+        description=(
+            "The first unfinished must-have base topic whose prerequisites are met (done, skipped, or in a "
+            "track not started or paused), from the student's active tracks (DSA when none is active); "
+            "when those are finished, from the next core track with work left. Not narrowed by areas. "
+            "Null only when no core track has work left either."
+        ),
+    )
 
 
 @router.get(
@@ -93,8 +121,8 @@ class ForecastResponse(BaseModel):
         "study and stated, by calendar week (a week with no record is unknown); a finish range (early, likely, "
         "late) from placement hours really studied, with what all stated hours would give shown separately; "
         "the usual internship or placement gate worked out from the student's semester records; hours a week "
-        "needed; slowest areas; the areas judged and any core area with no topics yet; and how much evidence "
-        "it rests on. No finish date or outlook without placement study recorded."
+        "needed; slowest areas; the areas judged and any core area with no topics yet; how much evidence "
+        "it rests on; and the one topic to study next. No finish date or outlook without placement study recorded."
     ),
 )
 def get_forecast(
@@ -121,9 +149,11 @@ def get_forecast(
     today = student_today()
     try:
         raw = load_forecast_data(supabase, user_id, today)
-        result = forecast(forecast_input(raw, user_id, today, areas=chosen, gate_kind=kind))
+        inp = forecast_input(raw, user_id, today, areas=chosen, gate_kind=kind)
+        body = forecast(inp).to_dict()
+        body["next_topic"] = next_topic(raw, inp, user_id)  # topics do not depend on areas
     except (PlanRequestError, ForecastValidationError) as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
     except Exception:
         raise server_error(logger, "Forecast failed.") from None
-    return result.to_dict()
+    return body

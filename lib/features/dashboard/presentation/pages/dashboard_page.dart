@@ -9,6 +9,8 @@ import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_quick_a
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/finished_topic_listener.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
+import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart';
 import 'package:Skolar/features/road_ahead/presentation/widgets/road_ahead_home_card.dart';
 import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/semester_status_card.dart';
@@ -51,6 +53,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     ref.invalidate(semestersProvider);
     ref.invalidate(semesterStatusProvider);
     ref.invalidate(openSemesterExamsAheadProvider);
+    ref.invalidate(placementForecastProvider);
     await Future.wait([
       ref.read(dashboardPlanProvider.notifier).refresh(),
       ref.read(progressStatsProvider.future),
@@ -158,6 +161,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         slivers: [
           for (final card in <Widget>[
             const DashboardHeader(),
+            // Loads on its own: the rest of Home never waits on it.
+            const PlacementCheckCard(),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: SizedBox(

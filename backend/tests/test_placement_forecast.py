@@ -28,7 +28,7 @@ from nova.services.placement_forecast import (
     required_topics,
     weekly_hours,
 )
-from nova.services.placement_forecast_service import RawForecastData, forecast_input
+from nova.services.placement_forecast_service import RawForecastData, forecast_input, next_topic
 from nova.services.placement_planner import (
     DEFAULT_CONFIG,
     PlannerInput,
@@ -569,3 +569,116 @@ def test_areas_dsa_only_judges_only_dsa():
     # the only-OS student, asked about DSA: DSA has no topics, so nothing is "done"
     g = forecast(replace(only_os(finished=True), areas=["dsa"]))
     assert g.missing_core_areas == ("dsa",) and g.must_have_minutes_left == 0 and g.outlook == "likely"
+
+
+# --------------------------------------------------------------------------- #
+# The next topic
+# --------------------------------------------------------------------------- #
+
+
+def track_row(track: str, paused: bool = False, user: str = ME) -> dict[str, Any]:
+    return {"user_id": user, "track": track, "started_on": "2026-12-01",
+            "paused_at": "2026-12-10T00:00:00Z" if paused else None}
+
+
+def nt_raw(topics: list[dict[str, Any]], tracks: list[dict[str, Any]] | None = None) -> RawForecastData:
+    profile = {"id": ME, "campus_id": CAMPUS, "student_semesters": [], "student_tracks": tracks or []}
+    return RawForecastData(profile, [], topics, [], [])
+
+
+def nt(raw: RawForecastData) -> dict[str, Any] | None:
+    return next_topic(raw, forecast_input(raw, ME, TODAY), ME)
+
+
+def done_progress(status: str = "done") -> list[dict[str, Any]]:
+    return [{"user_id": ME, "status": status}]
+
+
+def test_no_track_names_the_first_ready_dsa_topic_and_offers_to_start_it():
+    raw = nt_raw([
+        topic_row(1, study_progress=done_progress()),  # done: skipped over
+        topic_row(2, study_progress=done_progress("skipped")),  # skipped: never named
+        topic_row(3, study_topic_prereqs=[{"prereq_id": uid(4)}]),  # its prerequisite is not done
+        topic_row(4, sort_order=5, study_topic_prereqs=[{"prereq_id": uid(1)}, {"prereq_id": uid(2)}]),
+        topic_row(5, track="os", sort_order=0),  # OS is not started
+    ])
+    assert nt(raw) == {"id": uid(4), "name": "T4", "track": "dsa", "track_name": "Data Structures and Algorithms",
+                       "track_state": "not_started", "est_minutes": 120, "source": "first_track"}
+
+
+def test_active_tracks_are_used_in_track_order_and_paused_ones_are_not():
+    topics = [topic_row(1), topic_row(2, track="os"), topic_row(3, track="dbms"), topic_row(4, track="programming")]
+    raw = nt_raw(topics, [track_row("dbms"), track_row("os"), track_row("programming", paused=True)])
+    got = nt(raw)
+    assert got is not None and got["id"] == uid(2) and got["track_state"] == "active"  # os comes before dbms
+    # someone else's track rows count for nothing
+    assert nt(nt_raw(topics, [track_row("os", user=OTHER)]))["track"] == "dsa"  # type: ignore[index]
+
+
+def test_only_paused_tracks_fall_back_to_dsa_and_say_whether_dsa_was_started():
+    topics = [topic_row(1), topic_row(2, track="os")]
+    got = nt(nt_raw(topics, [track_row("os", paused=True)]))
+    assert got is not None and got["track"] == "dsa" and got["track_state"] == "not_started"
+    got = nt(nt_raw(topics, [track_row("dsa", paused=True)]))
+    assert got is not None and got["track"] == "dsa" and got["track_state"] == "paused"
+
+
+def test_in_progress_counts_as_unfinished_but_not_as_a_met_prerequisite():
+    raw = nt_raw([
+        topic_row(1, study_progress=done_progress("in_progress")),
+        topic_row(2, sort_order=0, study_topic_prereqs=[{"prereq_id": uid(1)}]),
+    ])
+    assert nt(raw)["id"] == uid(1)  # type: ignore[index]
+
+
+def test_optional_college_own_and_unnamed_topics_are_never_named():
+    raw = nt_raw([
+        topic_row(1, is_optional=True),
+        topic_row(2, scope="college", campus_id=CAMPUS),
+        topic_row(3, scope="student", user_id=ME),
+        topic_row(4, name="  "),
+        topic_row(5),
+    ])
+    assert nt(raw)["id"] == uid(5)  # type: ignore[index]
+
+
+def test_nothing_left_or_nothing_ready_is_none():
+    assert nt(nt_raw([topic_row(1, study_progress=done_progress())])) is None  # no other core track has topics
+    assert nt(nt_raw([])) is None
+    assert nt(RawForecastData(None, [], [], [], [])) is None
+
+
+def test_a_prerequisite_in_a_track_not_started_or_paused_counts_as_met():
+    topics = [topic_row(1, track="os"), topic_row(2, study_topic_prereqs=[{"prereq_id": uid(1)}])]
+    assert nt(nt_raw(topics))["id"] == uid(2)  # type: ignore[index]
+    assert nt(nt_raw(topics, [track_row("dsa"), track_row("os", paused=True)]))["id"] == uid(2)  # type: ignore[index]
+    # both active: OS's own topic comes first in track order, and it is the one waited on
+    assert nt(nt_raw(topics, [track_row("dsa"), track_row("os")]))["id"] == uid(1)  # type: ignore[index]
+
+
+def test_an_optional_prerequisite_waited_on_is_named_rather_than_nothing():
+    raw = nt_raw([
+        topic_row(1, is_optional=True, sort_order=50),
+        topic_row(2, sort_order=1, study_topic_prereqs=[{"prereq_id": uid(1)}]),
+    ])
+    assert nt(raw)["id"] == uid(1)  # type: ignore[index]
+
+
+def test_a_prerequisite_the_app_cannot_open_does_not_block():
+    raw = nt_raw([
+        topic_row(1, scope="college", campus_id=CAMPUS, sort_order=0),
+        topic_row(2, study_topic_prereqs=[{"prereq_id": uid(1)}]),
+    ])
+    assert nt(raw)["id"] == uid(2)  # type: ignore[index]
+
+
+def test_route_returns_the_next_topic(api):
+    client, _seen, _mp, _route = api
+    body = client.get(f"/forecast/{ME}", headers=H).json()
+    # raw_data: T1 done, T2 needs T1 (done), T7/T8 a broken cycle; no track started
+    assert body["next_topic"] == {"id": uid(2), "name": "T2", "track": "dsa",
+                                  "track_name": "Data Structures and Algorithms",
+                                  "track_state": "not_started", "est_minutes": 120,
+                                  "source": "first_track"}
+    narrowed = client.get(f"/forecast/{ME}?areas=os", headers=H).json()
+    assert narrowed["next_topic"] == body["next_topic"]  # areas narrow the forecast, not the next topic
