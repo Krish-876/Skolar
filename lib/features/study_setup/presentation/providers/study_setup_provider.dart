@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:Skolar/features/subjects/domain/utils/semester_utils.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../data/datasources/study_setup_datasource.dart';
@@ -99,9 +99,21 @@ final upcomingEventsProvider = StreamProvider.autoDispose<LoadedEvents>((
   yield (data: data, savedAt: null);
 });
 
-/// Dismissing lasts until the next semester.
-String _dismissedKey(String userId, DateTime now) =>
-    'setup_prompt_dismissed_hours_${userId}_${SemesterUtils.currentSemesterLabel(now)}';
+/// Dismissing lasts until the next semester: the key carries the open
+/// semester's label ("none" when it cannot be read).
+String _dismissedKey(String userId, String semesterLabel) =>
+    'setup_prompt_dismissed_hours_${userId}_$semesterLabel';
+
+Future<String> _openSemesterLabel(Ref ref, {required bool watch}) async {
+  try {
+    final open = await (watch
+        ? ref.watch(openSemesterProvider.future)
+        : ref.read(openSemesterProvider.future));
+    return open?.label ?? 'none';
+  } catch (_) {
+    return 'none';
+  }
+}
 
 /// Whether to nudge the student to set study hours. False when we cannot tell
 /// (signed out, offline): better no prompt than a wrong one.
@@ -109,8 +121,8 @@ final hoursPromptProvider = FutureProvider<bool>((ref) async {
   final userId = ref.watch(studySetupDataSourceProvider).userId;
   if (userId == null) return false;
   final prefs = await SharedPreferences.getInstance();
-  final now = ref.watch(setupClockProvider)();
-  if (prefs.getBool(_dismissedKey(userId, now)) ?? false) return false;
+  final label = await _openSemesterLabel(ref, watch: true);
+  if (prefs.getBool(_dismissedKey(userId, label)) ?? false) return false;
 
   final minutes = await ref
       .watch(studySetupRepositoryProvider)
@@ -122,7 +134,9 @@ Future<void> dismissHoursPrompt(WidgetRef ref) async {
   final userId = ref.read(studySetupDataSourceProvider).userId;
   if (userId == null) return;
   final prefs = await SharedPreferences.getInstance();
-  final now = ref.read(setupClockProvider)();
-  await prefs.setBool(_dismissedKey(userId, now), true);
+  final label = await ref
+      .read(openSemesterProvider.future)
+      .then((s) => s?.label ?? 'none', onError: (_) => 'none');
+  await prefs.setBool(_dismissedKey(userId, label), true);
   ref.invalidate(hoursPromptProvider);
 }

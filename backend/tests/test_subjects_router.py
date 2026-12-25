@@ -38,6 +38,51 @@ def client():
     nova_app.app.dependency_overrides.pop(get_current_user_id, None)
 
 
+OPEN_LABEL = "2026-S1"
+
+
+@pytest.fixture(autouse=True)
+def _open_semester(monkeypatch):
+    """Every student here has an open semester unless a test says otherwise."""
+    monkeypatch.setattr(subjects_router, "open_semester_label", lambda *a, **kw: OPEN_LABEL)
+
+
+def test_subjects_go_into_the_open_semester_whatever_the_client_sends(client, monkeypatch):
+    monkeypatch.setattr(subjects_router, "get_user_institution_and_campus", lambda *a, **kw: ("inst-1", "campus-1"))
+    monkeypatch.setattr(
+        subjects_router,
+        "match_subject",
+        lambda *a, **kw: MatchResult(matched=True, subject_id="s1", source="subject", confidence=0.9),
+    )
+    seen = []
+
+    def fake_create(_sb, _uid, semester, **kw):
+        seen.append(semester)
+        return UserSubjectOut(id="us1", subject_id="s1", custom_subject_id=None, semester=semester)
+
+    monkeypatch.setattr(subjects_router, "create_user_subject", fake_create)
+    monkeypatch.setattr(subjects_router, "verify_subject_belongs_to_institution", lambda *a, **kw: None)
+
+    assert client.post(f"/subjects/{USER_ID}/add", json={"query": "OS", "semester": "2027-S2"}).status_code == 200
+    assert client.post(f"/subjects/{USER_ID}/add", json={"query": "OS"}).status_code == 200
+    assert client.post(f"/subjects/{USER_ID}/confirm", json={"subject_id": "s1", "semester": "x"}).status_code == 200
+    assert seen == [OPEN_LABEL, OPEN_LABEL, OPEN_LABEL]
+
+
+def test_no_open_semester_refuses_before_matching(client, monkeypatch):
+    monkeypatch.setattr(subjects_router, "get_user_institution_and_campus", lambda *a, **kw: ("inst-1", "campus-1"))
+    monkeypatch.setattr(subjects_router, "open_semester_label", lambda *a, **kw: None)
+    matcher = MagicMock()
+    creator = MagicMock()
+    monkeypatch.setattr(subjects_router, "match_subject", matcher)
+    monkeypatch.setattr(subjects_router, "create_user_subject", creator)
+
+    assert client.post(f"/subjects/{USER_ID}/add", json={"query": "OS"}).status_code == 409
+    assert client.post(f"/subjects/{USER_ID}/confirm", json={"subject_id": "s1"}).status_code == 409
+    matcher.assert_not_called()
+    creator.assert_not_called()
+
+
 def test_add_subject_auto_matched(client, monkeypatch):
     monkeypatch.setattr(
         subjects_router,

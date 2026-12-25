@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:Skolar/features/profile/data/datasources/cgpa_target_datasource.dart';
 import 'package:Skolar/features/profile/domain/cgpa_target.dart';
+import 'package:Skolar/features/semesters/domain/student_semester.dart';
 
+import '../semesters/fake_semester_repository.dart' show semester;
 import 'cgpa_fakes.dart';
 
 CgpaOutlook _outlook(
@@ -21,6 +23,94 @@ CgpaOutlook _outlook(
 int _required(CgpaOutlook o) => (o as CgpaRequired).requiredHundredths;
 
 void main() {
+  group('semesterAwaitingResult', () {
+    StudentSemester closed({
+      Map<String, dynamic>? cgpa = const {
+        'current_cgpa': 8.6,
+        'credits_completed': 80,
+        'target_cgpa': 8.75,
+      },
+      Map<String, dynamic>? result,
+    }) => semester(
+      closedAt: DateTime(2027, 1, 2),
+      summary: SemesterSummary.fromJson({'cgpa': cgpa, 'result': result}),
+    );
+    const asClosed = StudentCgpa(
+      currentCgpa: 8.6,
+      creditsCompleted: 80,
+      targetCgpa: 9,
+    );
+
+    test('no result, values as at closing: wait for the result', () {
+      final s = closed();
+      expect(semesterAwaitingResult(asClosed, s), same(s));
+    });
+
+    test('the student changed the CGPA or the credits: use theirs', () {
+      const newCgpa = StudentCgpa(
+        currentCgpa: 8.7,
+        creditsCompleted: 80,
+        targetCgpa: 9,
+      );
+      const newCredits = StudentCgpa(
+        currentCgpa: 8.6,
+        creditsCompleted: 100,
+        targetCgpa: 9,
+      );
+      expect(semesterAwaitingResult(newCgpa, closed()), isNull);
+      expect(semesterAwaitingResult(newCredits, closed()), isNull);
+    });
+
+    test('a changed target alone still waits', () {
+      const t = StudentCgpa(
+        currentCgpa: 8.6,
+        creditsCompleted: 80,
+        targetCgpa: 8.2,
+      );
+      expect(semesterAwaitingResult(t, closed()), isNotNull);
+    });
+
+    test('a result is in: nothing to wait for', () {
+      final s = closed(
+        result: {'cgpa': 8.7, 'credits_completed': 100, 'in_cgpa': true},
+      );
+      expect(semesterAwaitingResult(asClosed, s), isNull);
+    });
+
+    test('no CGPA in the summary, or no closed semester: as before', () {
+      expect(semesterAwaitingResult(asClosed, closed(cgpa: null)), isNull);
+      expect(semesterAwaitingResult(asClosed, null), isNull);
+      expect(semesterAwaitingResult(asClosed, semester()), isNull); // open
+    });
+
+    test('first semester: no CGPA then or now, 0 credits, still waits', () {
+      const first = StudentCgpa(
+        currentCgpa: null,
+        creditsCompleted: 0,
+        targetCgpa: 9,
+      );
+      final s = closed(
+        cgpa: {'current_cgpa': null, 'credits_completed': 0, 'target_cgpa': 9},
+      );
+      expect(semesterAwaitingResult(first, s), isNotNull);
+      const later = StudentCgpa(
+        currentCgpa: 9.1,
+        creditsCompleted: 20,
+        targetCgpa: 9,
+      );
+      expect(semesterAwaitingResult(later, s), isNull);
+    });
+
+    test('compares in hundredths', () {
+      const close = StudentCgpa(
+        currentCgpa: 8.600000001,
+        creditsCompleted: 80,
+        targetCgpa: 9,
+      );
+      expect(semesterAwaitingResult(close, closed()), isNotNull);
+    });
+  });
+
   group('cgpaOutlook (current 8.6, completed 80, semester 20)', () {
     test('target 8.75 needs 9.35', () {
       expect(_required(_outlook(8.6, 80, 8.75)), 935);

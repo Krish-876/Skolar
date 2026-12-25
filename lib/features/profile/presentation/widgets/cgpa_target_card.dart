@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/past_semesters_section.dart'
+    show showAddResultDialog;
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart'
     show CreditTargetSheet;
 
@@ -76,6 +78,22 @@ class CgpaTargetCard extends ConsumerWidget {
     final edit = _Action('Edit', () => _edit(context, ref, data));
     final remove = _Action('Remove', () => _remove(context, ref));
     final targetText = formatHundredths((target.targetCgpa * 100).round());
+
+    // Closed, no result yet, CGPA unchanged since: any SGPA would be wrong.
+    final awaiting = data.awaitingResult;
+    if (awaiting != null) {
+      return _Body(
+        message: 'Add your ${awaiting.name} result to see the SGPA you need',
+        actions: [
+          _Action(
+            'Add result',
+            () => showAddResultDialog(context, ref, awaiting, latest: true),
+          ),
+          edit,
+          remove,
+        ],
+      );
+    }
 
     final outlook = cgpaOutlook(target, semesterCredits: data.semesterCredits);
     return switch (outlook) {

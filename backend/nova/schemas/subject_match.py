@@ -60,7 +60,10 @@ class MatchResult(BaseModel):
 
 class AddSubjectRequest(BaseModel):
     query: str = Field(..., description="Raw subject name/text as typed by the student.")
-    semester: str = Field(..., description="Semester label to store on the resulting user_subjects row.")
+    semester: str | None = Field(
+        default=None,
+        description="Ignored: subjects always go into the student's open semester. Kept so older apps still validate.",
+    )
 
 
 class UserSubjectOut(BaseModel):
@@ -92,9 +95,10 @@ class ConfirmSubjectRequest(BaseModel):
     """Finalizes a user_subjects row after the student resolves a
     needs_confirmation response - either by picking a returned candidate
     (subject_id / custom_subject_id) or by explicitly saying "none of
-    these" (new_custom_subject). Exactly one of the three must be set."""
+    these" (new_custom_subject). Exactly one of the three must be set.
+    The row always goes into the student's open semester; ``semester`` is ignored."""
 
-    semester: str
+    semester: str | None = None
     match_log_id: str | None = Field(
         default=None, description="Echoed back from AddSubjectResponse, if any, so the log row can record how it was resolved."
     )

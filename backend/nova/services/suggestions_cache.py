@@ -41,7 +41,7 @@ def _exam_key(row: Any) -> Any:
 
 
 def fingerprint(snapshot: dict[str, Any]) -> str:
-    """A hash of the facts the suggestions depend on: subjects, exams and knowledge levels."""
+    """A hash of the facts the suggestions depend on: subjects, exams, knowledge levels and the open semester."""
     levels = snapshot.get("knowledge_levels")
     basis = {
         "subjects": sorted(
@@ -49,6 +49,7 @@ def fingerprint(snapshot: dict[str, Any]) -> str:
         ),
         "exams": sorted(json.dumps(_exam_key(r), default=str) for r in snapshot.get("user_subject_exams") or []),
         "levels": sorted((str(k), str(v)) for k, v in levels.items()) if isinstance(levels, dict) else [],
+        "semester": (snapshot.get("semester") or {}).get("label") if isinstance(snapshot.get("semester"), dict) else None,
     }
     return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
 

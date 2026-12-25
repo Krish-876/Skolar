@@ -8,6 +8,14 @@ class OnboardingEntity {
   final String? dualBranch;
   final int? currentYear;
   final int? currentSemester;
+
+  /// Dates of the first semester (the open one onboarding creates).
+  final DateTime? semesterStartsOn;
+  final DateTime? semesterEndsOn;
+
+  /// This semester's credits from the optional CGPA target, saved on the
+  /// open semester once it exists.
+  final int? semesterCredits;
   final String? studyCapacity;
 
   // Questionnaire fields
@@ -28,6 +36,9 @@ class OnboardingEntity {
     this.dualBranch,
     this.currentYear,
     this.currentSemester,
+    this.semesterStartsOn,
+    this.semesterEndsOn,
+    this.semesterCredits,
     this.studyCapacity,
     this.endgame,
     this.careerInterests = const [],
@@ -47,6 +58,9 @@ class OnboardingEntity {
     String? dualBranch,
     int? currentYear,
     int? currentSemester,
+    DateTime? semesterStartsOn,
+    DateTime? semesterEndsOn,
+    int? semesterCredits,
     String? studyCapacity,
     String? endgame,
     List<String>? careerInterests,
@@ -65,6 +79,9 @@ class OnboardingEntity {
     dualBranch: dualBranch ?? this.dualBranch,
     currentYear: currentYear ?? this.currentYear,
     currentSemester: currentSemester ?? this.currentSemester,
+    semesterStartsOn: semesterStartsOn ?? this.semesterStartsOn,
+    semesterEndsOn: semesterEndsOn ?? this.semesterEndsOn,
+    semesterCredits: semesterCredits ?? this.semesterCredits,
     studyCapacity: studyCapacity ?? this.studyCapacity,
     endgame: endgame ?? this.endgame,
     careerInterests: careerInterests ?? this.careerInterests,

@@ -11,17 +11,11 @@ class SubjectsRepositoryImpl implements SubjectsRepository {
   @override
   Future<Either<Failure, List<SubjectEntity>>> getSubjectsForUser({
     required String userId,
-    required String institutionId,
-    required String campusId,
-    required int academicYear,
-    required int semester,
+    required String semester,
   }) async {
     try {
       final dtos = await _dataSource.getSubjectsForUser(
         userId: userId,
-        institutionId: institutionId,
-        campusId: campusId,
-        academicYear: academicYear,
         semester: semester,
       );
       return Right(dtos.map((d) => d.toEntity()).toList());

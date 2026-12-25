@@ -1,3 +1,4 @@
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/features/onboarding/data/datasources/onboarding_datasource.dart';
 import 'package:Skolar/features/onboarding/data/repository_impl/onboarding_repository_impl.dart';
@@ -30,6 +31,10 @@ class OnboardingNotifier extends Notifier<OnboardingEntity> {
   void setDualBranch(String? value) =>
       state = state.copyWith(dualBranch: value);
   void setCurrentYear(int value) => state = state.copyWith(currentYear: value);
+  void setSemesterDates(DateTime start, DateTime end) =>
+      state = state.copyWith(semesterStartsOn: start, semesterEndsOn: end);
+  void setSemesterCredits(int value) =>
+      state = state.copyWith(semesterCredits: value);
   void setCurrentSemester(int value) =>
       state = state.copyWith(currentSemester: value);
   void setStudyCapacity(String value) =>
@@ -62,6 +67,7 @@ class OnboardingNotifier extends Notifier<OnboardingEntity> {
     // Refresh userProvider so dashboard reads real data immediately
     await ref.read(userProvider.notifier).refresh();
     ref.invalidate(hoursPromptProvider);
+    ref.invalidate(semestersProvider);
   }
 }
 

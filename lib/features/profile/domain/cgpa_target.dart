@@ -3,6 +3,8 @@
 /// study time.
 library;
 
+import 'package:Skolar/features/semesters/domain/student_semester.dart';
+
 const cgpaMax = 10.0;
 const cgpaMaxCreditsCompleted = 400;
 
@@ -94,6 +96,38 @@ CgpaOutlook cgpaOutlook(StudentCgpa cgpa, {required int? semesterCredits}) {
     );
   }
   return CgpaRequired(_ceilDiv(needed, semester));
+}
+
+/// The closed semester whose result the card must wait for, or null when the
+/// SGPA can be shown as usual.
+///
+/// After a semester closes, `student_cgpa` still holds the CGPA from before
+/// it, and that semester's credits are in neither the CGPA nor the credits
+/// completed; an SGPA worked out from them would be wrong. So while the
+/// latest closed semester ([latestClosed]) has no result and the student's
+/// current CGPA and credits completed are still the ones its summary saved
+/// at closing, the card asks for the result instead. Once the student
+/// changes either value, theirs are used. A summary with no CGPA (no target
+/// at closing) changes nothing.
+StudentSemester? semesterAwaitingResult(
+  StudentCgpa cgpa,
+  StudentSemester? latestClosed,
+) {
+  final summary = latestClosed?.summary;
+  if (latestClosed == null || latestClosed.isOpen || summary == null)
+    return null;
+  if (summary.result != null) return null;
+  final atClosing = summary.cgpa;
+  if (atClosing == null) return null;
+  final sameCgpa = switch ((cgpa.currentCgpa, atClosing.currentCgpa)) {
+    (null, null) => true,
+    (final double now, final double then) =>
+      _hundredths(now) == _hundredths(then),
+    _ => false,
+  };
+  final unchanged =
+      sameCgpa && cgpa.creditsCompleted == atClosing.creditsCompleted;
+  return unchanged ? latestClosed : null;
 }
 
 /// "9.35" for 935.

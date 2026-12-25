@@ -43,7 +43,8 @@ class ProgressStats {
   final int tasksCompletedThisWeek;
   final int tasksPlannedThisWeek;
 
-  /// Total focus seconds that meet the threshold, for the current semester.
+  /// Total focus seconds that meet the threshold, in the open semester's
+  /// counted range ([semesterStart], [semesterEnd]); 0 with no open semester.
   /// Format in presentation only (presentation/providers compute hours label).
   final int focusSecondsThisSemester;
 
@@ -65,6 +66,15 @@ class ProgressStats {
   /// First day of the current configured week (local midnight), when known.
   final DateTime? weekStart;
 
+  /// The open semester's counted range: its start to the later of its end
+  /// and today. Null with no open semester.
+  final DateTime? semesterStart;
+  final DateTime? semesterEnd;
+
+  /// Sessions per calendar month from [semesterStart]'s month to
+  /// [semesterEnd]'s, for the chart's Semester range.
+  final List<int> semesterMonthlySessions;
+
   const ProgressStats({
     required this.currentStreak,
     required this.tasksCompletedThisWeek,
@@ -74,6 +84,9 @@ class ProgressStats {
     required this.focusSecondsToday,
     required this.dailyCompletions,
     this.weekStart,
+    this.semesterStart,
+    this.semesterEnd,
+    this.semesterMonthlySessions = const [],
   });
 
   double get weeklyCompletionRatio => tasksPlannedThisWeek == 0

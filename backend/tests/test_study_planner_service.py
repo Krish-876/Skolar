@@ -63,11 +63,17 @@ def user_subject(us_id: str, subject: str | None = SUBJ, *, custom: str | None =
     }
 
 
-def profile(subjects: list[dict] | None = None, tracks: list[dict] | None = None, campus=CAMPUS, semester=1) -> dict:
+def semester_row(label="2026-S1", starts="2026-08-01", ends="2026-12-18", closed_at=None, user=ME) -> dict:
+    return {"user_id": user, "label": label, "starts_on": starts, "ends_on": ends, "closed_at": closed_at}
+
+
+def profile(subjects: list[dict] | None = None, tracks: list[dict] | None = None, campus=CAMPUS, semester=1,
+            semesters: list[dict] | None = None) -> dict:
     return {
         "id": ME, "campus_id": campus, "current_semester": semester,
         "student_tracks": tracks or [],
         "user_subjects": [user_subject(US1)] if subjects is None else subjects,
+        "student_semesters": [semester_row()] if semesters is None else semesters,
     }
 
 
@@ -208,55 +214,97 @@ def test_no_campus_means_no_college_topics():
 
 DEC31 = date(2026, 12, 31)
 JAN1 = date(2027, 1, 1)
+OPEN_S1 = semester_row("2026-S1", "2026-08-01", "2026-12-18")
+CLOSED_S1 = semester_row("2026-S1", "2026-08-01", "2026-12-18", closed_at="2026-12-20T10:00:00Z")
+OPEN_S2 = semester_row("2027-S2", "2027-01-06", "2027-05-15")
 
 
-def _enrolled(subjects: list[dict], today: date, current_semester=None) -> set[str]:
-    r = raw(prof=profile(subjects, semester=current_semester))
-    return {us["id"] for us in sps.enrolled_subjects(r.profile["user_subjects"], ME, today)}
+def _enrolled(subjects: list[dict], today: date, semesters: list[dict], current_semester=None) -> set[str]:
+    r = raw(prof=profile(subjects, semester=current_semester, semesters=semesters))
+    p = r.profile
+    return {us["id"] for us in sps.enrolled_subjects(p["user_subjects"], ME, today, p["student_semesters"])}
 
 
-def test_semester_labels_and_order():
-    assert sps.semester_of(DEC31) == "2026-S1" and sps.semester_of(JAN1) == "2027-S2"
-    assert sps.semester_of(date(2027, 5, 31)) == "2027-S2" and sps.semester_of(date(2027, 6, 1)) == "2027-S1"
+def test_semester_label_order():
     # In a year, S2 (January to May) comes before S1 (June to December).
     assert sps.semester_key("2026-S1") < sps.semester_key("2027-S2") < sps.semester_key("2027-S1")
     assert sps.semester_key("2026-S3") is None and sps.semester_key("Spring") is None and sps.semester_key(None) is None
 
 
-def test_semester_on_31_december_ignores_a_semester_added_early():
+def test_open_semester_is_the_only_current_one():
+    assert sps.open_semester([CLOSED_S1, OPEN_S2], ME) == OPEN_S2
+    assert sps.open_semester([CLOSED_S1], ME) is None
+    assert sps.open_semester([semester_row(user=OTHER)], ME) is None  # not this student's
+    assert sps.open_semester([OPEN_S1, OPEN_S2], ME) is None  # never two open: refuse to guess
+
+
+def test_1_january_rollover_changes_nothing_until_the_student_closes_the_semester():
     subjects = [user_subject(US1, semester="2026-S1"), user_subject(US2, SUBJ2, semester="2027-S2")]
-    assert _enrolled(subjects, DEC31) == {US1}
-
-
-def test_semester_on_1_january_with_only_last_semesters_subjects():
-    subjects = [user_subject(US1, semester="2026-S1"), user_subject(US_OLD, SUBJ2, semester="2026-S2")]
-    assert _enrolled(subjects, JAN1) == {US1}
+    # 31 December and 1 January: the open semester is still 2026-S1, whatever the date says.
+    assert _enrolled(subjects, DEC31, [OPEN_S1]) == {US1}
+    assert _enrolled(subjects, JAN1, [OPEN_S1]) == {US1}
     t = topic(scope="base")
-    assert t["id"] in chosen(raw([t], prof=profile(subjects)), today=JAN1)
+    assert t["id"] in chosen(raw([t], prof=profile(subjects, semesters=[OPEN_S1])), today=JAN1)
 
 
-def test_semester_on_1_january_with_both_semesters_and_a_pending_exam():
+def test_closed_semester_subjects_leave_the_plan_unless_an_exam_is_ahead():
     subjects = [
         user_subject(US1, semester="2026-S1", exams={"compre": JAN1 + timedelta(days=4)}),  # exam still ahead
         user_subject(US_OLD, SUBJ2, semester="2026-S1", exams={"compre": DEC31}),  # exam over
         user_subject(US2, SUBJ2, semester="2027-S2", short="OS"),
-        user_subject(US_CUSTOM, None, custom=CUSTOM, semester="garbage"),  # unreadable label: ignored
     ]
-    assert _enrolled(subjects, JAN1) == {US2, US1}
+    started = semester_row("2027-S2", "2026-12-30", "2027-05-15")
+    assert _enrolled(subjects, JAN1, [CLOSED_S1, started]) == {US2, US1}
     # US1 keeps its compre: the topic is planned for it, dated the day before.
     t = topic(scope="base", exam="compre")
-    got = chosen(raw([t], prof=profile(subjects)), today=JAN1)
+    got = chosen(raw([t], prof=profile(subjects, semesters=[CLOSED_S1, started])), today=JAN1)
     assert got[t["id"]].deadline.day == JAN1 + timedelta(days=3)
 
 
-def test_stale_current_semester_is_ignored():
+def test_break_before_the_open_semester_starts_plans_no_college_subjects():
+    subjects = [
+        user_subject(US1, semester="2026-S1", exams={"compre": JAN1 + timedelta(days=2)}),  # old, exam ahead
+        user_subject(US_OLD, SUBJ2, semester="2026-S1"),  # old, no exam ahead
+        user_subject(US2, SUBJ2, semester="2027-S2", short="OS", exams={"quiz1": date(2027, 2, 1)}),
+    ]
+    semesters = [CLOSED_S1, OPEN_S2]  # 2027-S2 starts on 6 January
+    assert _enrolled(subjects, JAN1, semesters) == {US1}
+    assert _enrolled(subjects, date(2027, 1, 5), semesters) == set()  # US1's exam has passed by then
+    assert _enrolled(subjects, date(2027, 1, 6), semesters) == {US2}  # the semester has started
+    # Goals, deadlines and track topics continue on break.
+    started = (JAN1 - timedelta(days=3)).isoformat()
+    track = topic(scope="base", subject=None, track="dsa")
+    new_subject = topic(scope="base", subject=SUBJ2)
+    own = topic(subject=SUBJ2, progress={"target_date": (JAN1 + timedelta(days=3)).isoformat()})
+    prof = profile(subjects[1:], tracks=[{"user_id": ME, "track": "dsa", "started_on": started, "paused_at": None}],
+                   semesters=semesters)
+    got = chosen(raw([track, new_subject, own], prof=prof), today=JAN1)
+    assert set(got) == {track["id"], own["id"]}
+
+
+def test_retake_uses_the_open_semesters_row():
+    old = user_subject(US_OLD, semester="2026-S1", exams={"compre": DEC31})
+    retake = user_subject(US1, semester="2027-S2", exams={"midsem": date(2027, 3, 1)})
+    semesters = [CLOSED_S1, semester_row("2027-S2", "2027-01-06", "2027-05-15")]
+    assert _enrolled([old, retake], date(2027, 1, 10), semesters) == {US1}
+    t = topic(scope="base", exam="midsem")
+    got = chosen(raw([t], prof=profile([old, retake], semesters=semesters)), today=date(2027, 1, 10))
+    assert got[t["id"]].user_subject_id == US1
+
+
+def test_without_an_open_semester_only_subjects_with_an_exam_ahead_are_planned():
+    subjects = [user_subject(US1, semester="2026-S1"),
+                user_subject(US2, SUBJ2, semester="2026-S1", exams={"compre": DEC31})]
+    assert _enrolled(subjects, DEC31, []) == {US2}
+    assert _enrolled(subjects, DEC31, [CLOSED_S1]) == {US2}
+
+
+def test_users_current_semester_is_ignored():
     subjects = [user_subject(US1, semester="2026-S1")]
     t = topic(scope="base")
-    # current_semester 2 in December would have meant "2026-S2"; it no longer matters.
-    assert _enrolled(subjects, DEC31, current_semester=2) == {US1}
-    assert t["id"] in chosen(raw([t], prof=profile(subjects, semester=2)), today=DEC31)
-    # And 1 in January ("2027-S1", a semester in the future) does not matter either.
-    assert _enrolled(subjects, JAN1, current_semester=1) == {US1}
+    # A stale users.current_semester no longer matters: only the open semester does.
+    assert _enrolled(subjects, DEC31, [OPEN_S1], current_semester=2) == {US1}
+    assert t["id"] in chosen(raw([t], prof=profile(subjects, semester=2, semesters=[OPEN_S1])), today=DEC31)
 
 
 def test_track_topics_need_an_active_track():

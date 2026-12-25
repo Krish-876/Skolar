@@ -22,8 +22,10 @@ import 'package:Skolar/features/subjects/domain/repositories/subjects_repository
 import 'package:Skolar/features/subjects/domain/usecases/subjects_usecases.dart';
 import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart';
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../semesters/fake_semester_repository.dart';
 import 'fake_server.dart';
 
 final _saved = {for (var d = 1; d <= 7; d++) d: d * 30};
@@ -48,10 +50,7 @@ class _Subjects implements SubjectsRepository {
   @override
   Future<Either<Failure, List<SubjectEntity>>> getSubjectsForUser({
     required String userId,
-    required String institutionId,
-    required String campusId,
-    required int academicYear,
-    required int semester,
+    required String semester,
   }) async => Right(const []);
 
   @override
@@ -296,6 +295,9 @@ void main() {
             ),
             getSubjectsForUserUseCaseProvider.overrideWithValue(
               GetSubjectsForUserUseCase(repository),
+            ),
+            semesterRepositoryProvider.overrideWithValue(
+              FakeSemesterRepository(),
             ),
           ],
         ),

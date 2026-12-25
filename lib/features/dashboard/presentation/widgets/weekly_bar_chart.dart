@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
-import 'package:Skolar/core/utils/semester_utils.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
@@ -34,12 +33,11 @@ final weeklyChartDataProvider =
     Provider<Map<WeeklyChartRange, List<ChartPoint>>>((ref) {
       final stats = ref.watch(progressStatsProvider).valueOrNull;
       if (stats == null) return const {};
-      return _bucketChartData(stats.dailyCompletions);
+      return bucketChartData(stats);
     });
 
-Map<WeeklyChartRange, List<ChartPoint>> _bucketChartData(
-  List<DailyCompletion> days,
-) {
+Map<WeeklyChartRange, List<ChartPoint>> bucketChartData(ProgressStats stats) {
+  final days = stats.dailyCompletions;
   final week = days.length >= 7 ? days.sublist(days.length - 7) : days;
 
   final monthBuckets = <ChartPoint>[];
@@ -51,18 +49,18 @@ Map<WeeklyChartRange, List<ChartPoint>> _bucketChartData(
     );
   }
 
-  // Real monthly buckets across the active semester
-  final (semStart, semEnd) = semesterRangeFromTerms();
-  final semester = <ChartPoint>[];
-  for (var m = semStart.month; m <= semEnd.month; m++) {
-    final monthSessions = days
-        .where((d) => d.date.year == semStart.year && d.date.month == m)
-        .fold<int>(0, (a, d) => a + d.sessionCount);
-    final monthLabel = DateFormat('MMM').format(DateTime(semStart.year, m, 1));
-    semester.add(
-      ChartPoint(label: monthLabel, value: monthSessions.toDouble()),
-    );
-  }
+  // Monthly buckets across the open semester (they may cross 1 January).
+  final semStart = stats.semesterStart;
+  final semester = <ChartPoint>[
+    if (semStart != null)
+      for (final (i, n) in stats.semesterMonthlySessions.indexed)
+        ChartPoint(
+          label: DateFormat(
+            'MMM',
+          ).format(DateTime(semStart.year, semStart.month + i, 1)),
+          value: n.toDouble(),
+        ),
+  ];
 
   return {
     WeeklyChartRange.week: week

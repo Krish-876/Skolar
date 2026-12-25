@@ -13,7 +13,14 @@ from typing import Any, cast
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.services.activity_facts import build_activity_facts, fetch_activity_rows
 from nova.services.local_date import student_today
-from nova.services.study_planner_service import CAPACITY_KEY, _capacity, _task_minutes, _uuid, knowledge_levels
+from nova.services.study_planner_service import (
+    CAPACITY_KEY,
+    _capacity,
+    _task_minutes,
+    _uuid,
+    knowledge_levels,
+    semester_key,
+)
 from supabase import Client
 
 logger = logging.getLogger(__name__)
@@ -45,20 +52,83 @@ def _fetch_own_profile(supabase: Client, user_id: str) -> dict:
         return {}
 
 
-def _fetch_user_subjects(supabase: Client, user_id: str) -> list[dict]:
-    """Full user_subjects rows, with subject/custom_subject name resolved
-    via embedded FK select - name is what Nova actually needs, the raw
-    subject_id/custom_subject_id are opaque to it."""
+_SEMESTER_SELECT = "user_id, label, year_of_study, semester, starts_on, ends_on, credits, closed_at, summary"
+
+
+def _fetch_semesters(supabase: Client, user_id: str) -> list[dict]:
+    """The student's student_semesters rows. Raises on failure, like the subjects read: without
+    them Nova cannot tell which subjects are current."""
+    rows = cast(
+        list[dict[str, Any]],
+        supabase.table("student_semesters").select(_SEMESTER_SELECT).eq("user_id", user_id).execute().data or [],
+    )
+    # The backend reads with the service role, so check ownership again here.
+    return [r for r in rows if _same_user(r.get("user_id"), user_id)]
+
+
+def _semester_name(row: dict) -> str:
+    return f"{row.get('year_of_study')}-{row.get('semester')}"
+
+
+def semester_facts(rows: list[dict], today: date) -> tuple[dict | None, list[dict]]:
+    """(the open semester, past semesters newest first) for the snapshot.
+
+    The open semester (closed_at null) is the only "current" one: label, name ("3-1"), year, semester,
+    dates, credits, on_break (before starts_on) and ended (after ends_on, not closed yet). Past
+    semesters carry only their label, name and the summary saved when they were closed."""
+    open_rows = [r for r in rows if r.get("closed_at") is None]
+    current: dict | None = None
+    if len(open_rows) == 1:
+        r = open_rows[0]
+        starts, ends = _parse_day(r.get("starts_on")), _parse_day(r.get("ends_on"))
+        current = {
+            "label": r.get("label"),
+            "name": _semester_name(r),
+            "year_of_study": r.get("year_of_study"),
+            "semester": r.get("semester"),
+            "starts_on": starts.isoformat() if starts else None,
+            "ends_on": ends.isoformat() if ends else None,
+            "credits": r.get("credits"),
+            "on_break": starts is not None and today < starts,
+            "ended": ends is not None and today > ends,
+        }
+    past = sorted(
+        (r for r in rows if r.get("closed_at") is not None),
+        key=lambda r: semester_key(r.get("label")) or (0, 0),
+        reverse=True,
+    )
+    return current, [{"label": r.get("label"), "name": _semester_name(r), "summary": r.get("summary") or {}} for r in past]
+
+
+def _fetch_user_subjects(supabase: Client, user_id: str, label: str | None) -> list[dict]:
+    """The open semester's user_subjects rows (``label``), with subject/custom_subject name resolved
+    via embedded FK select - name is what Nova actually needs, the raw subject_id/custom_subject_id
+    are opaque to it. Older semesters reach Nova only through their summaries; no open semester
+    means no subjects."""
+    if not label:
+        return []
     return cast(
         list[dict[str, Any]],
         (
             supabase.table("user_subjects")
             .select("*, subjects(name, short_name), custom_subjects(name)")
             .eq("user_id", user_id)
+            .eq("semester", label)
             .execute()
             .data
         ),
     )
+
+
+def _semester_fields(supabase: Client, user_id: str, today: date) -> dict[str, Any]:
+    """semester and past_semesters, plus academic_year / current_semester from the open semester
+    (absent when there is none, so the users columns are used)."""
+    current, past = semester_facts(_fetch_semesters(supabase, user_id), today)
+    fields: dict[str, Any] = {"semester": current, "past_semesters": past}
+    if current is not None:
+        fields["academic_year"] = current["year_of_study"]
+        fields["current_semester"] = current["semester"]
+    return fields
 
 
 def _user_subject_ids(rows: list[dict]) -> list[str]:
@@ -459,7 +529,9 @@ def _fetch_knowledge_levels(supabase: Client, user_id: str) -> dict[str, str]:
 
 def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
     profile = _fetch_own_profile(supabase, user_id)
-    user_subjects = _fetch_user_subjects(supabase, user_id)
+    semester = _semester_fields(supabase, user_id, student_today())
+    label = semester["semester"]["label"] if semester["semester"] else None
+    user_subjects = _fetch_user_subjects(supabase, user_id, label)
     user_subject_ids = _user_subject_ids(user_subjects)
     test_attempt_ids = _test_attempt_ids(supabase, user_id)
 
@@ -481,9 +553,9 @@ def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
     return FactsSnapshot(
         snapshot_taken_at=datetime.now(timezone.utc),
         full_name=profile.get("full_name"),
-        academic_year=profile.get("academic_year"),
+        academic_year=semester.get("academic_year", profile.get("academic_year")),
         branch=profile.get("branch"),
-        current_semester=profile.get("current_semester"),
+        current_semester=semester.get("current_semester", profile.get("current_semester")),
         dual_branch=profile.get("dual_branch"),
         study_capacity=profile.get("study_capacity"),
         user_subjects=user_subjects,
@@ -500,6 +572,8 @@ def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
         topics=topics,
         **_activity_fields(supabase, user_id),
         knowledge_levels=_fetch_knowledge_levels(supabase, user_id),
+        semester=semester["semester"],
+        past_semesters=semester["past_semesters"],
     )
 
 
@@ -516,14 +590,21 @@ def fetch_partial(
         for field in table_to_fields["users"]:
             patch[field] = profile.get(field)
 
-    if any(t in dirty_tables for t in ["user_subjects", "subjects", "custom_subjects"]):
-        patch["user_subjects"] = _fetch_user_subjects(supabase, user_id)
-
-    if "user_subject_exams" in dirty_tables:
-        subject_rows = patch.get("user_subjects") or _fetch_user_subjects(supabase, user_id)
-        patch["user_subject_exams"] = _fetch_exams(
-            supabase, _user_subject_ids(subject_rows)
-        )
+    # Which subjects are current depends on the open semester, so any change to subjects or
+    # semesters reads the semesters again and refreshes subjects and their exam dates together.
+    label: str | None = None
+    subject_tables = {"user_subjects", "subjects", "custom_subjects", "student_semesters", "user_subject_exams"}
+    if dirty_tables & subject_tables:
+        semester = _semester_fields(supabase, user_id, student_today())
+        label = semester["semester"]["label"] if semester["semester"] else None
+        if "student_semesters" in dirty_tables:
+            patch.update(semester)
+        if dirty_tables & (subject_tables - {"user_subject_exams"}):
+            patch["user_subjects"] = _fetch_user_subjects(supabase, user_id, label)
+        subject_rows = patch.get("user_subjects")
+        if subject_rows is None:
+            subject_rows = _fetch_user_subjects(supabase, user_id, label)
+        patch["user_subject_exams"] = _fetch_exams(supabase, _user_subject_ids(subject_rows))
 
     if "nova_capacity_log" in dirty_tables:
         patch["capacity_today"] = _fetch_capacity_today(supabase, user_id)
@@ -563,7 +644,10 @@ def fetch_partial(
     if "student_knowledge" in dirty_tables:
         patch["knowledge_levels"] = _fetch_knowledge_levels(supabase, user_id)
 
-    topic_sources = {"question_results", "staleness_tracker", "user_topic_weights", "topics", "user_subjects", "subjects", "custom_subjects"}
+    topic_sources = {
+        "question_results", "staleness_tracker", "user_topic_weights", "topics",
+        "user_subjects", "subjects", "custom_subjects", "student_semesters",
+    }
     if dirty_tables & topic_sources:
         sources = [
             patch.get("question_results", []),
@@ -571,7 +655,12 @@ def fetch_partial(
             patch.get("user_topic_weights", []),
         ]
         topic_ids = _collect_topic_ids(*sources)
-        subjects = patch.get("user_subjects") or _fetch_user_subjects(supabase, user_id)
+        subjects = patch.get("user_subjects")
+        if subjects is None:
+            if label is None:
+                current, _ = semester_facts(_fetch_semesters(supabase, user_id), student_today())
+                label = current["label"] if current else None
+            subjects = _fetch_user_subjects(supabase, user_id, label)
         topics = _fetch_topics_for_subjects(supabase, subjects)
         if topic_ids:
             more_topics = _fetch_topics(supabase, topic_ids)

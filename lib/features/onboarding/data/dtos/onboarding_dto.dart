@@ -9,6 +9,9 @@ class OnboardingDto {
   final String? dualBranch;
   final int? currentYear;
   final int? currentSemester;
+  final DateTime? semesterStartsOn;
+  final DateTime? semesterEndsOn;
+  final int? semesterCredits;
   final String? studyCapacity;
 
   final String? endgame;
@@ -28,6 +31,9 @@ class OnboardingDto {
     this.dualBranch,
     this.currentYear,
     this.currentSemester,
+    this.semesterStartsOn,
+    this.semesterEndsOn,
+    this.semesterCredits,
     this.studyCapacity,
     this.endgame,
     this.careerInterests = const [],
@@ -47,6 +53,9 @@ class OnboardingDto {
     dualBranch: e.dualBranch,
     currentYear: e.currentYear,
     currentSemester: e.currentSemester,
+    semesterStartsOn: e.semesterStartsOn,
+    semesterEndsOn: e.semesterEndsOn,
+    semesterCredits: e.semesterCredits,
     studyCapacity: e.studyCapacity,
     endgame: e.endgame,
     careerInterests: e.careerInterests,

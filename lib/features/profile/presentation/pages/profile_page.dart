@@ -7,6 +7,8 @@ import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/providers/profile_provider.dart';
 import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_card.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/semester_profile_card.dart';
 import 'package:Skolar/shared/components/framed_avatar.dart';
 import 'package:Skolar/shared/models/user_model.dart';
 import 'package:Skolar/shared/providers/global_providers.dart';
@@ -103,6 +105,7 @@ class ProfilePage extends ConsumerWidget {
           await ref.read(userProvider.notifier).refresh();
           ref.invalidate(profileDetailsProvider);
           ref.invalidate(cgpaCardProvider);
+          ref.invalidate(semestersProvider);
         },
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(
@@ -117,6 +120,10 @@ class ProfilePage extends ConsumerWidget {
 
               // 2. Academic Setup Card
               _ProfileSectionAnim(index: 1, child: _AcademicCard(user: user)),
+              const SizedBox(height: 16),
+
+              // 2a. Semester: the open one, end it, reopen the last one
+              const _ProfileSectionAnim(index: 1, child: SemesterProfileCard()),
               const SizedBox(height: 16),
 
               // 2b. CGPA target
@@ -413,18 +420,8 @@ class _AcademicCard extends StatelessWidget {
               value: user.dualBranch!,
             ),
           ],
-          const SizedBox(height: 12),
-          _InfoRow(
-            icon: Icons.calendar_today_rounded,
-            label: 'Academic Year',
-            value: 'Year ${user.academicYear}',
-          ),
-          const SizedBox(height: 12),
-          _InfoRow(
-            icon: Icons.timeline_rounded,
-            label: 'Current Semester',
-            value: 'Semester ${user.currentSemester ?? 1}',
-          ),
+          // Year and semester come from the open semester (see the Semester
+          // card); the users columns are only kept in step for older readers.
         ],
       ),
     );

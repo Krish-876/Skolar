@@ -15,17 +15,19 @@ student may read, and :func:`build_week_plan` checks ownership again on every ro
 RULES
 -----
 Topics: active, and readable by this student: own student topics; base topics and own-campus
-college topics whose subject is enrolled (see :func:`enrolled_subjects`: the student's newest
-``user_subjects.semester`` that is not later than today's semester, plus any subject with an exam
-today or later). A topic with a ``track`` also needs that track in ``student_tracks``, not paused. Done and skipped topics are left out, and so are topics whose matching exam is before
+college topics whose subject is enrolled (see :func:`enrolled_subjects`: the subjects of the
+student's open ``student_semesters`` row once it has started, plus any subject of an older semester
+with an exam today or later; before the open semester's ``starts_on`` the student is on break and
+no subject of it is planned, while goals, deadlines and track topics continue). A topic with a ``track`` also needs that track in ``student_tracks``, not paused. Done and skipped topics are left out, and so are topics whose matching exam is before
 today, unless the student set a ``target_date``. A prerequisite that is not planned (done,
 skipped, unreadable, not enrolled) counts as met. Prerequisite cycles are broken, never fatal:
 only the links between topics of one cycle are dropped; links from topics outside it stay.
 
 Exam dates: a subject's dates come from all of its enrolled ``user_subjects`` rows (a subject can be
-enrolled this semester and, with an exam still ahead, in an older one). Per ``exam_type`` the
-earliest date from today on counts; when every date of that type has passed, the latest one. The
-newest row gives the task's ``user_subject_id`` and the subject's name.
+enrolled this semester, as a retake, and with an exam still ahead in an older one). Per
+``exam_type`` the earliest date from today on counts; when every date of that type has passed, the
+latest one. The open semester's row (else the newest) gives the task's ``user_subject_id`` and the
+subject's name.
 
 Deadline: ``target_date``; else the day before the matching exam (same subject, same
 ``exam_type``), or today when that day is already past; else the last day of ``target_week``
@@ -217,12 +219,6 @@ def weekday_minutes(value: Any) -> dict[int, int] | None:
     return out
 
 
-def semester_of(day: date) -> str:
-    """The app's semester label for a date (SemesterUtils.currentSemesterLabel): January to May is
-    "YYYY-S2", June to December is "YYYY-S1"."""
-    return f"{day.year}-S{2 if day.month <= 5 else 1}"
-
-
 def semester_key(label: Any) -> tuple[int, int] | None:
     """Chronological sort key of a "YYYY-S1" / "YYYY-S2" label; None when it is not one.
 
@@ -243,20 +239,42 @@ def _has_exam_from(us: Mapping[str, Any], today: date) -> bool:
     return False
 
 
-def enrolled_subjects(user_subjects: Iterable[Mapping[str, Any]], user_id: str, today: date) -> list[Mapping[str, Any]]:
-    """The student's subjects for planning, newest semester first.
+def open_semester(semesters: Iterable[Mapping[str, Any]], user_id: str) -> Mapping[str, Any] | None:
+    """The student's open ``student_semesters`` row (``closed_at`` null): the only source of the
+    current semester. None when there is none, or when the rows are not this student's."""
+    rows = [
+        s for s in semesters
+        if _uuid(s.get("user_id")) in (None, user_id) and s.get("closed_at") is None and isinstance(s.get("label"), str)
+    ]
+    return rows[0] if len(rows) == 1 else None
 
-    The newest ``semester`` label that is not later than the semester of ``today`` (labels that do
-    not parse are ignored), plus any subject, of any semester, with an exam today or later.
-    ``users.current_semester`` and the calendar year are not used: they go stale.
+
+def on_break(semester: Mapping[str, Any] | None, today: date) -> bool:
+    """True before the open semester's ``starts_on``: no college subject of it is planned."""
+    starts = _date(semester.get("starts_on")) if semester else None
+    return starts is not None and today < starts
+
+
+def enrolled_subjects(
+    user_subjects: Iterable[Mapping[str, Any]],
+    user_id: str,
+    today: date,
+    semesters: Iterable[Mapping[str, Any]] = (),
+) -> list[Mapping[str, Any]]:
+    """The student's subjects for planning, current semester first.
+
+    The subjects of the open semester (see :func:`open_semester`), unless the student is on break
+    before it starts; plus any subject of another semester with an exam today or later, newest
+    semester first. No semester is worked out from the date, ``users.current_semester`` or the
+    labels: without an open semester only subjects with an exam ahead are planned.
     """
     own = [us for us in user_subjects if _uuid(us.get("user_id")) in (None, user_id)]
-    limit = semester_key(semester_of(today)) or (today.year, 1)
-    keys = [k for k in (semester_key(us.get("semester")) for us in own) if k is not None and k <= limit]
-    newest = max(keys, default=None)
-    current = [us for us in own if newest is not None and semester_key(us.get("semester")) == newest]
-    taken = {id(us) for us in current}
-    with_exam = [us for us in own if id(us) not in taken and _has_exam_from(us, today)]
+    sem = open_semester(semesters, user_id)
+    label = sem.get("label") if sem else None
+    current = [us for us in own if label is not None and us.get("semester") == label]
+    if on_break(sem, today):
+        current = []
+    with_exam = [us for us in own if us.get("semester") != label and _has_exam_from(us, today)]
     with_exam.sort(key=lambda us: semester_key(us.get("semester")) or (0, 0), reverse=True)
     return current + with_exam
 
@@ -315,7 +333,8 @@ _PROFILE_SELECT = (
     "user_subjects(id, user_id, semester, subject_id, custom_subject_id, "
     "subjects(name, short_name), custom_subjects(name, course_code), "
     "user_subject_exams(exam_type, exam_date)), "
-    "student_goals(id, user_id, title, weekly_minutes, created_at)"
+    "student_goals(id, user_id, title, weekly_minutes, created_at), "
+    "student_semesters(user_id, label, starts_on, ends_on, closed_at)"
 )
 _TOPIC_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, "
@@ -405,7 +424,9 @@ def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
 
     topics: list[dict[str, Any]] = []
     if profile is not None:
-        enrolled = enrolled_subjects(profile.get("user_subjects") or [], uid, today)
+        enrolled = enrolled_subjects(
+            profile.get("user_subjects") or [], uid, today, profile.get("student_semesters") or []
+        )
         subject_ids = sorted({s for s in (_uuid(us.get("subject_id")) for us in enrolled) if s})
         custom_ids = sorted({s for s in (_uuid(us.get("custom_subject_id")) for us in enrolled) if s})
         filt = _topic_filter(uid, _uuid(profile.get("campus_id")), subject_ids, custom_ids)
@@ -656,10 +677,12 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
         if _uuid(tr.get("user_id")) in (None, uid) and isinstance(name, str) and started and not tr.get("paused_at"):
             tracks[name] = started
 
-    enrolled = enrolled_subjects(profile.get("user_subjects") or [], uid, today)
+    enrolled = enrolled_subjects(
+        profile.get("user_subjects") or [], uid, today, profile.get("student_semesters") or []
+    )
     by_subject: dict[tuple[str, str], Mapping[str, Any]] = {}  # the newest row of each subject
     exam_days: dict[tuple[str, str], dict[str, list[date]]] = {}  # every enrolled row's dates
-    for e_us in enrolled:  # newest semester first, so its row wins for a subject listed twice
+    for e_us in enrolled:  # current semester first, so its row wins for a subject listed twice (a retake)
         keys = []
         if _uuid(e_us.get("subject_id")):
             keys.append(("subject", str(_uuid(e_us.get("subject_id")))))
