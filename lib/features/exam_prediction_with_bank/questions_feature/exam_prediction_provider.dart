@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_datasource.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_entity.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_repository_impl.dart';
@@ -48,6 +49,7 @@ final getQuestionsUseCaseProvider = Provider<GetQuestionsUseCase>(
 class StatsNotifier extends AsyncNotifier<QuestionBankStats?> {
   @override
   Future<QuestionBankStats?> build() async {
+    if (!ref.read(pyqAvailableProvider)) return null; // nothing to ask
     final college = ref.read(userProvider).college;
     final result = await ref
         .read(getStatsUseCaseProvider)
@@ -56,6 +58,7 @@ class StatsNotifier extends AsyncNotifier<QuestionBankStats?> {
   }
 
   Future<void> refresh() async {
+    if (!ref.read(pyqAvailableProvider)) return;
     state = const AsyncLoading();
     final college = ref.read(userProvider).college;
     final result = await ref
@@ -77,8 +80,13 @@ final statsProvider = AsyncNotifierProvider<StatsNotifier, QuestionBankStats?>(
 // ---------------------------------------------------------------------------
 
 class GenerateQuestionNotifier extends AsyncNotifier<GeneratedQuestion?> {
+  Future<void> Function()? _last;
+
   @override
   Future<GeneratedQuestion?> build() async => null;
+
+  /// Repeats the last request (after a failure).
+  Future<void> retry() async => _last?.call();
 
   Future<void> generate({
     required String subject,
@@ -86,6 +94,8 @@ class GenerateQuestionNotifier extends AsyncNotifier<GeneratedQuestion?> {
     int? yearFrom,
     int? yearTo,
   }) async {
+    _last = () =>
+        generate(subject: subject, k: k, yearFrom: yearFrom, yearTo: yearTo);
     state = const AsyncLoading();
     final college = ref.read(userProvider).college;
     final result = await ref
@@ -118,8 +128,13 @@ final generateQuestionProvider =
 // ---------------------------------------------------------------------------
 
 class UploadPyqNotifier extends AsyncNotifier<UploadResult?> {
+  Future<void> Function()? _last;
+
   @override
   Future<UploadResult?> build() async => null;
+
+  /// Repeats the last upload (after a failure).
+  Future<void> retry() async => _last?.call();
 
   Future<void> upload({
     required String filePath,
@@ -130,6 +145,15 @@ class UploadPyqNotifier extends AsyncNotifier<UploadResult?> {
     String? campusId,
     String? docType,
   }) async {
+    _last = () => upload(
+      filePath: filePath,
+      subject: subject,
+      paperYear: paperYear,
+      examType: examType,
+      subjectId: subjectId,
+      campusId: campusId,
+      docType: docType,
+    );
     state = const AsyncLoading();
     final user = ref.read(userProvider);
     final college = user.college;
@@ -163,13 +187,23 @@ final uploadPyqProvider =
 // ---------------------------------------------------------------------------
 
 class QuestionsNotifier extends AsyncNotifier<QuestionsResponse?> {
+  Future<void> Function()? _last;
+
   @override
   Future<QuestionsResponse?> build() async {
+    if (!ref.read(pyqAvailableProvider)) return null; // nothing to ask
     final college = ref.read(userProvider).college;
     final result = await ref
         .read(getQuestionsUseCaseProvider)
         .call(college: college);
     return result.fold((_) => null, (q) => q);
+  }
+
+  /// Repeats the last filter (after a failure), or loads everything.
+  Future<void> retry() async {
+    final last = _last;
+    if (last != null) return last();
+    return filter();
   }
 
   Future<void> filter({
@@ -178,6 +212,13 @@ class QuestionsNotifier extends AsyncNotifier<QuestionsResponse?> {
     String? examType,
     String? questionType,
   }) async {
+    if (!ref.read(pyqAvailableProvider)) return;
+    _last = () => filter(
+      subject: subject,
+      paperYear: paperYear,
+      examType: examType,
+      questionType: questionType,
+    );
     state = const AsyncLoading();
     final college = ref.read(userProvider).college;
     final result = await ref

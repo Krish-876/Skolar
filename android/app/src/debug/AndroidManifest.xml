@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug and profile builds only: lets the app reach the local Nova and
+         PYQ servers over http. Release builds keep the default (https only). -->
+    <application android:usesCleartextTraffic="true" />
 </manifest>

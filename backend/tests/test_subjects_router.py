@@ -29,7 +29,10 @@ USER_ID = "user-1"
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    # `with TestClient` runs the startup check, which needs these to exist (dummy values).
+    for name in ("SUPABASE_URL", "SUPABASE_KEY", "GROQ_API_KEY"):
+        monkeypatch.setenv(name, "dummy")
     nova_app.app.dependency_overrides[get_supabase_and_groq] = lambda: (MagicMock(), MagicMock(), None)
     nova_app.app.dependency_overrides[get_current_user_id] = lambda: USER_ID
     with TestClient(nova_app.app) as c:

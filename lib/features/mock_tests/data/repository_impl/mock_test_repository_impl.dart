@@ -1,4 +1,5 @@
 import 'package:dartz/dartz.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/core/errors/failures.dart';
 import 'package:Skolar/features/mock_tests/data/datasources/mock_test_datasource.dart';
 import 'package:Skolar/features/mock_tests/domain/entities/mock_test_entity.dart';
@@ -42,7 +43,7 @@ class MockTestRepositoryImpl implements MockTestRepository {
             .toList(),
       );
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 
@@ -79,7 +80,7 @@ class MockTestRepositoryImpl implements MockTestRepository {
             .toList(),
       );
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 
@@ -104,7 +105,7 @@ class MockTestRepositoryImpl implements MockTestRepository {
             .toList(),
       );
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 }

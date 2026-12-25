@@ -1,4 +1,5 @@
 import 'package:dartz/dartz.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_datasource.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_entity.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_repository.dart';
@@ -26,7 +27,7 @@ class ExamPredictionRepositoryImpl implements ExamPredictionRepository {
       );
       return Right(dto.toDomain());
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 
@@ -54,7 +55,7 @@ class ExamPredictionRepositoryImpl implements ExamPredictionRepository {
       );
       return Right(dto.toDomain());
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 
@@ -66,7 +67,7 @@ class ExamPredictionRepositoryImpl implements ExamPredictionRepository {
       final dto = await _dataSource.getStats(college: college);
       return Right(dto.toDomain());
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 
@@ -88,7 +89,7 @@ class ExamPredictionRepositoryImpl implements ExamPredictionRepository {
       );
       return Right(dto.toDomain());
     } catch (e) {
-      return Left(ServerFailure(e.toString()));
+      return Left(ServerFailure(pyqErrorMessage(e)));
     }
   }
 }

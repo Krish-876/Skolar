@@ -46,7 +46,7 @@ def get_shadow_clients() -> dict[str, object | None]:
             from cerebras.cloud.sdk import Cerebras
             cerebras = Cerebras(api_key=cerebras_key)
         except (ImportError, Exception) as e:
-            logger.warning(f"Could not initialize Cerebras shadow client: {e}")
+            logger.warning("Could not initialize Cerebras shadow client (%s).", type(e).__name__)
             cerebras = None
 
     openrouter = None
@@ -58,7 +58,7 @@ def get_shadow_clients() -> dict[str, object | None]:
                 api_key=openrouter_key, base_url="https://openrouter.ai/api/v1"
             )
         except (ImportError, Exception) as e:
-            logger.warning(f"Could not initialize OpenRouter shadow client: {e}")
+            logger.warning("Could not initialize OpenRouter shadow client (%s).", type(e).__name__)
             openrouter = None
 
     return {"cerebras": cerebras, "openrouter": openrouter}

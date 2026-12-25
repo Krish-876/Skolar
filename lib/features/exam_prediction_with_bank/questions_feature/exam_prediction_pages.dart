@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:Skolar/core/network/pyq_service.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_provider.dart';
 import 'package:Skolar/features/exam_prediction_with_bank/questions_feature/exam_prediction_widgets.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
@@ -21,6 +22,7 @@ class _ExamPredictionPageState extends ConsumerState<ExamPredictionPage>
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !ref.read(pyqAvailableProvider)) return;
       ref.read(statsProvider.notifier).refresh();
       ref.read(questionsProvider.notifier).filter();
     });
@@ -34,6 +36,15 @@ class _ExamPredictionPageState extends ConsumerState<ExamPredictionPage>
 
   @override
   Widget build(BuildContext context) {
+    if (!ref.watch(pyqAvailableProvider)) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Exam Prediction'),
+          backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+        ),
+        body: const PyqNotAvailableView(),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('Exam Prediction'),
@@ -97,7 +108,10 @@ class _GenerateTabState extends ConsumerState<_GenerateTab> {
       children: [
         statsAsync.when(
           loading: () => const StatsLoadingCard(),
-          error: (e, _) => ErrorCard(message: e.toString()),
+          error: (e, _) => ErrorCard(
+            message: pyqErrorMessage(e),
+            onRetry: () => ref.read(statsProvider.notifier).refresh(),
+          ),
           data: (stats) =>
               stats != null ? StatsCard(stats: stats) : const SizedBox.shrink(),
         ),
@@ -179,7 +193,10 @@ class _GenerateTabState extends ConsumerState<_GenerateTab> {
         const SizedBox(height: 24),
         generateAsync.when(
           loading: () => const GeneratingCard(),
-          error: (e, _) => ErrorCard(message: e.toString()),
+          error: (e, _) => ErrorCard(
+            message: pyqErrorMessage(e),
+            onRetry: () => ref.read(generateQuestionProvider.notifier).retry(),
+          ),
           data: (q) => q != null
               ? GeneratedQuestionCard(question: q)
               : const SizedBox.shrink(),
@@ -300,7 +317,10 @@ class _UploadTabState extends ConsumerState<_UploadTab> {
         const SizedBox(height: 24),
         uploadAsync.when(
           loading: () => const UploadingCard(),
-          error: (e, _) => ErrorCard(message: e.toString()),
+          error: (e, _) => ErrorCard(
+            message: pyqErrorMessage(e),
+            onRetry: () => ref.read(uploadPyqProvider.notifier).retry(),
+          ),
           data: (result) => result != null
               ? UploadResultCard(result: result)
               : const SizedBox.shrink(),
@@ -404,7 +424,12 @@ class _QuestionBankTabState extends ConsumerState<_QuestionBankTab> {
         Expanded(
           child: questionsAsync.when(
             loading: () => const FullPageLoader(),
-            error: (e, _) => Center(child: ErrorCard(message: e.toString())),
+            error: (e, _) => Center(
+              child: ErrorCard(
+                message: pyqErrorMessage(e),
+                onRetry: () => ref.read(questionsProvider.notifier).retry(),
+              ),
+            ),
             data: (response) {
               if (response == null || response.questions.isEmpty) {
                 return const Center(child: Text('No questions found.'));

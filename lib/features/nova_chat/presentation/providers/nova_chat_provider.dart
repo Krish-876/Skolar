@@ -29,6 +29,10 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
   /// before it is dropped instead of bringing deleted messages back.
   int _chatEpoch = 0;
 
+  /// Error replies that offer "Try again", by message id: the question to
+  /// send again, or null to make the study plan again.
+  final Map<String, String?> _retries = {};
+
   NovaChatNotifier(this._repository, {String? Function()? currentUserId})
     : _currentUserId =
           currentUserId ??
@@ -233,6 +237,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       state = state.copyWith(
         messages: [...state.messages, assistantMessage],
         isThinking: false,
+        isBackendOnline: true,
         mascotState: MascotState.idle,
         suggestions: assistantMessage.suggestions.isNotEmpty
             ? assistantMessage.suggestions
@@ -249,20 +254,22 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
         _setSignedOut();
         return;
       }
+      final canRetry = e is! NovaLimitReachedException;
       final errorAssistantMsg = ChatMessageEntity(
         id: _uuid.v4(),
         role: MessageRole.assistant,
-        content: e is NovaLimitReachedException
-            ? NovaLimitReachedException.message
-            : "**Could not complete request**\n\n${e.toString().replaceAll('Exception: ', '')}",
+        content: novaFailureText(e, plan: false),
         timestamp: DateTime.now(),
         status: MessageStatus.error,
         errorMessage: e.toString(),
+        canRetry: canRetry,
       );
+      if (canRetry) _retries[errorAssistantMsg.id] = trimmed;
 
       state = state.copyWith(
         messages: [...state.messages, errorAssistantMsg],
         isThinking: false,
+        isBackendOnline: e is NovaUnavailableException ? false : null,
         mascotState: MascotState.lookingAway,
         errorMessage: e.toString(),
       );
@@ -314,6 +321,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       state = state.copyWith(
         messages: [...state.messages, assistantMsg],
         isThinking: false,
+        isBackendOnline: true,
         latestStudyPlan: plan,
         mascotState: MascotState.idle,
         suggestions: const [
@@ -332,14 +340,17 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       final errorMsg = ChatMessageEntity(
         id: _uuid.v4(),
         role: MessageRole.assistant,
-        content: "**Failed to generate study plan**\n\n$e",
+        content: novaFailureText(e, plan: true),
         timestamp: DateTime.now(),
         status: MessageStatus.error,
+        canRetry: true,
       );
+      _retries[errorMsg.id] = directPrompt;
 
       state = state.copyWith(
         messages: [...state.messages, errorMsg],
         isThinking: false,
+        isBackendOnline: e is NovaUnavailableException ? false : null,
         mascotState: MascotState.lookingAway,
       );
     }
@@ -392,6 +403,32 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     );
   }
 
+  /// "Try again" on an error reply: removes it (and the question it answered,
+  /// which is sent again) and repeats the request.
+  Future<void> retry(String messageId) async {
+    if (state.isThinking || state.isClearing) return;
+    if (!_retries.containsKey(messageId)) return;
+    // Signed out: keep the question and its error on screen.
+    if (_signedInUserIdOrSetState() == null) return;
+    final prompt = _retries.remove(messageId);
+    final messages = [...state.messages];
+    final i = messages.indexWhere((m) => m.id == messageId);
+    if (i < 0) return;
+    messages.removeAt(i);
+    if (prompt != null &&
+        i > 0 &&
+        messages[i - 1].isUser &&
+        messages[i - 1].content == prompt) {
+      messages.removeAt(i - 1);
+    }
+    state = state.copyWith(messages: messages);
+    if (prompt != null) {
+      await sendMessage(prompt);
+    } else {
+      await generateStudyPlan();
+    }
+  }
+
   /// Deletes the saved chat on the server, then clears the screen. Returns
   /// false, and leaves the screen as it was, when the delete fails.
   Future<bool> clearChat() async {
@@ -415,6 +452,7 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     }
     if (!mounted) return true;
     _chatEpoch++;
+    _retries.clear();
     state = state.copyWith(
       messages: [],
       proposalTurnStatus: const {},
@@ -427,4 +465,15 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     _fetchInitialSuggestions(); // cached on the server for 6 hours
     return true;
   }
+}
+
+/// What the chat says when a request fails: plain words, no server details.
+String novaFailureText(Object error, {required bool plan}) {
+  if (error is NovaUnavailableException) return error.message;
+  if (error is NovaLimitReachedException) {
+    return NovaLimitReachedException.message;
+  }
+  return plan
+      ? "Nova couldn't make your study plan this time. Please try again."
+      : "Nova couldn't answer that this time. Please try again.";
 }
