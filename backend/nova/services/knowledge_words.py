@@ -2,11 +2,13 @@
 
 The database and FactsSnapshot keep the stored values (not_started / learning / comfortable).
 Only the copy that is serialised into a prompt is converted, so Nova never sees, and never
-repeats, a raw value such as "not_started".
+repeats, a raw value such as "not_started". Once the student has tried the level check, the levels
+they stated for programming and DSA are left out of that copy: the check decides for those.
 """
 
 from typing import Any
 
+from nova.services.level_check import CHECK_TRACKS
 from shared.privacy import sanitize_for_external
 
 LEVEL_WORDS = {
@@ -57,7 +59,17 @@ def levels_in_plain_words(snapshot: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(levels, dict):
         return snapshot
     out = dict(snapshot)
+    checked = _level_check_tried(snapshot)
     out["knowledge_levels"] = {
-        track: LEVEL_WORDS[lvl] for track, lvl in levels.items() if lvl in LEVEL_WORDS and _safe_track_name(track)
+        track: LEVEL_WORDS[lvl] for track, lvl in levels.items()
+        if lvl in LEVEL_WORDS and _safe_track_name(track) and not (checked and track in CHECK_TRACKS)
     }
     return out
+
+
+def _level_check_tried(snapshot: dict[str, Any]) -> bool:
+    """Any level-check part answered: then the check decides for programming and DSA, and the level
+    the student stated for those tracks is left out of what Nova sees."""
+    check = snapshot.get("level_check")
+    parts = check.get("parts") if isinstance(check, dict) else None
+    return isinstance(parts, dict) and any(status != "untried" for status in parts.values())

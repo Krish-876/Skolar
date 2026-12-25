@@ -3,7 +3,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-ProposalKind = Literal["standing_flag", "situation_flag", "nova_history", "career_unit", "knowledge_level"]
+ProposalKind = Literal[
+    "standing_flag", "situation_flag", "nova_history", "career_unit", "knowledge_level", "coding_language"
+]
+_NO_TEXT_KINDS = ("knowledge_level", "coding_language")
 
 
 class RawProposedFact(BaseModel):
@@ -15,7 +18,10 @@ class RawProposedFact(BaseModel):
     kind: ProposalKind
     text: str = Field(
         default="",
-        description="instruction_text / flag_text / content / career unit name. Required for every kind but knowledge_level.",
+        description=(
+            "instruction_text / flag_text / content / career unit name. Required for every kind but "
+            "knowledge_level and coding_language."
+        ),
     )
     description: str | None = Field(
         default=None, description="career_unit only - short description of the interest."
@@ -32,15 +38,22 @@ class RawProposedFact(BaseModel):
     level: str | None = Field(
         default=None, description="knowledge_level only - plain words: never learnt | still learning | comfortable."
     )
+    language: str | None = Field(
+        default=None,
+        description="coding_language only - the language as the student named it, e.g. 'Java'. Never trusted alone.",
+    )
     student_words: str | None = Field(
         default=None,
-        description="knowledge_level only - the student's own words in this message that state the level.",
+        description=(
+            "knowledge_level and coding_language - the student's own words in this message that state the "
+            "level or name the language."
+        ),
     )
 
     @model_validator(mode="after")
     def _text_required_except_knowledge_level(self) -> "RawProposedFact":
         # Same rule as before knowledge_level existed: other kinds must carry a text field.
-        if self.kind != "knowledge_level" and "text" not in self.model_fields_set:
+        if self.kind not in _NO_TEXT_KINDS and "text" not in self.model_fields_set:
             raise ValueError("text is required")
         return self
 
@@ -66,7 +79,7 @@ class ProposalResolution(BaseModel):
     superseded: bool = Field(
         default=False,
         description=(
-            "knowledge_level only: a newer level was saved after this proposal was made, so it "
-            "was kept and this proposal was resolved as rejected."
+            "knowledge_level and coding_language only: a newer level or language was saved after this "
+            "proposal was made, so it was kept and this proposal was resolved as rejected."
         ),
     )

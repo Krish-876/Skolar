@@ -13,7 +13,11 @@ RULES
 1. Work left.  The required topics are the must-have topics of the chosen areas that are not done
    or skipped, plus every prerequisite of them (in any area, optional or not) that is not done or
    skipped.  Each topic's minutes left are :func:`placement_planner.remaining_minutes` at its
-   area's pace.  Revision is not included (a ``revision_not_included`` note says so).
+   area's pace.  Revision is not included (a ``revision_not_included`` note says so).  A topic the
+   level check made known, or one not for the student's coding language (``TrackTopic.standing``),
+   is left out like a done one (a ``level_check_left_out`` note counts them).  A likely known topic
+   arrives already sized as its one confirming problem (``confirm_problem``; see
+   placement_forecast_service), so nothing here treats it specially.
 2. Pace.  The overall pace is :func:`placement_planner.estimate_pace` over every track topic.  An
    area's pace is its own timed evidence shrunk towards the OVERALL pace by
    ``area_prior_minutes``, so an area with little evidence falls back to the overall pace.
@@ -52,8 +56,8 @@ RULES
    (:data:`CORE_AREAS`) plus every other area that has topics, and ``missing_core_areas`` lists
    the core areas with no must-have topic.  With areas requested, only those are judged and
    ``missing_core_areas`` lists the requested ones with no must-have topic.
-9. Problem results (alone, with help, could not) are accepted and validated now, counted per area
-   and in the evidence, but do not move any date yet: nothing is stored to calibrate them against.
+9. Problem results (alone, with help, could not) are stored (student_problem_results), counted per
+   area and in the evidence, but do not move any date yet: there is nothing to calibrate them against.
 """
 
 from __future__ import annotations
@@ -82,6 +86,7 @@ GATE_SEMESTER: dict[str, int] = {"internship": 3, "placement": 4}  # year of stu
 LEVELS = ("none", "little", "some", "good")
 CORE_AREAS: tuple[str, ...] = ("dsa", "os", "dbms", "cn", "oop", "aptitude")
 SKIPPED = "skipped"
+LEFT_OUT_STANDINGS = ("known", "not_for_language")  # rule 1: left out like done topics
 
 
 # --------------------------------------------------------------------------- #
@@ -124,6 +129,8 @@ class TrackTopic:
     topic: Topic
     area: str
     must_have: bool = True
+    standing: str | None = None  # level check: "known" | "not_for_language" (left out) | "likely_known"
+    confirm_problem: str | None = None  # likely_known: the one problem that confirms it (topic sized to it)
 
 
 @dataclass(frozen=True)
@@ -373,7 +380,7 @@ def required_topics(inp: ForecastInput, cfg: ForecastConfig = DEFAULT_FORECAST_C
     by_id = {t.topic.id: t for t in inp.topics}
 
     def open_(t: TrackTopic) -> bool:
-        return t.topic.status not in (done, SKIPPED)
+        return t.topic.status not in (done, SKIPPED) and t.standing not in LEFT_OUT_STANDINGS
 
     chosen = set(inp.areas) if inp.areas is not None else None
     todo = [t.topic.id for t in inp.topics if t.must_have and (chosen is None or t.area in chosen) and open_(t)]
@@ -541,6 +548,12 @@ def forecast(inp: ForecastInput, config: ForecastConfig | None = None) -> Foreca
     ]
     if skipped:
         notes.append({"code": "skipped_must_have_left_out", "topics": len(skipped)})
+    checked = [
+        t.topic.id for t in inp.topics
+        if t.must_have and t.standing in LEFT_OUT_STANDINGS and (inp.areas is None or t.area in inp.areas)
+    ]
+    if checked:
+        notes.append({"code": "level_check_left_out", "topics": len(checked)})
     if not any(t.must_have and (inp.areas is None or t.area in inp.areas) for t in inp.topics):
         notes.append({"code": "no_must_have_topics", "areas": judged})
 

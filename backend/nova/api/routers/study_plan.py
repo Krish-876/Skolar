@@ -79,6 +79,15 @@ class WeekPlanResponse(BaseModel):
             "Empty when no interview-stage topic is involved."
         ),
     )
+    level_check: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Only for a student with a saved coding language or a level-check result: language, "
+            "known_left_out and not_for_language_left_out (topic ids not planned), confirming (likely known "
+            "topics planned as one problem: id, problem_id, problem) and stated_level_not_used (tracks whose "
+            "self-stated level the level check replaces)."
+        ),
+    )
     saved: bool
     dry_run: bool
     why_log_id: str | None = None

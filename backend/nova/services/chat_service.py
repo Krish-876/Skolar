@@ -12,7 +12,9 @@ from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
 from nova.schemas.api import ChatResponse
 from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
-from nova.services.knowledge_tracks import names_for_prompt
+from nova.services.coding_language_words import language_needs_question
+from nova.services.knowledge_tracks import names_for_prompt, track_name
+from nova.services.level_check import CHECK_TRACKS
 from nova.services.knowledge_words import levels_in_plain_words
 from shared import request_timing
 from shared.privacy import sanitize_for_external
@@ -212,10 +214,38 @@ Entry:
 }
 Leave out "text". Keep helping at the level they gave you in the same reply, and
 offer to remember it ("Want me to remember that?") - never say it is saved.
+Never propose it for __CHECKED__: there, a claim like "I know DSA" is not taken on
+trust. Offer the level check in the app (a few problems solved alone) instead.
+
+The language the student codes in (kind "coding_language"):
+Propose this ONLY when the student says, in their latest message, which language
+they know or want to code in ("I know Java", "I want to do DSA in Python").
+Never infer it from code they paste, a question, or their year or branch.
+Entry:
+{
+  "kind": "coding_language",
+  "language": "the language as they named it",
+  "student_words": "the student's own words from their latest message that name it, copied exactly"
+}
+Leave out "text". Ask whether to remember it ("Want me to remember that you code in
+Java?") - never say it is saved.
+A language they reject ("not C++", "I don't know Java", "instead of C++") is not
+their language. If two languages remain, or they only name C, propose nothing and
+ask which of C++, Java, Python or another language they want to use.
 """
 
+# Added after the facts, only on a turn where code finds two languages, or only plain C, in the
+# student's own words (coding_language_words.language_needs_question).
+LANGUAGE_QUESTION_NOTE = (
+    "Note for this reply: the student's latest message leaves more than one coding language, or "
+    "only C. Do not propose a coding_language. Ask which one they want to use: C++, Java, Python "
+    "or another language. Do not recommend one."
+)
 
-STRUCTURED_FORMAT_INSTRUCTIONS = STRUCTURED_FORMAT_INSTRUCTIONS.replace("__AREAS__", names_for_prompt())
+
+STRUCTURED_FORMAT_INSTRUCTIONS = STRUCTURED_FORMAT_INSTRUCTIONS.replace(
+    "__AREAS__", names_for_prompt(exclude=CHECK_TRACKS)
+).replace("__CHECKED__", " or ".join(track_name(t) or t for t in CHECK_TRACKS))
 
 
 def _estimate_tokens(messages: list[dict]) -> int:
@@ -462,6 +492,8 @@ def ask_nova(
         ],
         {"role": "user", "content": sanitize_for_external(question)},
     ]
+    if language_needs_question(question):
+        messages.insert(-1, {"role": "system", "content": LANGUAGE_QUESTION_NOTE})
 
     _shadow_eval_cerebras(cerebras, messages)
 

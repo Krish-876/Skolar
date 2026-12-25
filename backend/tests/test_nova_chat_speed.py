@@ -448,6 +448,8 @@ def test_parallel_snapshot_reads_the_same_queries(monkeypatch):
         "user_topic_weights", "topics", "topics", "user_subject_exams", "nova_capacity_log", "standing_flags",
         "situation_flags", "nova_history", "career_units", "study_plans", "nova_config", "tasks", "activity_log",
         "tasks", "student_knowledge",
+        # The level check: the student's language and results; nothing more without either.
+        "student_coding_language", "student_problem_results",
     ])
 
 

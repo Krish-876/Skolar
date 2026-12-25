@@ -117,6 +117,7 @@ def track_short_name(track: object) -> str | None:
     return SHORT_NAMES.get(track) if isinstance(track, str) else None
 
 
-def names_for_prompt() -> str:
-    """'Data Structures and Algorithms, Operating Systems, ...' for the model's instructions."""
-    return ", ".join(TRACKS.values())
+def names_for_prompt(exclude: tuple[str, ...] = ()) -> str:
+    """'Data Structures and Algorithms, Operating Systems, ...' for the model's instructions, without
+    the tracks in ``exclude``."""
+    return ", ".join(name for track, name in TRACKS.items() if track not in exclude)
