@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass, field
 from typing import cast
 
-from groq import Groq
+from groq import Groq, Timeout
 from groq.types.chat import ChatCompletionMessageParam
 
 from nova.prompts.nova_advisor_prompt import ADVISOR_PROMPT_ADDENDUM
@@ -14,6 +14,7 @@ from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
 from nova.services.knowledge_tracks import names_for_prompt
 from nova.services.knowledge_words import levels_in_plain_words
+from shared import request_timing
 from shared.privacy import sanitize_for_external
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,12 @@ CEREBRAS_CONTEXT_CAP = 8192
 GROQ_TPM_CAP = 8000
 MAX_INPUT_CHARS = GROQ_TPM_CAP * 4
 HISTORY_TOKEN_BUDGET = 2000  # caps the chat history sent to the model and kept in memory
+
+# Chat-path model calls: one attempt per key, no SDK retry. The Groq SDK otherwise retries a 429
+# twice, sleeping for the server's retry-after (up to 60 s) each time, before the backup key is
+# even tried. The read timeout leaves room for a long quiz or plan reply.
+CHAT_MAX_RETRIES = 0
+CHAT_TIMEOUT = Timeout(30.0, connect=5.0)
 
 
 # Starter prompts that suit any student, used when the model can't make personal ones.
@@ -42,6 +49,59 @@ NOVA_LIMIT_MESSAGE = (
 def is_rate_limit_error(exc: BaseException) -> bool:
     """True for Groq's 429 (per-minute or daily limit reached)."""
     return type(exc).__name__ == "RateLimitError" or getattr(exc, "status_code", None) == 429
+
+
+def _chat_client(client: Groq) -> Groq:
+    """``client`` with no SDK retries and the chat timeout. Shares its connection pool. Test
+    doubles that are not a Groq client are returned as they are."""
+    if isinstance(client, Groq):
+        return client.with_options(max_retries=CHAT_MAX_RETRIES, timeout=CHAT_TIMEOUT)
+    return client
+
+
+def _retry_after_seconds(exc: BaseException) -> str | None:
+    """The retry-after Groq asked for on a 429, as a plain number, else None."""
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is None:
+        return None
+    try:
+        return f"{float(headers.get('retry-after')):g}"
+    except (TypeError, ValueError):
+        return None
+
+
+def _record_model_failure(name: str, exc: BaseException) -> None:
+    """Timing events for a failed model call: the kind of failure only, never its text."""
+    if is_rate_limit_error(exc):
+        request_timing.event(f"{name}_rate_limited")
+        retry_after = _retry_after_seconds(exc)
+        if retry_after is not None:
+            request_timing.event(f"{name}_retry_after_{retry_after}s")
+    elif type(exc).__name__ == "APITimeoutError":
+        request_timing.event(f"{name}_timeout")
+    else:
+        request_timing.event(f"{name}_error_{type(exc).__name__}")
+
+
+def _complete_json(attempts: list[tuple[str, Groq]], model: str, messages: list[dict], temperature: float) -> str:
+    """The reply text from the first client in ``attempts`` (name, client) that answers. A failure
+    moves on to the next client at once; the last client's failure is raised."""
+    for i, (name, client) in enumerate(attempts):
+        try:
+            with request_timing.step(f"model_{name}"):
+                resp = _chat_client(client).chat.completions.create(
+                    model=model,
+                    messages=cast(list[ChatCompletionMessageParam], messages),
+                    temperature=temperature,
+                    response_format={"type": "json_object"},
+                )
+            return resp.choices[0].message.content or ""
+        except Exception as e:
+            _record_model_failure(name, e)
+            if i == len(attempts) - 1:
+                raise
+            request_timing.event(f"fallback_{attempts[i + 1][0]}")
+    raise RuntimeError("no model client to call")
 
 
 def advisor_prompt_enabled() -> bool:
@@ -331,12 +391,13 @@ def generate_model_suggestions(
     ]
 
     try:
-        resp = groq.chat.completions.create(
-            model=model,
-            messages=cast(list[ChatCompletionMessageParam], messages),
-            temperature=0.5,
-            response_format={"type": "json_object"},
-        )
+        with request_timing.step("model_primary"):
+            resp = _chat_client(groq).chat.completions.create(
+                model=model,
+                messages=cast(list[ChatCompletionMessageParam], messages),
+                temperature=0.5,
+                response_format={"type": "json_object"},
+            )
         content = resp.choices[0].message.content or "{}"
         parsed = json.loads(content)
         suggestions = parsed.get("suggestions", [])
@@ -344,20 +405,24 @@ def generate_model_suggestions(
             return [str(s) for s in suggestions[:4]]
     except Exception as e:
         logger.warning("Failed to generate initial suggestions from model (%s).", type(e).__name__)
+        _record_model_failure("primary", e)
         if groq_backup:
+            request_timing.event("fallback_backup")
             try:
-                resp = groq_backup.chat.completions.create(
-                    model=model,
-                    messages=cast(list[ChatCompletionMessageParam], messages),
-                    temperature=0.5,
-                    response_format={"type": "json_object"},
-                )
+                with request_timing.step("model_backup"):
+                    resp = _chat_client(groq_backup).chat.completions.create(
+                        model=model,
+                        messages=cast(list[ChatCompletionMessageParam], messages),
+                        temperature=0.5,
+                        response_format={"type": "json_object"},
+                    )
                 content = resp.choices[0].message.content or "{}"
                 parsed = json.loads(content)
                 suggestions = parsed.get("suggestions", [])
                 if isinstance(suggestions, list) and suggestions:
                     return [str(s) for s in suggestions[:4]]
             except Exception as e_backup:
+                _record_model_failure("backup", e_backup)
                 logger.warning(
                     "Failed to generate initial suggestions from backup model (%s).", type(e_backup).__name__
                 )
@@ -373,7 +438,11 @@ def ask_nova(
     groq_backup: Groq | None = None,
     model: str = GROQ_MODEL,
     cerebras=None,
+    backup_first: bool = False,
 ) -> ParsedChatResponse:
+    """Nova's reply. The primary key is tried first, then the backup key at once if it fails.
+    ``backup_first`` swaps that order (when there is a backup key), for when the primary key is
+    already busy with another call for this student."""
     if len(question) > MAX_INPUT_CHARS:
         raise ValueError(f"question exceeds maximum length of {MAX_INPUT_CHARS} characters")
     for turn in history:
@@ -396,35 +465,18 @@ def ask_nova(
 
     _shadow_eval_cerebras(cerebras, messages)
 
-    raw_content = ""
     if _estimate_tokens(messages) > GROQ_TPM_CAP:
         if groq_backup is None:
             raise RuntimeError("payload exceeds Groq TPM cap and no backup key set")
-        resp = groq_backup.chat.completions.create(
-            model=model,
-            messages=cast(list[ChatCompletionMessageParam], messages),
-            temperature=0.3,
-            response_format={"type": "json_object"},
-        )
-        raw_content = resp.choices[0].message.content or ""
+        request_timing.event("over_tpm_cap_backup_only")
+        attempts = [("backup", groq_backup)]
+    elif groq_backup is None:
+        attempts = [("primary", groq)]
+    elif backup_first:
+        request_timing.event("backup_first")
+        attempts = [("backup", groq_backup), ("primary", groq)]
     else:
-        try:
-            resp = groq.chat.completions.create(
-                model=model,
-                messages=cast(list[ChatCompletionMessageParam], messages),
-                temperature=0.3,
-                response_format={"type": "json_object"},
-            )
-            raw_content = resp.choices[0].message.content or ""
-        except Exception:
-            if groq_backup is None:
-                raise
-            resp = groq_backup.chat.completions.create(
-                model=model,
-                messages=cast(list[ChatCompletionMessageParam], messages),
-                temperature=0.3,
-                response_format={"type": "json_object"},
-            )
-            raw_content = resp.choices[0].message.content or ""
+        attempts = [("primary", groq), ("backup", groq_backup)]
 
+    raw_content = _complete_json(attempts, model, messages, temperature=0.3)
     return _parse_response_to_chat_response(raw_content)

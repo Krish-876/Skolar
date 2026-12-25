@@ -2,15 +2,57 @@ import asyncio
 import logging
 import os
 import threading
+import weakref
 from collections.abc import Callable
 from typing import cast
 
+import httpx
 from dotenv import load_dotenv
 from groq import Groq
 from realtime import PostgresChangesPayload, RealtimePostgresChangesListenEvent
-from supabase import Client, acreate_client, create_client
+from supabase import Client, ClientOptions, acreate_client, create_client
 
 logger = logging.getLogger(__name__)
+
+# Every Supabase call Nova makes goes through one httpx client. HTTP/2 is off: get_facts_snapshot
+# reads from several threads at once, and httpx's HTTP/2 connection is not safe to share across
+# threads (a stress test failed 18 of 1000 fact loads with it on, 0 of 1000 with it off).
+SUPABASE_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
+
+_supabase_lock = threading.Lock()
+_supabase: tuple[str, str, Client] | None = None  # (url, key, client)
+_http1_clients: weakref.WeakSet[httpx.Client] = weakref.WeakSet()  # httpx clients built here
+
+
+def _new_supabase_client(supabase_url: str, supabase_key: str) -> Client:
+    http_client = httpx.Client(http2=False, timeout=SUPABASE_TIMEOUT, follow_redirects=True)
+    _http1_clients.add(http_client)
+    return create_client(supabase_url, supabase_key, options=ClientOptions(httpx_client=http_client))
+
+
+def get_supabase_client(supabase_url: str, supabase_key: str) -> Client:
+    """Nova's one service-role Supabase client, built on first use and rebuilt only when the URL or
+    key changes. Shared by every request and thread: nothing ever signs in on it or sets a session
+    or a per-user header (tokens are checked with shared.auth's own client), so it carries no
+    per-user state. A replaced client is not closed, since a request may still be using it."""
+    global _supabase
+    with _supabase_lock:
+        if _supabase is None or _supabase[:2] != (supabase_url, supabase_key):
+            _supabase = (supabase_url, supabase_key, _new_supabase_client(supabase_url, supabase_key))
+        return _supabase[2]
+
+
+def is_thread_safe_supabase(client: Client) -> bool:
+    """True for a client built by get_supabase_client (HTTP/1.1 only). A client from a plain
+    create_client() uses HTTP/2 and must not be used from several threads at once."""
+    return getattr(client.options, "httpx_client", None) in _http1_clients
+
+
+def reset_supabase_client() -> None:
+    """Test isolation helper."""
+    global _supabase
+    with _supabase_lock:
+        _supabase = None
 
 
 def get_clients() -> tuple[Client, Groq, Groq | None]:
@@ -21,7 +63,7 @@ def get_clients() -> tuple[Client, Groq, Groq | None]:
     groq_key_2 = os.environ.get("GROQ_API_KEY_2")
 
     groq_backup = Groq(api_key=groq_key_2) if groq_key_2 else None
-    return create_client(supabase_url, supabase_key), Groq(api_key=groq_key), groq_backup
+    return get_supabase_client(supabase_url, supabase_key), Groq(api_key=groq_key), groq_backup
 
 
 def get_supabase_credentials() -> tuple[str, str]:
