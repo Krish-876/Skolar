@@ -123,7 +123,7 @@ def test_goal_blocks_bring_the_date_earlier():
     topics = [topic(est=100, sort=i, exam="quiz1") for i in range(5)]
     base = start_day(plan(topics, prof=exams(quiz1=8), minutes=120))
     assert TODAY < base < TODAY + timedelta(days=6)
-    prof = {**exams(quiz1=8), "student_goals": prof_with(goal(minutes=180))["student_goals"]}
+    prof = {**exams(quiz1=8), "career_units": prof_with(goal(minutes=180))["career_units"]}
     week = plan(topics, prof=prof, minutes=120)
     assert week.status == "on_track"
     assert any(p["study_topic_id"] is None for p in week.payload)  # the goal is planned
@@ -199,7 +199,7 @@ def test_plan_ids_payload_and_status_are_unchanged(monkeypatch, with_goal):
               topic(est=90, sort=2, exam="compre")]
     prof = exams(quiz1=12, compre=30)
     if with_goal:
-        prof = {**prof, "student_goals": prof_with(goal(minutes=120))["student_goals"]}
+        prof = {**prof, "career_units": prof_with(goal(minutes=120))["career_units"]}
     old = [task(day=TODAY + timedelta(days=2), topic_id=first["id"], minutes=60),
            task(day=TODAY, topic_id=first["id"], minutes=30),
            task(day=TODAY + timedelta(days=3), origin="student", minutes=20)]

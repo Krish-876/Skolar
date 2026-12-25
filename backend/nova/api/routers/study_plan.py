@@ -92,7 +92,8 @@ class WeekPlanResponse(BaseModel):
     description=(
         "Chooses the student's open topics, plans them around their own tasks and study hours, and "
         "saves the result through apply_study_plan when anything changed. dry_run writes nothing. "
-        "Weekly goal minimums (student_goals) are reserved first, as Nova tasks without a study topic; "
+        "Weekly goal minimums (career_units.weekly_minutes, confirmed and not paused) are reserved first, as Nova "
+        "tasks without a study topic; "
         "a minimum that does not fit is warned as goal_minimum_short, and an infeasible plan that would "
         "fit without them offers pause_goal_minimums."
     ),

@@ -203,9 +203,10 @@ level cannot change while a week plan is being saved (see
 [Placement Mentor](#planned-placement-mentor)).
 
 `career_unit` proposals are the one exception to the supersession model:
-they use pause/resume (un-pausing an existing row matched by case-insensitive
-name) rather than superseding a previous row, matching how `career_units`
-already works elsewhere in the schema.
+they use pause/resume (un-pausing an existing row matched by name, trimmed and
+ignoring case: the weekly goal first, then an unpaused unit, then the newest;
+see the `career_units` table below) rather than superseding a previous row,
+matching how `career_units` already works elsewhere in the schema.
 
 Endpoints, request flow, and schemas are listed in
 [Nova API Service](#nova-api-service-backendnova) above. Full schemas:
@@ -506,11 +507,31 @@ industry_relevance_updated_at   timestamptz, nullable
 confirmed_at                    timestamptz, nullable
 paused_at                       timestamptz, nullable — null = active, set = paused
 source                          text, not null, default 'conversation'
+                                ('onboarding', 'conversation', 'student')
+weekly_minutes                  integer, nullable, 15–3000 — weekly goal time
 created_at                      timestamptz, not null, default now()
 updated_at                      timestamptz, not null, default now()
 ```
 
 Active units: `WHERE paused_at IS NULL AND confirmed_at IS NOT NULL`.
+
+`career_units` is the one goal record (`20261231090000_one_goal.sql`): a unit
+with `weekly_minutes` set is a weekly goal the planner reserves time for
+(confirmed and unpaused only), and a deadline (`student_gates.career_unit_id`)
+can belong to one. Goals the student adds in the app are confirmed units with
+`source = 'student'`, so they reach Nova's facts and `get_nova_triggers`
+(`career_unit_new`) like any other unit. Pausing a goal in the app pauses the
+unit for Nova too.
+
+Confirming a `career_unit` proposal matches the student's units by name
+(trimmed, ignoring case) and picks the weekly goal first (`weekly_minutes`
+set; at most one per name), then an unpaused unit, then the newest. That row
+is updated, never duplicated, and its `weekly_minutes` is kept. If it is a
+paused weekly goal, Nova first pauses the student's other active units of the
+same name that have no weekly minutes (`pause_same_name_units`), then resumes
+it, so `career_units_user_active_name_uidx` holds. Nothing is deleted or
+merged; if the resume fails, the proposal stays pending and confirming again
+works.
 `industry_relevance_score`/`text` columns exist and are read by the
 reasoning layer, but nothing currently writes them — no periodic
 industry-relevance lookup job exists yet, so they stay `NULL` in practice.
