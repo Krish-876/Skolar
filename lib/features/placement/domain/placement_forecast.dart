@@ -123,6 +123,10 @@ class PlacementForecast {
   final List<String> missingCoreAreas;
   final NextTopic? nextTopic;
 
+  /// Focused seconds today on placement topics (0 when none, or when an older
+  /// server does not send it).
+  final int placementSecondsToday;
+
   const PlacementForecast({
     required this.outlook,
     required this.gate,
@@ -132,6 +136,7 @@ class PlacementForecast {
     required this.hoursPerWeekNeeded,
     this.missingCoreAreas = const [],
     this.nextTopic,
+    this.placementSecondsToday = 0,
   });
 
   /// Throws [FormatException] when [json] is not a forecast.
@@ -154,6 +159,10 @@ class PlacementForecast {
           if (a is String) a,
       ],
       nextTopic: _nextTopic(json['next_topic']),
+      placementSecondsToday: switch (json['placement_seconds_today']) {
+        final int s when s > 0 => s,
+        _ => 0,
+      },
     );
   }
 
@@ -270,12 +279,14 @@ String _unknownLine(PlacementForecast f) {
       'some time logged on placement topics',
   ];
   if (missing.isNotEmpty) {
-    return 'Not enough to judge yet. It needs ${missing.join(' and ')}.';
+    return "We don't have enough information to tell yet. We need "
+        '${missing.join(' and ')}.';
   }
   if (f.gate?.passed ?? false) {
-    return 'Not judged: there is no usual gate ahead to compare with.';
+    return "We can't tell yet: there's no usual season ahead to compare "
+        'with.';
   }
-  return 'Not enough to judge yet.';
+  return "We don't have enough information to tell yet.";
 }
 
 /// Hours a week needed next to the placement hours really studied. Null
@@ -316,8 +327,17 @@ const nextTrackLine = 'Ready for your next track.';
 const nothingToSuggestLine =
     'Nothing left to suggest in the tracks that have topics so far.';
 
-/// The link under the button while no track is started.
+/// Under Details (and on the level check's first screen) while no track is
+/// started.
 const startProgrammingLabel = 'New to coding? Start with Programming';
+
+/// The one link under the button while no track is started, shown only to a
+/// student with no level-check result.
+const checkLevelLabel = 'Already know some DSA? Check your level';
+
+/// Behind, or it could be tight: said without opening Details.
+bool showsOutlookUpFront(PlacementForecast f) =>
+    f.outlook == ForecastOutlook.behind || f.outlook == ForecastOutlook.atRisk;
 
 /// The button under "Next".
 /// Track started and active: open the topic. Not started: start the track.

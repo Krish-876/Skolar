@@ -11,7 +11,6 @@ import 'package:Skolar/features/dashboard/presentation/widgets/finished_topic_li
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart';
-import 'package:Skolar/features/road_ahead/presentation/widgets/road_ahead_home_card.dart';
 import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/semester_status_card.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
@@ -161,10 +160,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         slivers: [
           for (final card in <Widget>[
             const DashboardHeader(),
-            // Loads on its own: the rest of Home never waits on it.
-            const PlacementCheckCard(),
+            // The closed progress card is the anchor the expanding card opens
+            // from and closes onto; it is measured where it is each time, so
+            // it can sit anywhere in this list.
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: SizedBox(
                 height: _collapsedCardHeight,
                 child: Row(
@@ -186,16 +186,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 ),
               ),
             ),
-            const SemesterStatusCard(),
-            const RoadAheadHomeCard(),
             const SetupPromptCard(),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
-              child: DashboardFocusTile(),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
               child: const CgPullCard(),
+            ),
+            // Loads on its own: the rest of Home never waits on it.
+            const PlacementCheckCard(),
+            // The Placement alert in a pop-up, once each time the app opens.
+            const PlacementAlertPopup(),
+            // Today's focus time against today's target.
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: DashboardFocusTile(),
             ),
             Padding(
               // Top padding (was 0) matches the same breathing-room bump
@@ -205,6 +208,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: const WeeklyAnalysisCard(),
             ),
+            const SemesterStatusCard(),
             const Padding(
               padding: EdgeInsets.only(top: 8, bottom: 8),
               child: DashboardQuickActions(),

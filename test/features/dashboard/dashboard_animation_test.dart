@@ -112,7 +112,7 @@ void main() {
   testWidgets('with the card closed and the animated cards off screen, no '
       'frame stays scheduled', (tester) async {
     // Short enough that the page scrolls both animated cards out of sight.
-    await _pumpDashboard(tester, height: 450);
+    await _pumpDashboard(tester, height: 330);
 
     final page = tester
         .widget<CustomScrollView>(find.byType(CustomScrollView))
@@ -143,7 +143,7 @@ void main() {
     page.jumpTo(0);
     await _settle(tester, ticks: 3);
     expect(_pageFlameOn(tester), isTrue);
-    expect(rectOf(CgPullCard).top, greaterThan(450));
+    expect(rectOf(CgPullCard).top, greaterThan(330));
     expect(_tickersOnAt(tester, _cgLottie), isFalse);
 
     // Scrolled into view, it plays again.

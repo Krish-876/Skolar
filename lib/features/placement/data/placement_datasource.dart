@@ -104,9 +104,11 @@ class PlacementDataSource {
     final topics = _client
         .from('study_topics')
         .select(
-          'id, name, stage, est_minutes, sort_order, '
+          'id, name, stage, est_minutes, sort_order, why_it_matters, '
+          'how_deep, what_to_skip, move_on_check, move_on_check_not_cpp, '
           'study_topic_prereqs!topic_id(prereq_id), '
-          'study_resources(title, url, kind, source), '
+          'study_resources(id, title, url, kind, source, language, '
+          'est_minutes, sort_order), '
           'study_progress(status, proof_url, proof_note)',
         )
         .eq('scope', 'base')
@@ -151,8 +153,35 @@ class PlacementDataSource {
       proofUrl: progress?['proof_url'] as String?,
       proofNote: progress?['proof_note'] as String?,
       links: _links(r['study_resources']),
+      whyItMatters: _text(r['why_it_matters']),
+      howDeep: _text(r['how_deep']),
+      whatToSkip: _text(r['what_to_skip']),
+      moveOnCheck: _text(r['move_on_check']),
+      moveOnCheckNotCpp: _text(r['move_on_check_not_cpp']),
+      practice: _practice(r['study_resources']),
     );
   }
+
+  static String? _text(Object? v) =>
+      v is String && v.trim().isNotEmpty ? v.trim() : null;
+
+  static List<PracticeProblem> _practice(Object? rows) => [
+    for (final l in (rows as List?) ?? const [])
+      if (l is Map &&
+          l['kind'] == 'practice' &&
+          l['id'] is String &&
+          l['url'] is String &&
+          (l['url'] as String).startsWith('https://'))
+        PracticeProblem(
+          id: l['id'] as String,
+          title: '${l['title']}'.trim(),
+          url: l['url'] as String,
+          source: l['source'] as String?,
+          language: l['language'] as String?,
+          minutes: (l['est_minutes'] as num?)?.toInt(),
+          sortOrder: (l['sort_order'] as num?)?.toInt() ?? 0,
+        ),
+  ]..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
   static List<StudyLink> _links(Object? rows) => [
     for (final l in (rows as List?) ?? const [])

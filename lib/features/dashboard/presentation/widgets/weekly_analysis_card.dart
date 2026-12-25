@@ -72,7 +72,7 @@ class _MetricPicker extends ConsumerWidget {
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(
         fontFamily: 'GoogleSans',
-        color: AppTheme.accent,
+        color: AppTheme.white,
         fontSize: 13,
       ),
     );
@@ -102,7 +102,7 @@ class _MetricPicker extends ConsumerWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Flexible(child: label),
-            const Icon(Icons.expand_more_rounded, color: AppTheme.accent),
+            const Icon(Icons.expand_more_rounded, color: AppTheme.white),
           ],
         ),
       ),
@@ -187,15 +187,25 @@ class _CurrentCgpa extends ConsumerWidget {
     }
     return Padding(
       padding: const EdgeInsets.only(left: 12),
-      child: Text(
-        'CGPA ${formatHundredths((cgpa * 100).round())}',
+      // "CGPA" in the app's sage green (the complement to its purple), the
+      // value in white.
+      child: Text.rich(
+        TextSpan(
+          children: [
+            const TextSpan(
+              text: 'CGPA ',
+              style: TextStyle(color: AppTheme.progressRing),
+            ),
+            TextSpan(text: formatHundredths((cgpa * 100).round())),
+          ],
+        ),
         key: const ValueKey('weekly-analysis-cgpa'),
         maxLines: 1,
         style: const TextStyle(
           fontFamily: 'GoogleSans',
           fontSize: 16,
           fontWeight: FontWeight.w600,
-          color: AppTheme.accent,
+          color: AppTheme.white,
         ),
       ),
     );

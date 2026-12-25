@@ -40,7 +40,8 @@ class LevelCheckResponse(BaseModel):
     topics: list[dict[str, Any]] = Field(
         default_factory=list,
         description=(
-            "Per programming and DSA topic, for this language: id, standing, minutes, problem_count, move_on_check, "
+            "Per programming and DSA topic, for this language: id, name, track, standing, minutes, problem_count, "
+            "move_on_check, "
             "usable_problem_ids, confirm_problem_id. Empty for a student with no language and no result."
         ),
     )

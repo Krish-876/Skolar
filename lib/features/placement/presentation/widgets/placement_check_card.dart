@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart'
     show signedInUserIdProvider;
 
@@ -51,32 +53,182 @@ class PlacementCheckCard extends ConsumerWidget {
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Material(
+      // The same see-through card as Weekly analysis.
+      child: GlassCard(
         key: const Key('placement-check-card'),
+        borderRadius: 24,
+        enableBlur: false,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.md,
+              vertical: AppTheme.lg,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // The same heading style as "Weekly analysis".
+                Text(
+                  'Placement check',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.textPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: AppTheme.md),
+                body,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Remembers, on this phone and per student, the outlook a Placement alert
+/// was removed at. The alert comes back when the outlook changes.
+class PlacementAlertStore {
+  const PlacementAlertStore();
+
+  static String _key(String userId) => 'placement_alert.removed_at.$userId';
+
+  Future<String?> removedAt(String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_key(userId));
+  }
+
+  Future<void> remove(String userId, String outlook) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_key(userId), outlook);
+  }
+}
+
+/// Overridable in tests.
+final placementAlertStoreProvider = Provider<PlacementAlertStore>(
+  (_) => const PlacementAlertStore(),
+);
+
+/// The outlook this student's alert was removed at; null when never removed
+/// (or when that could not be read: the alert then shows).
+final placementAlertRemovedProvider = FutureProvider.autoDispose
+    .family<String?, String>((ref, userId) async {
+      try {
+        return await ref.watch(placementAlertStoreProvider).removedAt(userId);
+      } catch (_) {
+        return null;
+      }
+    });
+
+/// "Placement alert" on Home: when placement season usually begins, the
+/// hours needed against the hours studied, and, when the student is behind
+/// or it could be tight, that first. Follows the same check as
+/// [PlacementCheckCard]; while it loads, fails or the student is signed out
+/// it takes no space (the Placement check card says so). A long press offers
+/// to remove it; it comes back when the outlook changes.
+class PlacementAlertCard extends ConsumerWidget {
+  const PlacementAlertCard({super.key});
+
+  Future<void> _offerRemove(
+    BuildContext context,
+    WidgetRef ref,
+    String userId,
+    ForecastOutlook outlook,
+  ) async {
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: Text(
+          'Remove this alert?',
+          style: placementText(size: 18, weight: FontWeight.w700),
+        ),
+        content: Text(
+          "It may come back later if you don't keep up with your suggested topics.",
+          style: placementText(),
+        ),
+        actions: [
+          TextButton(
+            style: placementLinkStyle,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            style: placementLinkStyle,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (remove != true) return;
+    try {
+      await ref.read(placementAlertStoreProvider).remove(userId, outlook.name);
+    } catch (_) {
+      if (context.mounted) {
+        showPlacementSnack(context, "Couldn't remove the alert. Try again.");
+      }
+      return;
+    }
+    ref.invalidate(placementAlertRemovedProvider(userId));
+    if (context.mounted) showPlacementSnack(context, 'Alert removed.');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final userId = ref.watch(signedInUserIdProvider);
+    if (userId == null) return const SizedBox.shrink();
+    final forecast = ref.watch(placementForecastProvider(userId)).valueOrNull;
+    if (forecast == null) return const SizedBox.shrink();
+    final removed = ref.watch(placementAlertRemovedProvider(userId));
+    // Hidden until the record is read, so a removed alert never flashes.
+    if (!removed.hasValue) return const SizedBox.shrink();
+    if (removed.value == forecast.outlook.name) return const SizedBox.shrink();
+    final hours = hoursLine(forecast);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Material(
+        key: const Key('placement-alert-card'),
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-        child: Padding(
-          padding: const EdgeInsets.all(AppTheme.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.work_outline_rounded,
-                    color: AppTheme.accentPurple,
-                    size: 20,
-                  ),
-                  const SizedBox(width: AppTheme.sm),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+          onLongPress: () =>
+              _offerRemove(context, ref, userId, forecast.outlook),
+          child: Padding(
+            padding: const EdgeInsets.all(AppTheme.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.notifications_active_outlined,
+                      color: AppTheme.accentPurple,
+                      size: 20,
+                    ),
+                    const SizedBox(width: AppTheme.sm),
+                    Flexible(
+                      child: Text(
+                        'Placement alert',
+                        style: placementText(size: 16, weight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppTheme.smd),
+                if (showsOutlookUpFront(forecast))
                   Text(
-                    'Placement check',
-                    style: placementText(size: 16, weight: FontWeight.w700),
+                    outlookLine(forecast),
+                    style: placementText(weight: FontWeight.w600),
                   ),
-                ],
-              ),
-              const SizedBox(height: AppTheme.sm),
-              body,
-            ],
+                Text(gateLine(forecast), style: placementText(size: 13)),
+                if (hours != null) Text(hours, style: placementMuted),
+              ],
+            ),
           ),
         ),
       ),
@@ -94,74 +246,253 @@ class _Problem extends StatelessWidget {
     return Row(
       children: [
         Expanded(child: Text(message, style: placementMuted)),
-        TextButton(onPressed: onRetry, child: const Text('Try again')),
+        TextButton(
+          style: placementLinkStyle,
+          onPressed: onRetry,
+          child: const Text('Try again'),
+        ),
       ],
     );
   }
 }
 
-class _Label extends StatelessWidget {
-  final String text;
-  const _Label(this.text);
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: AppTheme.smd, bottom: 2),
-    child: Text(
-      text.toUpperCase(),
-      style: placementText(
-        size: 11,
-        weight: FontWeight.w700,
-        color: Colors.white.withValues(alpha: 0.45),
-      ),
-    ),
-  );
-}
-
-class _Body extends StatelessWidget {
+/// The card, shortest first: the next topic and its button, at most one
+/// link, then Details, closed until opened. The season and the hours are on
+/// [PlacementAlertCard].
+class _Body extends ConsumerStatefulWidget {
   final PlacementForecast forecast;
   const _Body({required this.forecast});
 
   @override
+  ConsumerState<_Body> createState() => _BodyState();
+}
+
+class _BodyState extends ConsumerState<_Body> {
+  bool _details = false;
+
+  @override
   Widget build(BuildContext context) {
-    final hours = hoursLine(forecast);
+    final forecast = widget.forecast;
     final coverage = coverageLine(forecast);
     final next = forecast.nextTopic;
+    final offersStart = next?.offersProgramming ?? false;
+    final userId = ref.watch(signedInUserIdProvider);
+    final checkLink =
+        offersStart &&
+        userId != null &&
+        ref.watch(hasLevelCheckResultProvider(userId)).valueOrNull == false;
+    final urgent = showsOutlookUpFront(forecast);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const _Label("What's coming"),
-        Text(gateLine(forecast), style: placementText()),
-        const _Label('Where you stand'),
-        Text(
-          outlookLine(forecast),
-          style: placementText(weight: FontWeight.w600),
+        // A little room under the heading, where the hours bar was.
+        const SizedBox(height: AppTheme.md),
+        // The next topic on the left, a small arrow to it on the right.
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (next == null)
+                    Text(nothingToSuggestLine, style: placementText(size: 16))
+                  else ...[
+                    if (next.source == NextTopicSource.nextTrack)
+                      Text(
+                        nextTrackLine,
+                        style: placementMuted.copyWith(fontSize: 16),
+                      ),
+                    Text(
+                      next.title,
+                      style: placementText(
+                        size: next.source == NextTopicSource.nextTrack
+                            ? 14
+                            : 16,
+                      ),
+                    ),
+                    Text(
+                      '${placementTrackName(next.track)} · about '
+                      '${next.minutes} min',
+                      style: placementMuted,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: AppTheme.smd),
+            _NextButton(topic: next),
+          ],
         ),
-        if (hours != null) Text(hours, style: placementMuted),
-        if (coverage != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(coverage, style: placementMuted),
+        if (offersStart) const _StartProgrammingLink(),
+        // The season, the hours and a pace that is behind or tight are on
+        // the Placement alert card.
+        if (!offersStart) const SizedBox(height: 4),
+        TextButton.icon(
+          key: const Key('placement-check-details'),
+          style: _compactLink.copyWith(
+            foregroundColor: WidgetStatePropertyAll(_softWhite),
           ),
-        const _Label('Next'),
-        if (next == null)
-          Text(nothingToSuggestLine, style: placementText())
-        else ...[
-          if (next.source == NextTopicSource.nextTrack)
-            Text(nextTrackLine, style: placementMuted),
-          Text(next.title, style: placementText(weight: FontWeight.w600)),
-          Text(
-            '${placementTrackName(next.track)} · about ${next.minutes} min',
-            style: placementMuted,
+          onPressed: () => setState(() => _details = !_details),
+          icon: Icon(
+            _details ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            size: 18,
           ),
+          label: Text(_details ? 'Hide details' : 'Details'),
+        ),
+        if (_details) ...[
+          if (!urgent)
+            Text(
+              outlookLine(forecast),
+              style: placementText(size: 13, weight: FontWeight.w600),
+            ),
+          if (coverage != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(coverage, style: placementMuted),
+            ),
+          if (checkLink)
+            TextButton(
+              style: _compactLink,
+              onPressed: () => context.push(AppRoutes.levelCheck),
+              child: const Text(checkLevelLabel),
+            ),
         ],
-        const SizedBox(height: AppTheme.sm),
-        _NextButton(topic: next),
-        if (next?.offersProgramming ?? false) const _StartProgrammingLink(),
       ],
     );
   }
 }
+
+/// Remembers that the Placement alert pop-up was shown since the app opened.
+class PlacementAlertShown {
+  bool value = false;
+}
+
+/// One per app run (not disposed), so the pop-up shows once per opening.
+final placementAlertShownProvider = Provider<PlacementAlertShown>(
+  (_) => PlacementAlertShown(),
+);
+
+/// Shows the Placement alert's lines in a pop-up once each time the app is
+/// opened, as soon as the student's placement check has loaded. Takes no
+/// space; shows nothing when signed out, while loading or on an error, or
+/// when the student removed the alert at this outlook.
+class PlacementAlertPopup extends ConsumerWidget {
+  const PlacementAlertPopup({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final userId = ref.watch(signedInUserIdProvider);
+    if (userId == null) return const SizedBox.shrink();
+    final forecast = ref.watch(placementForecastProvider(userId)).valueOrNull;
+    final removed = ref.watch(placementAlertRemovedProvider(userId));
+    final shown = ref.watch(placementAlertShownProvider);
+    if (forecast == null || !removed.hasValue || shown.value) {
+      return const SizedBox.shrink();
+    }
+    if (removed.value == forecast.outlook.name) return const SizedBox.shrink();
+    shown.value = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!context.mounted) return;
+      final hours = hoursLine(forecast);
+      // Closes only with OK: not by a tap outside it, nor by Back.
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            key: const Key('placement-alert-popup'),
+            backgroundColor: AppTheme.surface,
+            title: Text(
+              'Placement alert',
+              style: placementText(size: 18, weight: FontWeight.w700),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (showsOutlookUpFront(forecast))
+                  Text(
+                    outlookLine(forecast),
+                    style: placementText(weight: FontWeight.w600),
+                  ),
+                Text(
+                  gateLine(forecast),
+                  key: const Key('placement-alert-popup-season'),
+                  style: placementText(),
+                ),
+                if (hours != null) ...[
+                  const SizedBox(height: 4),
+                  _ColouredPart(
+                    hours,
+                    pattern: RegExp(r'(?<=Needed: about )[\d.]+ h\b'),
+                    color: AppTheme.alertRed,
+                    style: placementMuted,
+                    key: const Key('placement-alert-popup-hours'),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                style: placementLinkStyle,
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+    return const SizedBox.shrink();
+  }
+}
+
+/// [line] with the first match of [pattern] (the hours needed) in [color].
+class _ColouredPart extends StatelessWidget {
+  const _ColouredPart(
+    this.line, {
+    required this.pattern,
+    required this.color,
+    required this.style,
+    super.key,
+  });
+
+  final String line;
+  final RegExp pattern;
+  final Color color;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final match = pattern.firstMatch(line);
+    if (match == null) return Text(line, style: style);
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: line.substring(0, match.start)),
+          TextSpan(
+            text: match.group(0),
+            style: TextStyle(color: color),
+          ),
+          TextSpan(text: line.substring(match.end)),
+        ],
+      ),
+      style: style,
+    );
+  }
+}
+
+/// White at 70%: Details and the next-topic arrow.
+final _softWhite = AppTheme.white.withValues(alpha: 0.7);
+
+final _compactLink = TextButton.styleFrom(
+  foregroundColor: placementLinkColor,
+  padding: const EdgeInsets.symmetric(horizontal: 4),
+  minimumSize: const Size(0, 40),
+  visualDensity: VisualDensity.compact,
+  textStyle: const TextStyle(fontFamily: 'GoogleSans', fontSize: 13),
+);
 
 /// Starts [track] with the usual start flow (level question, then the Plan my
 /// week offer). A track that turns out to be started already (paused, or
@@ -183,7 +514,7 @@ Future<void> startTrackFromHome(
   await startTrackFlow(context, ref, summary);
 }
 
-/// "New to coding? Start with Programming", under the button while no track
+/// "New to coding? Start with Programming", under the next topic while no track
 /// is started.
 class _StartProgrammingLink extends ConsumerStatefulWidget {
   const _StartProgrammingLink();
@@ -215,10 +546,12 @@ class _StartProgrammingLinkState extends ConsumerState<_StartProgrammingLink> {
   @override
   Widget build(BuildContext context) {
     return TextButton(
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        visualDensity: VisualDensity.compact,
-        textStyle: const TextStyle(fontFamily: 'GoogleSans', fontSize: 13),
+      // Smaller, and close to Details under it.
+      style: _compactLink.copyWith(
+        textStyle: const WidgetStatePropertyAll(
+          TextStyle(fontFamily: 'GoogleSans', fontSize: 12),
+        ),
+        minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
       ),
       onPressed: _busy ? null : _go,
       child: const Text(startProgrammingLabel),
@@ -294,12 +627,18 @@ class _NextButtonState extends ConsumerState<_NextButton> {
     );
   }
 
+  /// A plain ">" arrow. What it does ("Start DSA", "Open topic") is its
+  /// tooltip and its screen-reader label.
   @override
   Widget build(BuildContext context) {
-    return FilledButton(
-      style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+    return IconButton(
+      key: const Key('placement-check-next'),
+      tooltip: nextButtonLabel(widget.topic),
       onPressed: _busy ? null : _go,
-      child: Text(nextButtonLabel(widget.topic)),
+      color: _softWhite,
+      disabledColor: _softWhite.withValues(alpha: 0.3),
+      iconSize: 32,
+      icon: const Icon(Icons.chevron_right_rounded),
     );
   }
 }

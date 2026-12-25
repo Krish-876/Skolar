@@ -163,6 +163,8 @@ def topic_details(state: LevelCheckState, catalog: Catalog) -> list[dict[str, An
         standing = state.standings.get(tid)
         out.append({
             "id": tid,
+            "name": t.name,
+            "track": t.track,
             "standing": standing.kind if standing else None,
             "minutes": minutes,
             "problem_count": counter,
