@@ -219,7 +219,9 @@ class SemesterSummary {
     return SemesterSummary(
       countedFrom: j['counted_from'] is String ? _day(j['counted_from']) : null,
       countedTo: j['counted_to'] is String ? _day(j['counted_to']) : null,
-      subjects: [for (final s in _maps(j['subjects'])) SummarySubject.fromJson(s)],
+      subjects: [
+        for (final s in _maps(j['subjects'])) SummarySubject.fromJson(s),
+      ],
       totalFocusedMinutes: _int(j['total_focused_minutes']) ?? 0,
       tasksDone: _int(j['tasks_done']) ?? 0,
       goals: [

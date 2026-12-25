@@ -67,8 +67,14 @@ Future<void> endSemesterFlow(
             style: _body,
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
-            TextButton(onPressed: () => Navigator.pop(c, true), child: Text('End ${open.name}')),
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Not yet'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text('End ${open.name}'),
+            ),
           ],
         ),
       );
@@ -166,24 +172,30 @@ class _CloseSemesterSheetState extends ConsumerState<CloseSemesterSheet> {
       _error = null;
     });
     try {
-      final result = await ref.read(semesterRepositoryProvider).closeSemester(
-        SemesterChoice(
-          yearOfStudy: _year,
-          semester: _semester,
-          startsOn: _start!,
-          endsOn: _end!,
-        ),
-        subjectIds: [
-          for (final s in catalog)
-            if (_ticked?.contains(s.id) ?? false) s.id,
-        ],
-      );
+      final result = await ref
+          .read(semesterRepositoryProvider)
+          .closeSemester(
+            SemesterChoice(
+              yearOfStudy: _year,
+              semester: _semester,
+              startsOn: _start!,
+              endsOn: _end!,
+            ),
+            subjectIds: [
+              for (final s in catalog)
+                if (_ticked?.contains(s.id) ?? false) s.id,
+            ],
+          );
       await refreshAfterSemesterChange(ref);
       if (mounted) Navigator.of(context).pop(result);
     } on SemesterException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not close ${widget.open.name}. Check your connection.');
+      if (mounted)
+        setState(
+          () => _error =
+              'Could not close ${widget.open.name}. Check your connection.',
+        );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -278,7 +290,10 @@ class _CloseSemesterSheetState extends ConsumerState<CloseSemesterSheet> {
                     child: Center(child: AppLoader(size: 64)),
                   )
                 else if (snap.hasError)
-                  Text('Could not load the catalog. You can add subjects later.', style: _body)
+                  Text(
+                    'Could not load the catalog. You can add subjects later.',
+                    style: _body,
+                  )
                 else if (catalog.isEmpty)
                   Text(
                     'No catalog subjects for $_nextName. You can add subjects later.',
@@ -294,23 +309,34 @@ class _CloseSemesterSheetState extends ConsumerState<CloseSemesterSheet> {
                       onChanged: _busy
                           ? null
                           : (v) => setState(() {
-                              v == true ? _ticked!.add(s.id) : _ticked!.remove(s.id);
+                              v == true
+                                  ? _ticked!.add(s.id)
+                                  : _ticked!.remove(s.id);
                             }),
                       title: Text(s.name, style: _body),
                       subtitle: s.credits == null
                           ? null
-                          : Text('${s.credits} credits',
-                              style: _body.copyWith(fontSize: 12, color: Colors.white54)),
+                          : Text(
+                              '${s.credits} credits',
+                              style: _body.copyWith(
+                                fontSize: 12,
+                                color: Colors.white54,
+                              ),
+                            ),
                     ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
-                  Text(_error!, style: _body.copyWith(color: AppTheme.wishlist)),
+                  Text(
+                    _error!,
+                    style: _body.copyWith(color: AppTheme.wishlist),
+                  ),
                 ],
                 const SizedBox(height: 20),
                 ChunkyButton(
                   key: const Key('confirm-close-semester'),
                   label: _busy ? 'Saving…' : 'Start $_nextName',
-                  enabled: !_busy && snap.connectionState == ConnectionState.done,
+                  enabled:
+                      !_busy && snap.connectionState == ConnectionState.done,
                   onTap: _busy ? null : () => _confirm(catalog),
                 ),
               ],
@@ -352,7 +378,10 @@ class _Picker extends StatelessWidget {
           dropdownColor: AppTheme.surface,
           items: [
             for (final i in items)
-              DropdownMenuItem(value: i, child: Text('$i', style: _body)),
+              DropdownMenuItem(
+                value: i,
+                child: Text('$i', style: _body),
+              ),
           ],
           onChanged: (v) {
             if (v != null) onChanged(v);

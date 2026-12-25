@@ -16,8 +16,16 @@ const _title = TextStyle(
   fontWeight: FontWeight.bold,
   color: Colors.white,
 );
-const _body = TextStyle(fontFamily: 'GoogleSans', fontSize: 14, color: Colors.white, height: 1.35);
-final _muted = _body.copyWith(fontSize: 13, color: Colors.white.withValues(alpha: 0.6));
+const _body = TextStyle(
+  fontFamily: 'GoogleSans',
+  fontSize: 14,
+  color: Colors.white,
+  height: 1.35,
+);
+final _muted = _body.copyWith(
+  fontSize: 13,
+  color: Colors.white.withValues(alpha: 0.6),
+);
 
 /// The Profile page's "Semester" card: the open semester and its dates, with
 /// "Edit dates", "End 3-1" (available at any time) and "Reopen 3-0".
@@ -44,9 +52,16 @@ class SemesterProfileCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.timeline_rounded, color: AppTheme.accentPurple, size: 20),
+              const Icon(
+                Icons.timeline_rounded,
+                color: AppTheme.accentPurple,
+                size: 20,
+              ),
               const SizedBox(width: 10),
-              Text(open == null ? 'Semester' : 'Semester ${open.name}', style: _title),
+              Text(
+                open == null ? 'Semester' : 'Semester ${open.name}',
+                style: _title,
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -68,8 +83,7 @@ class SemesterProfileCard extends ConsumerWidget {
                 child: const Text('Set up semester'),
               ),
             ),
-          ]
-          else ...[
+          ] else ...[
             Text(
               formatSemesterRange(open.startsOn, open.endsOn),
               key: const Key('profile-semester-dates'),
@@ -129,8 +143,14 @@ class SemesterProfileCard extends ConsumerWidget {
           style: _body,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Reopen')),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Reopen'),
+          ),
         ],
       ),
     );
@@ -138,7 +158,9 @@ class SemesterProfileCard extends ConsumerWidget {
     try {
       await ref.read(semesterRepositoryProvider).reopenLastSemester();
       await refreshAfterSemesterChange(ref);
-      messenger.showSnackBar(SnackBar(content: Text('${last.name} is your current semester again.')));
+      messenger.showSnackBar(
+        SnackBar(content: Text('${last.name} is your current semester again.')),
+      );
     } on SemesterException catch (e) {
       messenger.showSnackBar(
         SnackBar(
@@ -152,11 +174,19 @@ class SemesterProfileCard extends ConsumerWidget {
         ),
       );
     } catch (_) {
-      messenger.showSnackBar(const SnackBar(content: Text('Could not reopen. Check your connection.')));
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not reopen. Check your connection.'),
+        ),
+      );
     }
   }
 
-  Future<void> _editDates(BuildContext context, WidgetRef ref, StudentSemester open) async {
+  Future<void> _editDates(
+    BuildContext context,
+    WidgetRef ref,
+    StudentSemester open,
+  ) async {
     final saved = await showDialog<bool>(
       context: context,
       builder: (_) => _EditDatesDialog(open: open),
@@ -201,7 +231,8 @@ class _EditDatesDialogState extends ConsumerState<_EditDatesDialog> {
     } on SemesterException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not save. Check your connection.');
+      if (mounted)
+        setState(() => _error = 'Could not save. Check your connection.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -249,7 +280,8 @@ class _FirstSemesterDialog extends ConsumerStatefulWidget {
   const _FirstSemesterDialog();
 
   @override
-  ConsumerState<_FirstSemesterDialog> createState() => _FirstSemesterDialogState();
+  ConsumerState<_FirstSemesterDialog> createState() =>
+      _FirstSemesterDialogState();
 }
 
 class _FirstSemesterDialogState extends ConsumerState<_FirstSemesterDialog> {
@@ -261,7 +293,8 @@ class _FirstSemesterDialogState extends ConsumerState<_FirstSemesterDialog> {
   bool _busy = false;
 
   ({DateTime? start, DateTime? end}) _shown(UsualSemesterDates? usual) {
-    if (_start != null || _end != null || usual == null) return (start: _start, end: _end);
+    if (_start != null || _end != null || usual == null)
+      return (start: _start, end: _end);
     final w = usual.current(_semester, ref.read(semesterClockProvider)());
     return (start: w.start, end: w.end);
   }
@@ -276,29 +309,51 @@ class _FirstSemesterDialogState extends ConsumerState<_FirstSemesterDialog> {
       _error = null;
     });
     try {
-      await ref.read(semesterRepositoryProvider).openFirstSemester(
-        SemesterChoice(yearOfStudy: _year, semester: _semester, startsOn: d.start!, endsOn: d.end!),
-      );
+      await ref
+          .read(semesterRepositoryProvider)
+          .openFirstSemester(
+            SemesterChoice(
+              yearOfStudy: _year,
+              semester: _semester,
+              startsOn: d.start!,
+              endsOn: d.end!,
+            ),
+          );
       if (mounted) Navigator.of(context).pop(true);
     } on SemesterException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not save. Check your connection.');
+      if (mounted)
+        setState(() => _error = 'Could not save. Check your connection.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Widget _picker(String label, int value, List<int> items, ValueChanged<int> onChanged) =>
-      Expanded(
-        child: DropdownButtonFormField<int>(
-          initialValue: value,
-          dropdownColor: AppTheme.surface,
-          decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
-          items: [for (final i in items) DropdownMenuItem(value: i, child: Text('$i', style: _body))],
-          onChanged: _busy ? null : (v) => v == null ? null : onChanged(v),
-        ),
-      );
+  Widget _picker(
+    String label,
+    int value,
+    List<int> items,
+    ValueChanged<int> onChanged,
+  ) => Expanded(
+    child: DropdownButtonFormField<int>(
+      initialValue: value,
+      dropdownColor: AppTheme.surface,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      items: [
+        for (final i in items)
+          DropdownMenuItem(
+            value: i,
+            child: Text('$i', style: _body),
+          ),
+      ],
+      onChanged: _busy ? null : (v) => v == null ? null : onChanged(v),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -312,12 +367,23 @@ class _FirstSemesterDialogState extends ConsumerState<_FirstSemesterDialog> {
         children: [
           Row(
             children: [
-              _picker('Year', _year, const [1, 2, 3, 4, 5], (v) => setState(() => _year = v)),
+              _picker('Year', _year, const [
+                1,
+                2,
+                3,
+                4,
+                5,
+              ], (v) => setState(() => _year = v)),
               const SizedBox(width: 12),
-              _picker('Semester', _semester, const [1, 2], (v) => setState(() {
-                if (v != _semester) _start = _end = null;
-                _semester = v;
-              })),
+              _picker(
+                'Semester',
+                _semester,
+                const [1, 2],
+                (v) => setState(() {
+                  if (v != _semester) _start = _end = null;
+                  _semester = v;
+                }),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -346,7 +412,10 @@ class _FirstSemesterDialogState extends ConsumerState<_FirstSemesterDialog> {
           onPressed: _busy ? null : () => Navigator.of(context).pop(false),
           child: const Text('Cancel'),
         ),
-        TextButton(onPressed: _busy ? null : () => _save(d), child: const Text('Save')),
+        TextButton(
+          onPressed: _busy ? null : () => _save(d),
+          child: const Text('Save'),
+        ),
       ],
     );
   }

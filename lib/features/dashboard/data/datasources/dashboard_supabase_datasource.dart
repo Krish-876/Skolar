@@ -416,13 +416,17 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       if (name is! String) continue;
       final isOpen = openLabel != null && m['semester'] == openLabel;
       final examAhead = ((m['user_subject_exams'] as List?) ?? const []).any(
-        (e) => ((e as Map)['exam_date'] as String? ?? '').compareTo(todayStr) >= 0,
+        (e) =>
+            ((e as Map)['exam_date'] as String? ?? '').compareTo(todayStr) >= 0,
       );
       if (!isOpen && !examAhead) continue;
       // A retaken subject appears once: the open semester's row wins.
       final seen = byName[name];
       if (seen != null && (seen.$2 || !isOpen)) continue;
-      byName[name] = (SubjectOptionDto(id: m['id'] as String, name: name), isOpen);
+      byName[name] = (
+        SubjectOptionDto(id: m['id'] as String, name: name),
+        isOpen,
+      );
     }
     final options = [for (final v in byName.values) v.$1]
       ..sort((a, b) => a.name.compareTo(b.name));

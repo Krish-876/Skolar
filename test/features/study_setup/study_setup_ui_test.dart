@@ -86,7 +86,12 @@ void main() {
       Future<void> restart() async {
         await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(
-          _app(s, const SetupPromptCard(), clock: () => now, semesters: semesters),
+          _app(
+            s,
+            const SetupPromptCard(),
+            clock: () => now,
+            semesters: semesters,
+          ),
         );
         await tester.pumpAndSettle();
       }
@@ -103,8 +108,13 @@ void main() {
 
       // Closing 3-1 opens 3-2: ask again.
       semesters.semesters = [
-        semester(id: 'sem-next', label: '2027-S2', semester: 2,
-            startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15)),
+        semester(
+          id: 'sem-next',
+          label: '2027-S2',
+          semester: 2,
+          startsOn: DateTime(2027, 1, 6),
+          endsOn: DateTime(2027, 5, 15),
+        ),
       ];
       await restart();
       expect(find.text('Set your study hours'), findsOneWidget);

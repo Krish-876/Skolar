@@ -107,7 +107,8 @@ class ProgressStatsDto {
         semesterStart: json['semesterStart'] as String?,
         semesterEnd: json['semesterEnd'] as String?,
         semesterMonthlySessions: [
-          for (final v in (json['semesterMonthlySessions'] as List?) ?? const [])
+          for (final v
+              in (json['semesterMonthlySessions'] as List?) ?? const [])
             (v as num).toInt(),
         ],
       );
@@ -135,7 +136,9 @@ class ProgressStatsDto {
     focusSecondsToday: focusSecondsToday,
     dailyCompletions: dailyCompletions.map((e) => e.toEntity()).toList(),
     weekStart: weekStart == null ? null : DateTime.tryParse(weekStart!),
-    semesterStart: semesterStart == null ? null : DateTime.tryParse(semesterStart!),
+    semesterStart: semesterStart == null
+        ? null
+        : DateTime.tryParse(semesterStart!),
     semesterEnd: semesterEnd == null ? null : DateTime.tryParse(semesterEnd!),
     semesterMonthlySessions: semesterMonthlySessions,
   );

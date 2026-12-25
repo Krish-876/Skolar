@@ -33,12 +33,13 @@ void main() {
       Map<String, dynamic>? result,
     }) => semester(
       closedAt: DateTime(2027, 1, 2),
-      summary: SemesterSummary.fromJson({
-        'cgpa': cgpa,
-        'result': result,
-      }),
+      summary: SemesterSummary.fromJson({'cgpa': cgpa, 'result': result}),
     );
-    const asClosed = StudentCgpa(currentCgpa: 8.6, creditsCompleted: 80, targetCgpa: 9);
+    const asClosed = StudentCgpa(
+      currentCgpa: 8.6,
+      creditsCompleted: 80,
+      targetCgpa: 9,
+    );
 
     test('no result, values as at closing: wait for the result', () {
       final s = closed();
@@ -46,19 +47,33 @@ void main() {
     });
 
     test('the student changed the CGPA or the credits: use theirs', () {
-      const newCgpa = StudentCgpa(currentCgpa: 8.7, creditsCompleted: 80, targetCgpa: 9);
-      const newCredits = StudentCgpa(currentCgpa: 8.6, creditsCompleted: 100, targetCgpa: 9);
+      const newCgpa = StudentCgpa(
+        currentCgpa: 8.7,
+        creditsCompleted: 80,
+        targetCgpa: 9,
+      );
+      const newCredits = StudentCgpa(
+        currentCgpa: 8.6,
+        creditsCompleted: 100,
+        targetCgpa: 9,
+      );
       expect(semesterAwaitingResult(newCgpa, closed()), isNull);
       expect(semesterAwaitingResult(newCredits, closed()), isNull);
     });
 
     test('a changed target alone still waits', () {
-      const t = StudentCgpa(currentCgpa: 8.6, creditsCompleted: 80, targetCgpa: 8.2);
+      const t = StudentCgpa(
+        currentCgpa: 8.6,
+        creditsCompleted: 80,
+        targetCgpa: 8.2,
+      );
       expect(semesterAwaitingResult(t, closed()), isNotNull);
     });
 
     test('a result is in: nothing to wait for', () {
-      final s = closed(result: {'cgpa': 8.7, 'credits_completed': 100, 'in_cgpa': true});
+      final s = closed(
+        result: {'cgpa': 8.7, 'credits_completed': 100, 'in_cgpa': true},
+      );
       expect(semesterAwaitingResult(asClosed, s), isNull);
     });
 
@@ -69,15 +84,29 @@ void main() {
     });
 
     test('first semester: no CGPA then or now, 0 credits, still waits', () {
-      const first = StudentCgpa(currentCgpa: null, creditsCompleted: 0, targetCgpa: 9);
-      final s = closed(cgpa: {'current_cgpa': null, 'credits_completed': 0, 'target_cgpa': 9});
+      const first = StudentCgpa(
+        currentCgpa: null,
+        creditsCompleted: 0,
+        targetCgpa: 9,
+      );
+      final s = closed(
+        cgpa: {'current_cgpa': null, 'credits_completed': 0, 'target_cgpa': 9},
+      );
       expect(semesterAwaitingResult(first, s), isNotNull);
-      const later = StudentCgpa(currentCgpa: 9.1, creditsCompleted: 20, targetCgpa: 9);
+      const later = StudentCgpa(
+        currentCgpa: 9.1,
+        creditsCompleted: 20,
+        targetCgpa: 9,
+      );
       expect(semesterAwaitingResult(later, s), isNull);
     });
 
     test('compares in hundredths', () {
-      const close = StudentCgpa(currentCgpa: 8.600000001, creditsCompleted: 80, targetCgpa: 9);
+      const close = StudentCgpa(
+        currentCgpa: 8.600000001,
+        creditsCompleted: 80,
+        targetCgpa: 9,
+      );
       expect(semesterAwaitingResult(close, closed()), isNotNull);
     });
   });

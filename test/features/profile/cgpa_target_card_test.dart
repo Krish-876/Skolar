@@ -63,30 +63,49 @@ void main() {
 
   group('after closing, before the result', () {
     // 3-1 closed with the CGPA card at 8.60 over 80 credits; 3-2 is open.
-    FakeSemesterRepository semesters({bool cgpaAtClosing = true, Map<String, dynamic>? result}) =>
-        FakeSemesterRepository(
-          semesters: [
-            semester(id: 'sem-next', label: '2027-S2', semester: 2,
-                startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15)),
-            semester(
-              id: 'sem-old',
-              credits: 20,
-              closedAt: DateTime(2027, 1, 2),
-              summary: SemesterSummary.fromJson({
-                'cgpa': cgpaAtClosing
-                    ? {'current_cgpa': 8.6, 'credits_completed': 80, 'target_cgpa': 8.75}
-                    : null,
-                'result': result,
-              }),
-            ),
-          ],
-        );
+    FakeSemesterRepository semesters({
+      bool cgpaAtClosing = true,
+      Map<String, dynamic>? result,
+    }) => FakeSemesterRepository(
+      semesters: [
+        semester(
+          id: 'sem-next',
+          label: '2027-S2',
+          semester: 2,
+          startsOn: DateTime(2027, 1, 6),
+          endsOn: DateTime(2027, 5, 15),
+        ),
+        semester(
+          id: 'sem-old',
+          credits: 20,
+          closedAt: DateTime(2027, 1, 2),
+          summary: SemesterSummary.fromJson({
+            'cgpa': cgpaAtClosing
+                ? {
+                    'current_cgpa': 8.6,
+                    'credits_completed': 80,
+                    'target_cgpa': 8.75,
+                  }
+                : null,
+            'result': result,
+          }),
+        ),
+      ],
+    );
 
-    testWidgets('unchanged since closing: no SGPA, asks for the result', (tester) async {
+    testWidgets('unchanged since closing: no SGPA, asks for the result', (
+      tester,
+    ) async {
       final repo = semesters();
-      await _pump(tester, FakeCgpaRepository(target: _standard, semesterCredits: 20),
-          semesters: repo);
-      expect(find.text('Add your 3-1 result to see the SGPA you need'), findsOneWidget);
+      await _pump(
+        tester,
+        FakeCgpaRepository(target: _standard, semesterCredits: 20),
+        semesters: repo,
+      );
+      expect(
+        find.text('Add your 3-1 result to see the SGPA you need'),
+        findsOneWidget,
+      );
       expect(find.textContaining('SGPA of'), findsNothing);
 
       await _tap(tester, 'Add result');
@@ -95,14 +114,23 @@ void main() {
       expect(find.widgetWithText(TextField, '100'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('result-cgpa')), '8.7');
       await _tap(tester, 'Save');
-      expect(repo.lastResult, (id: 'sem-old', cgpa: 8.7, credits: 100, sgpa: null));
+      expect(repo.lastResult, (
+        id: 'sem-old',
+        cgpa: 8.7,
+        credits: 100,
+        sgpa: null,
+      ));
     });
 
     testWidgets('changed since closing: their values, as now', (tester) async {
       await _pump(
         tester,
         FakeCgpaRepository(
-          target: const StudentCgpa(currentCgpa: 8.6, creditsCompleted: 100, targetCgpa: 8.75),
+          target: const StudentCgpa(
+            currentCgpa: 8.6,
+            creditsCompleted: 100,
+            targetCgpa: 8.75,
+          ),
           semesterCredits: 20,
         ),
         semesters: semesters(),
@@ -112,14 +140,28 @@ void main() {
     });
 
     testWidgets('result in, or no CGPA in the summary: as now', (tester) async {
-      await _pump(tester, FakeCgpaRepository(target: _standard, semesterCredits: 20),
-          semesters: semesters(result: {'cgpa': 8.6, 'credits_completed': 80, 'in_cgpa': true}));
-      expect(find.text('You need an SGPA of 9.35 this semester'), findsOneWidget);
+      await _pump(
+        tester,
+        FakeCgpaRepository(target: _standard, semesterCredits: 20),
+        semesters: semesters(
+          result: {'cgpa': 8.6, 'credits_completed': 80, 'in_cgpa': true},
+        ),
+      );
+      expect(
+        find.text('You need an SGPA of 9.35 this semester'),
+        findsOneWidget,
+      );
 
       await tester.pumpWidget(const SizedBox()); // a fresh ProviderScope
-      await _pump(tester, FakeCgpaRepository(target: _standard, semesterCredits: 20),
-          semesters: semesters(cgpaAtClosing: false));
-      expect(find.text('You need an SGPA of 9.35 this semester'), findsOneWidget);
+      await _pump(
+        tester,
+        FakeCgpaRepository(target: _standard, semesterCredits: 20),
+        semesters: semesters(cgpaAtClosing: false),
+      );
+      expect(
+        find.text('You need an SGPA of 9.35 this semester'),
+        findsOneWidget,
+      );
     });
   });
 

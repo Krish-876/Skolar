@@ -70,7 +70,10 @@ abstract class SemesterRepository {
   /// Adds catalog subjects to the open semester [label].
   Future<void> addSubjects(String label, List<String> subjectIds);
 
-  Future<StudentSemester> openFirstSemester(SemesterChoice choice, {int? credits});
+  Future<StudentSemester> openFirstSemester(
+    SemesterChoice choice, {
+    int? credits,
+  });
 
   Future<CloseSemesterResult> closeSemester(
     SemesterChoice next, {
@@ -105,7 +108,10 @@ class SemesterSupabaseRepository implements SemesterRepository {
     return id;
   }
 
-  Future<Map<String, dynamic>> _rpc(String fn, Map<String, dynamic> params) async {
+  Future<Map<String, dynamic>> _rpc(
+    String fn,
+    Map<String, dynamic> params,
+  ) async {
     try {
       final res = await _client.rpc(fn, params: params);
       return Map<String, dynamic>.from(res as Map);
@@ -114,8 +120,10 @@ class SemesterSupabaseRepository implements SemesterRepository {
     }
   }
 
-  StudentSemester _semester(Map<String, dynamic> res, [String key = 'semester']) =>
-      StudentSemester.fromRow(Map<String, dynamic>.from(res[key] as Map));
+  StudentSemester _semester(
+    Map<String, dynamic> res, [
+    String key = 'semester',
+  ]) => StudentSemester.fromRow(Map<String, dynamic>.from(res[key] as Map));
 
   @override
   Future<List<StudentSemester>> getSemesters() async {
@@ -207,8 +215,10 @@ class SemesterSupabaseRepository implements SemesterRepository {
   static String _subjectName(Object? us) {
     if (us is! Map) return 'A subject';
     final s = us['subjects'], c = us['custom_subjects'];
-    if (s is Map) return (s['short_name'] ?? s['name'] ?? 'A subject') as String;
-    if (c is Map) return (c['course_code'] ?? c['name'] ?? 'A subject') as String;
+    if (s is Map)
+      return (s['short_name'] ?? s['name'] ?? 'A subject') as String;
+    if (c is Map)
+      return (c['course_code'] ?? c['name'] ?? 'A subject') as String;
     return 'A subject';
   }
 
@@ -259,13 +269,15 @@ class SemesterSupabaseRepository implements SemesterRepository {
       _semester(await _rpc('reopen_last_semester', {}));
 
   @override
-  Future<StudentSemester> updateDates(DateTime startsOn, DateTime endsOn) async =>
-      _semester(
-        await _rpc('update_semester_dates', {
-          'p_starts_on': plainDate(startsOn),
-          'p_ends_on': plainDate(endsOn),
-        }),
-      );
+  Future<StudentSemester> updateDates(
+    DateTime startsOn,
+    DateTime endsOn,
+  ) async => _semester(
+    await _rpc('update_semester_dates', {
+      'p_starts_on': plainDate(startsOn),
+      'p_ends_on': plainDate(endsOn),
+    }),
+  );
 
   @override
   Future<StudentSemester> setCredits(int? credits) async =>

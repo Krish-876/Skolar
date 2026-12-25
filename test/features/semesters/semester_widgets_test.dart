@@ -29,14 +29,19 @@ Future<void> _pump(
         path: '/',
         builder: (_, _) => Scaffold(body: SingleChildScrollView(child: child)),
       ),
-      GoRoute(path: AppRoutes.studyHours, builder: (_, _) => const Text('study hours page')),
+      GoRoute(
+        path: AppRoutes.studyHours,
+        builder: (_, _) => const Text('study hours page'),
+      ),
     ],
   );
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         semesterRepositoryProvider.overrideWithValue(repo),
-        semesterClockProvider.overrideWithValue(() => today ?? DateTime(2026, 12, 25)),
+        semesterClockProvider.overrideWithValue(
+          () => today ?? DateTime(2026, 12, 25),
+        ),
       ],
       child: MaterialApp.router(routerConfig: router),
     ),
@@ -49,42 +54,62 @@ void main() {
 
   group('SemesterStatusCard', () {
     testWidgets('in progress: nothing shown', (tester) async {
-      await _pump(tester, FakeSemesterRepository(), const SemesterStatusCard(),
-          today: DateTime(2026, 9, 1));
+      await _pump(
+        tester,
+        FakeSemesterRepository(),
+        const SemesterStatusCard(),
+        today: DateTime(2026, 9, 1),
+      );
       expect(find.textContaining('ended?'), findsNothing);
       expect(find.textContaining('On break'), findsNothing);
     });
 
-    testWidgets('after ends_on asks; an exam ahead is said first; Not yet hides it',
-        (tester) async {
+    testWidgets(
+      'after ends_on asks; an exam ahead is said first; Not yet hides it',
+      (tester) async {
+        final repo = FakeSemesterRepository(
+          exams: [ExamAhead('OS', 'compre', DateTime(2027, 1, 3))],
+        );
+        await _pump(tester, repo, const SemesterStatusCard());
+        expect(find.text('Has 3-1 ended?'), findsOneWidget);
+        expect(find.text('You still have OS Compre on 3 Jan.'), findsOneWidget);
+        final examY = tester
+            .getTopLeft(find.byKey(const Key('semester-exam-ahead')))
+            .dy;
+        expect(
+          examY < tester.getTopLeft(find.text('Has 3-1 ended?')).dy,
+          isTrue,
+        );
+
+        await tester.tap(find.byKey(const Key('semester-not-yet')));
+        await tester.pumpAndSettle();
+        expect(find.text('Has 3-1 ended?'), findsNothing);
+      },
+    );
+
+    testWidgets('Yes: confirm next semester, dates and ticked subjects', (
+      tester,
+    ) async {
       final repo = FakeSemesterRepository(
-        exams: [ExamAhead('OS', 'compre', DateTime(2027, 1, 3))],
+        catalog: const [
+          CatalogSubject(id: 'a', name: 'Compiler Construction', credits: 4),
+          CatalogSubject(id: 'b', name: 'Computer Networks', credits: 3),
+        ],
       );
-      await _pump(tester, repo, const SemesterStatusCard());
-      expect(find.text('Has 3-1 ended?'), findsOneWidget);
-      expect(find.text('You still have OS Compre on 3 Jan.'), findsOneWidget);
-      final examY = tester.getTopLeft(find.byKey(const Key('semester-exam-ahead'))).dy;
-      expect(examY < tester.getTopLeft(find.text('Has 3-1 ended?')).dy, isTrue);
-
-      await tester.tap(find.byKey(const Key('semester-not-yet')));
-      await tester.pumpAndSettle();
-      expect(find.text('Has 3-1 ended?'), findsNothing);
-    });
-
-    testWidgets('Yes: confirm next semester, dates and ticked subjects', (tester) async {
-      final repo = FakeSemesterRepository(catalog: const [
-        CatalogSubject(id: 'a', name: 'Compiler Construction', credits: 4),
-        CatalogSubject(id: 'b', name: 'Computer Networks', credits: 3),
-      ]);
       await _pump(tester, repo, const SemesterStatusCard());
       await tester.tap(find.byKey(const Key('semester-yes')));
       await tester.pumpAndSettle();
 
       expect(find.text('End 3-1'), findsOneWidget);
-      expect(find.text('These are the usual dates. Change them if yours differ.'), findsOneWidget);
+      expect(
+        find.text('These are the usual dates. Change them if yours differ.'),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('catalog-b'))); // untick
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('confirm-close-semester')));
+      await tester.ensureVisible(
+        find.byKey(const Key('confirm-close-semester')),
+      );
       await tester.tap(find.byKey(const Key('confirm-close-semester')));
       await tester.pumpAndSettle();
 
@@ -98,10 +123,16 @@ void main() {
     });
 
     testWidgets('on break: links to study hours', (tester) async {
-      final repo = FakeSemesterRepository(semesters: [
-        semester(label: '2027-S2', semester: 2,
-            startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15)),
-      ]);
+      final repo = FakeSemesterRepository(
+        semesters: [
+          semester(
+            label: '2027-S2',
+            semester: 2,
+            startsOn: DateTime(2027, 1, 6),
+            endsOn: DateTime(2027, 5, 15),
+          ),
+        ],
+      );
       await _pump(tester, repo, const SemesterStatusCard());
       expect(find.text('On break before 3-2'), findsOneWidget);
       await tester.tap(find.byKey(const Key('semester-break-hours')));
@@ -111,10 +142,13 @@ void main() {
   });
 
   test('exams ahead text', () {
-    expect(examsAheadText([
-      ExamAhead('OS', 'quiz1', DateTime(2027, 1, 3)),
-      ExamAhead('CN', 'compre', DateTime(2027, 1, 5)),
-    ]), 'OS Quiz 1 on 3 Jan (+1 more)');
+    expect(
+      examsAheadText([
+        ExamAhead('OS', 'quiz1', DateTime(2027, 1, 3)),
+        ExamAhead('CN', 'compre', DateTime(2027, 1, 5)),
+      ]),
+      'OS Quiz 1 on 3 Jan (+1 more)',
+    );
   });
 
   group('Past semesters', () {
@@ -124,21 +158,41 @@ void main() {
       closedAt: DateTime(2027, 1, 2),
       summary: SemesterSummary.fromJson({
         'subjects': [
-          {'name': 'Operating Systems', 'short_name': 'OS', 'credits': 4,
-           'focused_minutes': 120, 'topics_done': 3,
-           'exams': [{'type': 'quiz1', 'date': '2026-09-10'}, {'type': 'compre', 'date': '2026-12-10'}]},
+          {
+            'name': 'Operating Systems',
+            'short_name': 'OS',
+            'credits': 4,
+            'focused_minutes': 120,
+            'topics_done': 3,
+            'exams': [
+              {'type': 'quiz1', 'date': '2026-09-10'},
+              {'type': 'compre', 'date': '2026-12-10'},
+            ],
+          },
         ],
         'total_focused_minutes': 120,
         'tasks_done': 7,
-        'cgpa': {'current_cgpa': 8.0, 'credits_completed': 60, 'target_cgpa': 8.5},
+        'cgpa': {
+          'current_cgpa': 8.0,
+          'credits_completed': 60,
+          'target_cgpa': 8.5,
+        },
       }),
     );
-    final open = semester(id: 'sem-next', label: '2027-S2', semester: 2,
-        startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15));
+    final open = semester(
+      id: 'sem-next',
+      label: '2027-S2',
+      semester: 2,
+      startsOn: DateTime(2027, 1, 6),
+      endsOn: DateTime(2027, 5, 15),
+    );
 
     testWidgets('card shows exam names, not raw types', (tester) async {
-      await _pump(tester, FakeSemesterRepository(semesters: [open, closed]),
-          const PastSemestersSection());
+      await _pump(
+        tester,
+        FakeSemesterRepository(semesters: [open, closed]),
+        const PastSemestersSection(),
+      );
       expect(find.text('3-1'), findsOneWidget);
       expect(find.textContaining('Quiz 1 10 Sep'), findsOneWidget);
       expect(find.textContaining('Compre 10 Dec'), findsOneWidget);
@@ -147,7 +201,9 @@ void main() {
       expect(find.text('2.0 h focused · 7 tasks done'), findsOneWidget);
     });
 
-    testWidgets('Add result: CGPA and credits as entered, SGPA optional', (tester) async {
+    testWidgets('Add result: CGPA and credits as entered, SGPA optional', (
+      tester,
+    ) async {
       final repo = FakeSemesterRepository(semesters: [open, closed]);
       await _pump(tester, repo, const PastSemestersSection());
       await tester.tap(find.byKey(const Key('add-result-2026-S1')));
@@ -155,7 +211,10 @@ void main() {
 
       // Credits prefilled with completed (60) + this semester's (20).
       expect(find.widgetWithText(TextField, '80'), findsOneWidget);
-      expect(find.text('Your CGPA target uses this CGPA and these credits.'), findsOneWidget);
+      expect(
+        find.text('Your CGPA target uses this CGPA and these credits.'),
+        findsOneWidget,
+      );
 
       await tester.enterText(find.byKey(const Key('result-cgpa')), '10.5');
       await tester.tap(find.byKey(const Key('result-save')));
@@ -167,15 +226,32 @@ void main() {
       await tester.enterText(find.byKey(const Key('result-credits')), '81');
       await tester.tap(find.byKey(const Key('result-save')));
       await tester.pumpAndSettle();
-      expect(repo.lastResult, (id: 'sem-old', cgpa: 8.42, credits: 81, sgpa: null));
+      expect(repo.lastResult, (
+        id: 'sem-old',
+        cgpa: 8.42,
+        credits: 81,
+        sgpa: null,
+      ));
     });
 
-    testWidgets('an older semester says it only stores its result', (tester) async {
-      final older = semester(id: 'sem-older', label: '2026-S2', semester: 2, year: 2,
-          startsOn: DateTime(2026, 1, 6), endsOn: DateTime(2026, 5, 15),
-          closedAt: DateTime(2026, 6, 1), summary: const SemesterSummary());
-      await _pump(tester, FakeSemesterRepository(semesters: [open, closed, older]),
-          const PastSemestersSection());
+    testWidgets('an older semester says it only stores its result', (
+      tester,
+    ) async {
+      final older = semester(
+        id: 'sem-older',
+        label: '2026-S2',
+        semester: 2,
+        year: 2,
+        startsOn: DateTime(2026, 1, 6),
+        endsOn: DateTime(2026, 5, 15),
+        closedAt: DateTime(2026, 6, 1),
+        summary: const SemesterSummary(),
+      );
+      await _pump(
+        tester,
+        FakeSemesterRepository(semesters: [open, closed, older]),
+        const PastSemestersSection(),
+      );
       await tester.tap(find.byKey(const Key('add-result-2026-S2')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Only your latest semester'), findsOneWidget);
@@ -183,13 +259,23 @@ void main() {
   });
 
   group('Profile semester card', () {
-    testWidgets('reopen refused because of subjects says to remove them first',
-        (tester) async {
+    testWidgets('reopen refused because of subjects says to remove them first', (
+      tester,
+    ) async {
       final repo = FakeSemesterRepository(
         semesters: [
-          semester(id: 'sem-next', label: '2027-S2', semester: 2,
-              startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15)),
-          semester(id: 'sem-old', closedAt: DateTime(2027, 1, 2), summary: const SemesterSummary()),
+          semester(
+            id: 'sem-next',
+            label: '2027-S2',
+            semester: 2,
+            startsOn: DateTime(2027, 1, 6),
+            endsOn: DateTime(2027, 5, 15),
+          ),
+          semester(
+            id: 'sem-old',
+            closedAt: DateTime(2027, 1, 2),
+            summary: const SemesterSummary(),
+          ),
         ],
         reopenError: const SemesterException('refused', code: 'SM003'),
       );
@@ -201,15 +287,22 @@ void main() {
       await tester.tap(find.text('Reopen'));
       await tester.pumpAndSettle();
       expect(
-        find.text('You have added subjects to 3-2. Remove them on the Subjects page first, '
-            'then reopen 3-1.'),
+        find.text(
+          'You have added subjects to 3-2. Remove them on the Subjects page first, '
+          'then reopen 3-1.',
+        ),
         findsOneWidget,
       );
     });
 
     testWidgets('no semester yet: set one up', (tester) async {
       final repo = FakeSemesterRepository(semesters: []);
-      await _pump(tester, repo, const SemesterProfileCard(), today: DateTime(2026, 9, 1));
+      await _pump(
+        tester,
+        repo,
+        const SemesterProfileCard(),
+        today: DateTime(2026, 9, 1),
+      );
       expect(find.text('No current semester yet.'), findsOneWidget);
       await tester.tap(find.byKey(const Key('profile-first-semester')));
       await tester.pumpAndSettle();
@@ -220,12 +313,18 @@ void main() {
       expect(find.text('Semester 1-1'), findsOneWidget);
     });
 
-    testWidgets('End is offered any time, with the exam-ahead warning first',
-        (tester) async {
+    testWidgets('End is offered any time, with the exam-ahead warning first', (
+      tester,
+    ) async {
       final repo = FakeSemesterRepository(
         exams: [ExamAhead('OS', 'compre', DateTime(2026, 12, 10))],
       );
-      await _pump(tester, repo, const SemesterProfileCard(), today: DateTime(2026, 10, 1));
+      await _pump(
+        tester,
+        repo,
+        const SemesterProfileCard(),
+        today: DateTime(2026, 10, 1),
+      );
       await tester.tap(find.byKey(const Key('profile-end-semester')));
       await tester.pumpAndSettle();
       expect(find.text('An exam is still ahead'), findsOneWidget);

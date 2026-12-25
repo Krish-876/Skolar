@@ -63,7 +63,12 @@ class UsualSemesterDates {
     final os = MonthDay.parse(odd['start']), oe = MonthDay.parse(odd['end']);
     final es = MonthDay.parse(even['start']), ee = MonthDay.parse(even['end']);
     if (os == null || oe == null || es == null || ee == null) return null;
-    return UsualSemesterDates(oddStart: os, oddEnd: oe, evenStart: es, evenEnd: ee);
+    return UsualSemesterDates(
+      oddStart: os,
+      oddEnd: oe,
+      evenStart: es,
+      evenEnd: ee,
+    );
   }
 
   /// The usual window of [semester] (1 odd, 2 even) in [year].
@@ -87,7 +92,8 @@ class UsualSemesterDates {
   ({DateTime start, DateTime end}) current(int semester, DateTime today) {
     final day = dateOnly(today);
     final windows = [
-      for (final y in [day.year - 1, day.year, day.year + 1]) window(semester, y),
+      for (final y in [day.year - 1, day.year, day.year + 1])
+        window(semester, y),
     ];
     for (final w in windows) {
       if (!day.isBefore(w.start) && !day.isAfter(w.end)) return w;

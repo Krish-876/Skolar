@@ -39,7 +39,11 @@ class SemesterDatesField extends StatelessWidget {
       usual != null &&
       usual!.isUsual(semester, start!, end!);
 
-  Future<DateTime?> _pick(BuildContext context, DateTime? initial, DateTime? first) {
+  Future<DateTime?> _pick(
+    BuildContext context,
+    DateTime? initial,
+    DateTime? first,
+  ) {
     final now = DateTime.now();
     final base = initial ?? first ?? now;
     return showDatePicker(
@@ -71,7 +75,10 @@ class SemesterDatesField extends StatelessWidget {
                   final d = await _pick(context, start, null);
                   if (d == null) return;
                   // Keep the end after the start.
-                  onStartChanged(d, end != null && !end!.isAfter(d) ? null : end);
+                  onStartChanged(
+                    d,
+                    end != null && !end!.isAfter(d) ? null : end,
+                  );
                 },
               ),
             ),
@@ -109,7 +116,12 @@ class _DateTile extends StatelessWidget {
   final DateTime? value;
   final VoidCallback onTap;
 
-  const _DateTile({super.key, required this.label, required this.value, required this.onTap});
+  const _DateTile({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {

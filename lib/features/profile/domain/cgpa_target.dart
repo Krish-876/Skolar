@@ -114,13 +114,15 @@ StudentSemester? semesterAwaitingResult(
   StudentSemester? latestClosed,
 ) {
   final summary = latestClosed?.summary;
-  if (latestClosed == null || latestClosed.isOpen || summary == null) return null;
+  if (latestClosed == null || latestClosed.isOpen || summary == null)
+    return null;
   if (summary.result != null) return null;
   final atClosing = summary.cgpa;
   if (atClosing == null) return null;
   final sameCgpa = switch ((cgpa.currentCgpa, atClosing.currentCgpa)) {
     (null, null) => true,
-    (final double now, final double then) => _hundredths(now) == _hundredths(then),
+    (final double now, final double then) =>
+      _hundredths(now) == _hundredths(then),
     _ => false,
   };
   final unchanged =

@@ -65,7 +65,8 @@ class FakeSemesterRepository implements SemesterRepository {
   Future<int> countSubjects(String label) async => 0;
 
   @override
-  Future<List<ExamAhead>> examsAhead(String label, DateTime today) async => exams;
+  Future<List<ExamAhead>> examsAhead(String label, DateTime today) async =>
+      exams;
 
   @override
   Future<void> addSubjects(String label, List<String> subjectIds) async {
@@ -132,7 +133,10 @@ class FakeSemesterRepository implements SemesterRepository {
   }
 
   @override
-  Future<StudentSemester> updateDates(DateTime startsOn, DateTime endsOn) async {
+  Future<StudentSemester> updateDates(
+    DateTime startsOn,
+    DateTime endsOn,
+  ) async {
     calls.add('updateDates');
     throw UnimplementedError();
   }
@@ -151,7 +155,12 @@ class FakeSemesterRepository implements SemesterRepository {
     double? sgpa,
   }) async {
     calls.add('addResult');
-    lastResult = (id: semesterId, cgpa: cgpa, credits: creditsCompleted, sgpa: sgpa);
+    lastResult = (
+      id: semesterId,
+      cgpa: cgpa,
+      credits: creditsCompleted,
+      sgpa: sgpa,
+    );
     return true;
   }
 }

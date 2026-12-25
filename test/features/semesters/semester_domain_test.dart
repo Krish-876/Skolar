@@ -14,9 +14,20 @@ void main() {
         'odd': {'start': '08-01', 'end': '12-18'},
         'even': {'start': '01-06', 'end': '05-15'},
       })!;
-      expect(u.window(1, 2026), (start: DateTime(2026, 8, 1), end: DateTime(2026, 12, 18)));
-      expect(u.window(2, 2027), (start: DateTime(2027, 1, 6), end: DateTime(2027, 5, 15)));
-      expect(UsualSemesterDates.fromConfig({'odd': {'start': 'x'}}), isNull);
+      expect(u.window(1, 2026), (
+        start: DateTime(2026, 8, 1),
+        end: DateTime(2026, 12, 18),
+      ));
+      expect(u.window(2, 2027), (
+        start: DateTime(2027, 1, 6),
+        end: DateTime(2027, 5, 15),
+      ));
+      expect(
+        UsualSemesterDates.fromConfig({
+          'odd': {'start': 'x'},
+        }),
+        isNull,
+      );
       expect(UsualSemesterDates.fromConfig(null), isNull);
     });
 
@@ -37,8 +48,13 @@ void main() {
       final n = usualDates.next(even);
       expect((n.yearOfStudy, n.semester), (4, 1));
       expect(n.startsOn, DateTime(2027, 8, 1));
-      final five = semester(label: '2027-S2', year: 5, semester: 2,
-          startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15));
+      final five = semester(
+        label: '2027-S2',
+        year: 5,
+        semester: 2,
+        startsOn: DateTime(2027, 1, 6),
+        endsOn: DateTime(2027, 5, 15),
+      );
       expect(usualDates.next(five).yearOfStudy, 5);
     });
 
@@ -57,17 +73,35 @@ void main() {
     });
 
     test('current: the containing window, else the nearer one', () {
-      expect(usualDates.current(1, DateTime(2026, 9, 1)).start, DateTime(2026, 8, 1));
+      expect(
+        usualDates.current(1, DateTime(2026, 9, 1)).start,
+        DateTime(2026, 8, 1),
+      );
       // 25 December, says even semester: on break until 6 January.
-      expect(usualDates.current(2, DateTime(2026, 12, 25)).start, DateTime(2027, 1, 6));
+      expect(
+        usualDates.current(2, DateTime(2026, 12, 25)).start,
+        DateTime(2027, 1, 6),
+      );
       // 1 June, says even semester: it ended on 15 May.
-      expect(usualDates.current(2, DateTime(2027, 6, 1)).start, DateTime(2027, 1, 6));
+      expect(
+        usualDates.current(2, DateTime(2027, 6, 1)).start,
+        DateTime(2027, 1, 6),
+      );
     });
 
     test('isUsual', () {
-      expect(usualDates.isUsual(1, DateTime(2026, 8, 1), DateTime(2026, 12, 18)), isTrue);
-      expect(usualDates.isUsual(1, DateTime(2026, 8, 3), DateTime(2026, 12, 18)), isFalse);
-      expect(usualDates.isUsual(2, DateTime(2027, 1, 6), DateTime(2027, 5, 15)), isTrue);
+      expect(
+        usualDates.isUsual(1, DateTime(2026, 8, 1), DateTime(2026, 12, 18)),
+        isTrue,
+      );
+      expect(
+        usualDates.isUsual(1, DateTime(2026, 8, 3), DateTime(2026, 12, 18)),
+        isFalse,
+      );
+      expect(
+        usualDates.isUsual(2, DateTime(2027, 1, 6), DateTime(2027, 5, 15)),
+        isTrue,
+      );
     });
   });
 
@@ -78,7 +112,10 @@ void main() {
     });
 
     test('break and ended', () {
-      final s = semester(startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15));
+      final s = semester(
+        startsOn: DateTime(2027, 1, 6),
+        endsOn: DateTime(2027, 5, 15),
+      );
       expect(s.isOnBreak(DateTime(2026, 12, 25)), isTrue);
       expect(s.isOnBreak(DateTime(2027, 1, 6)), isFalse);
       expect(s.hasEnded(DateTime(2027, 5, 15)), isFalse);
@@ -89,13 +126,29 @@ void main() {
     test('summary and result parse', () {
       final s = SemesterSummary.fromJson({
         'subjects': [
-          {'name': 'Operating Systems', 'credits': 4, 'focused_minutes': 90, 'topics_done': 3,
-           'exams': [{'type': 'compre', 'date': '2026-12-10'}]},
+          {
+            'name': 'Operating Systems',
+            'credits': 4,
+            'focused_minutes': 90,
+            'topics_done': 3,
+            'exams': [
+              {'type': 'compre', 'date': '2026-12-10'},
+            ],
+          },
         ],
         'total_focused_minutes': 90,
         'tasks_done': 5,
-        'cgpa': {'current_cgpa': 8.0, 'credits_completed': 60, 'target_cgpa': 8.5},
-        'result': {'cgpa': 8.4, 'credits_completed': 80, 'sgpa': null, 'in_cgpa': true},
+        'cgpa': {
+          'current_cgpa': 8.0,
+          'credits_completed': 60,
+          'target_cgpa': 8.5,
+        },
+        'result': {
+          'cgpa': 8.4,
+          'credits_completed': 80,
+          'sgpa': null,
+          'in_cgpa': true,
+        },
       });
       expect(s.subjects.single.exams.single.type, 'compre');
       expect(s.result!.cgpa, 8.4);
@@ -130,16 +183,38 @@ void main() {
     expect(prefillCreditsCompleted(semester(closedAt: DateTime(2027))), isNull);
   });
 
-  test('dashboard semester range counts to today after ends_on, across years', () {
-    final (start, end) = semesterCountRange(
-      DateTime(2026, 8, 1), DateTime(2026, 12, 18), DateTime(2027, 1, 3));
-    expect(end, DateTime(2027, 1, 3));
-    final a = semesterActivity([
-      ActivityDailyRowDto.fromJson({'day': '2026-07-31', 'sessions': 9, 'counted_focus_seconds': 999}),
-      ActivityDailyRowDto.fromJson({'day': '2026-08-02', 'sessions': 2, 'counted_focus_seconds': 600}),
-      ActivityDailyRowDto.fromJson({'day': '2027-01-02', 'sessions': 1, 'counted_focus_seconds': 300}),
-    ], start, end);
-    expect(a.seconds, 900);
-    expect(a.monthlySessions, [2, 0, 0, 0, 0, 1]);
-  });
+  test(
+    'dashboard semester range counts to today after ends_on, across years',
+    () {
+      final (start, end) = semesterCountRange(
+        DateTime(2026, 8, 1),
+        DateTime(2026, 12, 18),
+        DateTime(2027, 1, 3),
+      );
+      expect(end, DateTime(2027, 1, 3));
+      final a = semesterActivity(
+        [
+          ActivityDailyRowDto.fromJson({
+            'day': '2026-07-31',
+            'sessions': 9,
+            'counted_focus_seconds': 999,
+          }),
+          ActivityDailyRowDto.fromJson({
+            'day': '2026-08-02',
+            'sessions': 2,
+            'counted_focus_seconds': 600,
+          }),
+          ActivityDailyRowDto.fromJson({
+            'day': '2027-01-02',
+            'sessions': 1,
+            'counted_focus_seconds': 300,
+          }),
+        ],
+        start,
+        end,
+      );
+      expect(a.seconds, 900);
+      expect(a.monthlySessions, [2, 0, 0, 0, 0, 1]);
+    },
+  );
 }

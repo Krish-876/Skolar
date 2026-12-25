@@ -177,7 +177,8 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
       return (start: _semesterStart, end: _semesterEnd);
     }
     final usual = ref.watch(usualSemesterDatesProvider).valueOrNull;
-    if (usual == null || _currentSemester == null) return (start: null, end: null);
+    if (usual == null || _currentSemester == null)
+      return (start: null, end: null);
     final w = usual.current(_currentSemester!, DateTime.now());
     return (start: w.start, end: w.end);
   }
@@ -204,7 +205,9 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
     final v = _cgpaValidation();
     if (!v.isValid || v.cgpa == null) return;
     if (v.semesterCredits != null) {
-      ref.read(onboardingProvider.notifier).setSemesterCredits(v.semesterCredits!);
+      ref
+          .read(onboardingProvider.notifier)
+          .setSemesterCredits(v.semesterCredits!);
     }
     final repo = ref.read(cgpaTargetRepositoryProvider);
     unawaited(

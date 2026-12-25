@@ -435,7 +435,10 @@ class SubjectsBody extends StatelessWidget {
             child: Text(
               'Semester ${state.semester!.name}',
               key: const Key('subjects-semester'),
-              style: GoogleFonts.googleSans(fontSize: 13, color: Colors.white54),
+              style: GoogleFonts.googleSans(
+                fontSize: 13,
+                color: Colors.white54,
+              ),
             ),
           ),
 

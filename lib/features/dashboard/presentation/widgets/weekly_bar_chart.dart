@@ -55,7 +55,9 @@ Map<WeeklyChartRange, List<ChartPoint>> bucketChartData(ProgressStats stats) {
     if (semStart != null)
       for (final (i, n) in stats.semesterMonthlySessions.indexed)
         ChartPoint(
-          label: DateFormat('MMM').format(DateTime(semStart.year, semStart.month + i, 1)),
+          label: DateFormat(
+            'MMM',
+          ).format(DateTime(semStart.year, semStart.month + i, 1)),
           value: n.toDouble(),
         ),
   ];

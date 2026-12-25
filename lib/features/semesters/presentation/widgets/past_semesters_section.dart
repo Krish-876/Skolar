@@ -64,7 +64,11 @@ class PastSemesterCard extends ConsumerWidget {
   /// The latest closed semester: only its result updates the CGPA data.
   final bool latest;
 
-  const PastSemesterCard({super.key, required this.semester, required this.latest});
+  const PastSemesterCard({
+    super.key,
+    required this.semester,
+    required this.latest,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -81,7 +85,10 @@ class PastSemesterCard extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(semester.name, style: _title),
-            Text(formatSemesterRange(semester.startsOn, semester.endsOn), style: _muted),
+            Text(
+              formatSemesterRange(semester.startsOn, semester.endsOn),
+              style: _muted,
+            ),
             const SizedBox(height: 10),
             Text(
               '${_hours(sum.totalFocusedMinutes)} focused · ${sum.tasksDone} tasks done',
@@ -105,10 +112,13 @@ class PastSemesterCard extends ConsumerWidget {
             if (sum.goals.isNotEmpty) ...[
               const SizedBox(height: 8),
               for (final g in sum.goals)
-                Text('${g.title}: ${_hours(g.focusedMinutes)} (goal ${g.weeklyMinutes} min a week)',
-                    style: _muted),
+                Text(
+                  '${g.title}: ${_hours(g.focusedMinutes)} (goal ${g.weeklyMinutes} min a week)',
+                  style: _muted,
+                ),
             ],
-            if (sum.deadlinesDone.isNotEmpty || sum.deadlinesMissed.isNotEmpty) ...[
+            if (sum.deadlinesDone.isNotEmpty ||
+                sum.deadlinesMissed.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
                 'Deadlines: ${sum.deadlinesDone.length} done, ${sum.deadlinesMissed.length} missed',
@@ -135,7 +145,8 @@ class PastSemesterCard extends ConsumerWidget {
               alignment: Alignment.centerRight,
               child: TextButton(
                 key: Key('add-result-${semester.label}'),
-                onPressed: () => showAddResultDialog(context, ref, semester, latest: latest),
+                onPressed: () =>
+                    showAddResultDialog(context, ref, semester, latest: latest),
                 child: Text(result == null ? 'Add result' : 'Edit result'),
               ),
             ),
@@ -266,23 +277,31 @@ class _AddResultDialogState extends ConsumerState<_AddResultDialog> {
       _error = null;
     });
     try {
-      await ref.read(semesterRepositoryProvider).addResult(
-        widget.semester.id,
-        cgpa: v.cgpa,
-        creditsCompleted: v.credits,
-        sgpa: v.sgpa,
-      );
+      await ref
+          .read(semesterRepositoryProvider)
+          .addResult(
+            widget.semester.id,
+            cgpa: v.cgpa,
+            creditsCompleted: v.credits,
+            sgpa: v.sgpa,
+          );
       if (mounted) Navigator.of(context).pop(true);
     } on SemesterException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not save. Check your connection.');
+      if (mounted)
+        setState(() => _error = 'Could not save. Check your connection.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Widget _field(String key, String label, TextEditingController c, {bool decimal = true}) => Padding(
+  Widget _field(
+    String key,
+    String label,
+    TextEditingController c, {
+    bool decimal = true,
+  }) => Padding(
     padding: const EdgeInsets.only(top: 12),
     child: TextField(
       key: Key(key),
@@ -290,10 +309,15 @@ class _AddResultDialogState extends ConsumerState<_AddResultDialog> {
       enabled: !_busy,
       keyboardType: TextInputType.numberWithOptions(decimal: decimal),
       inputFormatters: [
-        FilteringTextInputFormatter.allow(decimal ? RegExp(r'[0-9.]') : RegExp(r'[0-9]')),
+        FilteringTextInputFormatter.allow(
+          decimal ? RegExp(r'[0-9.]') : RegExp(r'[0-9]'),
+        ),
       ],
       style: _body.copyWith(fontSize: 15),
-      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+      ),
     ),
   );
 
@@ -309,7 +333,12 @@ class _AddResultDialogState extends ConsumerState<_AddResultDialog> {
           children: [
             Text('Enter what your grade sheet shows.', style: _muted),
             _field('result-cgpa', 'New CGPA', _cgpa),
-            _field('result-credits', 'Total credits completed', _credits, decimal: false),
+            _field(
+              'result-credits',
+              'Total credits completed',
+              _credits,
+              decimal: false,
+            ),
             _field('result-sgpa', 'SGPA (optional)', _sgpa),
             const SizedBox(height: 10),
             Text(
@@ -321,7 +350,11 @@ class _AddResultDialogState extends ConsumerState<_AddResultDialog> {
             ),
             if (_error != null) ...[
               const SizedBox(height: 10),
-              Text(_error!, key: const Key('result-error'), style: _body.copyWith(color: AppTheme.wishlist)),
+              Text(
+                _error!,
+                key: const Key('result-error'),
+                style: _body.copyWith(color: AppTheme.wishlist),
+              ),
             ],
           ],
         ),

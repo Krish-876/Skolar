@@ -48,10 +48,13 @@ class _SemesterSubjectsChecklistState
       _error = null;
     });
     try {
-      await ref.read(semesterRepositoryProvider).addSubjects(widget.semester.label, ids);
+      await ref
+          .read(semesterRepositoryProvider)
+          .addSubjects(widget.semester.label, ids);
       await refreshAfterSemesterChange(ref);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Could not add them. Check your connection.');
+      if (mounted)
+        setState(() => _error = 'Could not add them. Check your connection.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -97,12 +100,20 @@ class _SemesterSubjectsChecklistState
                 value: ticked.contains(c.id),
                 onChanged: _busy
                     ? null
-                    : (v) => setState(() => v == true ? ticked.add(c.id) : ticked.remove(c.id)),
+                    : (v) => setState(
+                        () =>
+                            v == true ? ticked.add(c.id) : ticked.remove(c.id),
+                      ),
                 title: Text(c.name, style: _body),
                 subtitle: c.credits == null
                     ? null
-                    : Text('${c.credits} credits',
-                        style: _body.copyWith(fontSize: 12, color: Colors.white54)),
+                    : Text(
+                        '${c.credits} credits',
+                        style: _body.copyWith(
+                          fontSize: 12,
+                          color: Colors.white54,
+                        ),
+                      ),
               ),
             if (_error != null)
               Text(_error!, style: _body.copyWith(color: AppTheme.wishlist)),
@@ -115,7 +126,10 @@ class _SemesterSubjectsChecklistState
               enabled: !_busy && ticked.isNotEmpty,
               onTap: _busy || ticked.isEmpty
                   ? null
-                  : () => _add([for (final c in items) if (ticked.contains(c.id)) c.id]),
+                  : () => _add([
+                      for (final c in items)
+                        if (ticked.contains(c.id)) c.id,
+                    ]),
             ),
           ],
         );

@@ -80,7 +80,8 @@ class _AskEnded extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final exams = ref.watch(openSemesterExamsAheadProvider).valueOrNull ?? const [];
+    final exams =
+        ref.watch(openSemesterExamsAheadProvider).valueOrNull ?? const [];
     return _Frame(
       icon: Icons.event_available_rounded,
       children: [
@@ -107,7 +108,8 @@ class _AskEnded extends ConsumerWidget {
             ),
             TextButton(
               key: const Key('semester-yes'),
-              onPressed: () => endSemesterFlow(context, ref, open, examsAlreadyShown: true),
+              onPressed: () =>
+                  endSemesterFlow(context, ref, open, examsAlreadyShown: true),
               child: const Text('Yes'),
             ),
           ],

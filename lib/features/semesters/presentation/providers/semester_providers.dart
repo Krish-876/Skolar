@@ -30,13 +30,20 @@ final openSemesterProvider = FutureProvider<StudentSemester?>((ref) async {
 });
 
 /// Closed semesters, newest first.
-final pastSemestersProvider = FutureProvider<List<StudentSemester>>((ref) async {
+final pastSemestersProvider = FutureProvider<List<StudentSemester>>((
+  ref,
+) async {
   final all = await ref.watch(semestersProvider.future);
-  return [for (final s in all) if (!s.isOpen) s];
+  return [
+    for (final s in all)
+      if (!s.isOpen) s,
+  ];
 });
 
 /// Null when the config row cannot be read: date fields then start empty.
-final usualSemesterDatesProvider = FutureProvider<UsualSemesterDates?>((ref) async {
+final usualSemesterDatesProvider = FutureProvider<UsualSemesterDates?>((
+  ref,
+) async {
   try {
     return await ref.watch(semesterRepositoryProvider).getUsualDates();
   } catch (_) {
@@ -45,14 +52,15 @@ final usualSemesterDatesProvider = FutureProvider<UsualSemesterDates?>((ref) asy
 });
 
 /// Exams still ahead in the open semester.
-final openSemesterExamsAheadProvider = FutureProvider.autoDispose<List<ExamAhead>>((
-  ref,
-) async {
-  final open = await ref.watch(openSemesterProvider.future);
-  if (open == null) return const [];
-  final today = ref.watch(semesterClockProvider)();
-  return ref.watch(semesterRepositoryProvider).examsAhead(open.label, today);
-});
+final openSemesterExamsAheadProvider =
+    FutureProvider.autoDispose<List<ExamAhead>>((ref) async {
+      final open = await ref.watch(openSemesterProvider.future);
+      if (open == null) return const [];
+      final today = ref.watch(semesterClockProvider)();
+      return ref
+          .watch(semesterRepositoryProvider)
+          .examsAhead(open.label, today);
+    });
 
 /// "Not yet" hides the end-of-semester question for this many days.
 const semesterNotYetDays = 3;
@@ -88,7 +96,9 @@ final semesterStatusProvider = FutureProvider<SemesterStatus>((ref) async {
   if (open.isOnBreak(today)) return SemesterOnBreak(open);
   if (!open.hasEnded(today)) return const SemesterQuiet();
   final prefs = await SharedPreferences.getInstance();
-  final until = DateTime.tryParse(prefs.getString(_notYetKey(open.label)) ?? '');
+  final until = DateTime.tryParse(
+    prefs.getString(_notYetKey(open.label)) ?? '',
+  );
   if (until != null && today.isBefore(until)) return const SemesterQuiet();
   return SemesterAskEnded(open);
 });
