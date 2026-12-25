@@ -7,6 +7,7 @@ library;
 /// backend/nova/services/knowledge_tracks.py (TRACKS). A track that is not
 /// listed here is never shown: the app never shows a raw id.
 const placementTrackNames = <String, String>{
+  'programming': 'Programming',
   'dsa': 'Data Structures and Algorithms',
   'os': 'Operating Systems',
   'dbms': 'Database Management Systems',

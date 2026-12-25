@@ -19,6 +19,7 @@ Back to [README](README.md).
 - [Supabase Storage](#supabase-storage)
 - [RLS Conventions](#rls-conventions)
 - [Placement Tracks](#placement-tracks-20261225100000-20261225110000)
+- [Programming and DSA Tracks](#programming-and-dsa-tracks-20270101090000)
 - [Migrations](#migrations)
 - [Planned Tables](#planned-tables)
 
@@ -548,6 +549,31 @@ Nova chat, the weekly plan and deadlines share.
   summaries are not rewritten.
 
 SQL checks: `scripts/test_one_goal.sql`.
+
+## Programming and DSA Tracks (`20270101090000`)
+
+`20270101090000_programming_dsa_tracks.sql` seeds the `programming` and `dsa`
+tracks from `docs/curriculum/programming-and-dsa.md` (a map of topics; Nova
+chooses each student's route) and adds what they need:
+
+- New columns, all additive and nullable (existing rows keep NULL):
+  `study_topics.move_on_check` (at most 300 characters), `why_it_matters`,
+  `how_deep`, `what_to_skip` (at most 200 each; not blank when set);
+  `study_resources.sort_order` (default 0) and `study_resources.language`
+  (NULL = any language, else a lowercase id such as `'cpp'`).
+- `study_resources.kind` also allows `'practice'` (a linked problem). The
+  CHECK is replaced by a wider one only while it lacks `'practice'`; no row
+  changes. The app shows only `primary` and `backup` links.
+- 49 base topics (15 `programming`, 34 `dsa`; fixed ids `b0a00000-…` and
+  `b0d5a000-…`; `target_week` NULL; extras `is_optional`; `counter_total` =
+  linked problems), 80 prerequisites (some `dsa` topics need `programming`
+  ones) and 208 links. Every insert is `ON CONFLICT DO NOTHING`, so running it
+  twice changes nothing and a later fix is never overwritten. It starts no
+  track and touches no student table.
+- Checks: `backend/tests/test_programming_dsa_curriculum.py` (document and
+  migration match), `test_programming_dsa_planner.py` (plans of students who
+  started neither track do not change) and
+  `scripts/test_programming_dsa_tracks.sql` (on a database, rolled back).
 
 ## Migrations
 

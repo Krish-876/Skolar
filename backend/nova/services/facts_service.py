@@ -7,11 +7,14 @@ Nova's reasoning pass uses at trigger time.
 
 import logging
 import re
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, cast
 
 from nova.schemas.facts_snapshot import FactsSnapshot
 from nova.services.activity_facts import build_activity_facts, fetch_activity_rows
+from nova.services.clients import is_thread_safe_supabase
 from nova.services.local_date import student_today
 from nova.services.study_planner_service import (
     CAPACITY_KEY,
@@ -29,6 +32,8 @@ WEEK_START_KEY = "week_start_day"
 DEFAULT_WEEK_START_DAY = 7  # Sunday, like the global nova_config row and the add_task RPC
 OPEN_TASK_DAYS = 7  # today .. today + 6
 MAX_OPEN_TASKS = 20
+# get_facts_snapshot's reads run on at most this many pool threads, plus the calling thread.
+FACTS_READ_WORKERS = 6
 _MAX_TASK_TEXT = 80
 _WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _WEEK_START_TEXT = re.compile(r"\+?0*([1-7])")
@@ -481,17 +486,35 @@ def _parse_day(value: Any) -> date | None:
     return None
 
 
-def _build_activity(supabase: Client, user_id: str, today: date, week_start_day: int) -> dict[str, Any]:
-    """build_activity_facts() over fetch_activity_rows(); {} when there is no task or focus row at all,
-    so an empty history (or a failed fetch) reads as "no activity data", not as a week of zeros."""
+_ActivityRows = tuple[list[dict[str, Any]], list[dict[str, Any]]]
+
+
+def _fetch_activity_rows_safe(supabase: Client, user_id: str, today: date) -> _ActivityRows | None:
+    """fetch_activity_rows(), or None when it failed."""
     try:
-        tasks_rows, activity_rows = fetch_activity_rows(supabase, user_id, today)
-        if not tasks_rows and not activity_rows:
-            return {}
+        return fetch_activity_rows(supabase, user_id, today)
+    except Exception:
+        logger.warning("Could not build activity facts for Nova.", exc_info=True)
+        return None
+
+
+def _activity_from_rows(rows: _ActivityRows | None, today: date, week_start_day: int) -> dict[str, Any]:
+    """build_activity_facts() over the activity rows; {} when there is no task or focus row at all,
+    so an empty history (or a failed fetch) reads as "no activity data", not as a week of zeros."""
+    if rows is None:
+        return {}
+    tasks_rows, activity_rows = rows
+    if not tasks_rows and not activity_rows:
+        return {}
+    try:
         return build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=week_start_day)
     except Exception:
         logger.warning("Could not build activity facts for Nova.", exc_info=True)
         return {}
+
+
+def _build_activity(supabase: Client, user_id: str, today: date, week_start_day: int) -> dict[str, Any]:
+    return _activity_from_rows(_fetch_activity_rows_safe(supabase, user_id, today), today, week_start_day)
 
 
 def _activity_fields(supabase: Client, user_id: str, today: date | None = None) -> dict[str, Any]:
@@ -527,31 +550,148 @@ def _fetch_knowledge_levels(supabase: Client, user_id: str) -> dict[str, str]:
     return knowledge_levels(rows, uid)
 
 
-def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
-    profile = _fetch_own_profile(supabase, user_id)
-    semester = _semester_fields(supabase, user_id, student_today())
-    label = semester["semester"]["label"] if semester["semester"] else None
-    user_subjects = _fetch_user_subjects(supabase, user_id, label)
-    user_subject_ids = _user_subject_ids(user_subjects)
-    test_attempt_ids = _test_attempt_ids(supabase, user_id)
+def _can_read_in_parallel(supabase: Client) -> bool:
+    """Whether ``supabase`` may be used from several threads at once.
 
-    question_results = _fetch_question_results(supabase, test_attempt_ids)
-    staleness_tracker = _fetch_staleness(supabase, user_id)
-    user_topic_weights = _fetch_topic_weights(supabase, user_id)
+    A plain supabase-py client is not: its default httpx client speaks HTTP/2, and httpx's HTTP/2
+    connection breaks when threads share it (a stress test failed 18 of 1000 fact loads with
+    RemoteProtocolError, ReadError, "deque mutated during iteration" and KeyError). Only Nova's
+    own client (clients.get_supabase_client: HTTP/1.1, one connection per request in flight)
+    qualifies. In-memory test doubles are read from several threads too."""
+    if isinstance(supabase, Client):
+        return is_thread_safe_supabase(supabase)
+    return True
 
-    topic_ids = _collect_topic_ids(
-        question_results, staleness_tracker, user_topic_weights
-    )
+
+def _share_rest_client(supabase: Client) -> None:
+    """Builds the client's REST (PostgREST) client now, on this thread.
+
+    supabase-py builds it lazily on first use, without a lock, so threads racing there could each
+    build one. Building it first leaves only per-call state to the threads: every ``.table()``
+    call returns a new request builder with its own params and headers. That is not enough on its
+    own: the httpx client underneath must also be HTTP/1.1 (see _can_read_in_parallel). Test
+    doubles have nothing to build."""
+    if isinstance(supabase, Client):
+        _ = supabase.postgrest
+
+
+def _done(fn: Callable[..., Any], *args: Any) -> Future:
+    """Runs ``fn`` on this thread and keeps its result or error in a Future, so it is raised
+    in the same order as the pool's reads."""
+    future: Future = Future()
+    try:
+        future.set_result(fn(*args))
+    except Exception as e:
+        future.set_exception(e)
+    return future
+
+
+def _question_results(supabase: Client, user_id: str) -> list[dict]:
+    return _fetch_question_results(supabase, _test_attempt_ids(supabase, user_id))
+
+
+def _subject_topics(supabase: Client, user_subjects: list[dict], extra: Callable[[], list[str]]) -> list[dict]:
+    """Topics of the current subjects, then any other topic the rows from ``extra()`` point at."""
     topics = _fetch_topics_for_subjects(supabase, user_subjects)
+    topic_ids = extra()
     if topic_ids:
         more_topics = _fetch_topics(supabase, topic_ids)
         seen = {t["id"] for t in topics}
         for t in more_topics:
             if t["id"] not in seen:
                 topics.append(t)
+    return topics
+
+
+def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
+    """The student's full snapshot.
+
+    With a client that is safe to share across threads (see _can_read_in_parallel), independent
+    reads run at once on a small pool (FACTS_READ_WORKERS threads), and the chain that needs
+    earlier results (open semester -> its subjects -> their topics) runs on this thread
+    meanwhile. Any other client is read one call at a time, on this thread. Results are taken in
+    the order the reads used to run one by one, so the snapshot is the same and the error
+    raised, if any, is the one that used to be raised."""
+    if not _can_read_in_parallel(supabase):
+        return _read_snapshot(_done, supabase, user_id)
+    _share_rest_client(supabase)
+    pool = ThreadPoolExecutor(max_workers=FACTS_READ_WORKERS, thread_name_prefix="nova-facts")
+    try:
+        return _read_snapshot(pool.submit, supabase, user_id)
+    finally:
+        # Every read has finished when a snapshot is returned. After an error, reads not yet
+        # started are dropped and the ones running finish in the background.
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str) -> FactsSnapshot:
+    """``submit(fn, *args)`` runs a read that needs no other read: on the pool, or at once."""
+    # Longest independent chains first: the pool starts reads in this order.
+    question_results_f = submit(_question_results, supabase, user_id)
+    activity_day = student_today()
+    config_f = submit(_fetch_nova_config, supabase, user_id)
+    activity_rows_f = submit(_fetch_activity_rows_safe, supabase, user_id, activity_day)
+    open_tasks_f = submit(_fetch_open_tasks, supabase, user_id, activity_day)
+    staleness_f = submit(_fetch_staleness, supabase, user_id)
+    weights_f = submit(_fetch_topic_weights, supabase, user_id)
+    profile_f = submit(_fetch_own_profile, supabase, user_id)
+    capacity_f = submit(_fetch_capacity_today, supabase, user_id)
+    standing_f = submit(_fetch_confirmed_active, supabase, "standing_flags", user_id)
+    situation_f = submit(_fetch_confirmed_active, supabase, "situation_flags", user_id)
+    history_f = submit(_fetch_confirmed_active, supabase, "nova_history", user_id)
+    career_f = submit(_fetch_career_units, supabase, user_id)
+    plans_f = submit(_fetch_study_plans, supabase, user_id)
+    knowledge_f = submit(_fetch_knowledge_levels, supabase, user_id)
+
+    # The dependent chain, on this thread. Each step runs only if the one before it succeeded.
+    semester_f = _done(_semester_fields, supabase, user_id, student_today())
+    subjects_f: Future | None = None
+    exams_f: Future | None = None
+    topics_f: Future | None = None
+    if semester_f.exception() is None:
+        semester = semester_f.result()
+        label = semester["semester"]["label"] if semester["semester"] else None
+        subjects_f = _done(_fetch_user_subjects, supabase, user_id, label)
+        if subjects_f.exception() is None:
+            user_subjects = subjects_f.result()
+            exams_f = submit(_fetch_exams, supabase, _user_subject_ids(user_subjects))
+            topics_f = _done(
+                _subject_topics,
+                supabase,
+                user_subjects,
+                lambda: _collect_topic_ids(question_results_f.result(), staleness_f.result(), weights_f.result()),
+            )
+
+    # Taken in the old one-by-one order: profile, semester, subjects, question results,
+    # staleness, topic weights, topics, then the rest as the snapshot lists them.
+    profile = profile_f.result()
+    semester = semester_f.result()
+    user_subjects = _required(subjects_f).result()
+    question_results = question_results_f.result()
+    staleness_tracker = staleness_f.result()
+    user_topic_weights = weights_f.result()
+    topics = _required(topics_f).result()
+
+    snapshot_taken_at = datetime.now(timezone.utc)
+    user_subject_exams = _required(exams_f).result()
+    capacity_today = capacity_f.result()
+    standing_flags = standing_f.result()
+    situation_flags = situation_f.result()
+    nova_history = history_f.result()
+    career_units = career_f.result()
+    study_plans = plans_f.result()
+    config = config_f.result()
+    week_start_day = week_start_day_from_config(config, user_id)
+    activity = {
+        "today": activity_day.isoformat(),
+        "activity": _activity_from_rows(activity_rows_f.result(), activity_day, week_start_day),
+        "open_tasks": open_tasks_f.result(),
+        "study_minutes_by_weekday": study_minutes_from_config(config, user_id),
+    }
+    knowledge = knowledge_f.result()
 
     return FactsSnapshot(
-        snapshot_taken_at=datetime.now(timezone.utc),
+        snapshot_taken_at=snapshot_taken_at,
         full_name=profile.get("full_name"),
         academic_year=semester.get("academic_year", profile.get("academic_year")),
         branch=profile.get("branch"),
@@ -559,22 +699,30 @@ def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
         dual_branch=profile.get("dual_branch"),
         study_capacity=profile.get("study_capacity"),
         user_subjects=user_subjects,
-        user_subject_exams=_fetch_exams(supabase, user_subject_ids),
-        capacity_today=_fetch_capacity_today(supabase, user_id),
+        user_subject_exams=user_subject_exams,
+        capacity_today=capacity_today,
         staleness_tracker=staleness_tracker,
-        standing_flags=_fetch_confirmed_active(supabase, "standing_flags", user_id),
-        situation_flags=_fetch_confirmed_active(supabase, "situation_flags", user_id),
-        nova_history=_fetch_confirmed_active(supabase, "nova_history", user_id),
-        career_units=_fetch_career_units(supabase, user_id),
+        standing_flags=standing_flags,
+        situation_flags=situation_flags,
+        nova_history=nova_history,
+        career_units=career_units,
         question_results=question_results,
         user_topic_weights=user_topic_weights,
-        study_plans=_fetch_study_plans(supabase, user_id),
+        study_plans=study_plans,
         topics=topics,
-        **_activity_fields(supabase, user_id),
-        knowledge_levels=_fetch_knowledge_levels(supabase, user_id),
+        **activity,
+        knowledge_levels=knowledge,
         semester=semester["semester"],
         past_semesters=semester["past_semesters"],
     )
+
+
+def _required(future: Future | None) -> Future:
+    """A step of the dependent chain; None only when an earlier step failed, and that step's
+    error is always raised first."""
+    if future is None:
+        raise RuntimeError("facts read skipped after an earlier failure")
+    return future
 
 
 def fetch_partial(
