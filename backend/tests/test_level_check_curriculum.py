@@ -11,6 +11,7 @@ from tests.level_check_data import (
     ID,
     KEY,
     MIGRATION,
+    catalog,
     checks_not_cpp,
     est_minutes,
     migration_sql,
@@ -100,6 +101,7 @@ def test_the_rules_decided_for_the_level_check_are_written_down():
         "Any DSA level-check problem solved alone (in a passed part, a failed one, or one stopped in the middle) "
         "proves programming, even when the programming part was tried and failed: P1 to P10 and P12 count as known, "
         "and P13 is likely known",
+        'It also makes D1 ("Your first LeetCode problems") known',
         "It also ends when the student fails DSA basics after solving at least one DSA level-check problem alone",
         '"I know Java, not C++" saves Java; "I don\'t know Java" saves nothing',
         "If two languages remain, or they only name C, nothing is saved and Nova asks which of C++, Java, Python "
@@ -223,3 +225,10 @@ def test_migration_comes_after_the_seed_it_needs_and_is_the_newest():
     assert MIGRATION.name == "20270103090000_level_check.sql"
     assert names[-1] == MIGRATION.name
     assert names.index("20270101090000_programming_dsa_tracks.sql") < names.index(MIGRATION.name)
+
+
+def test_the_first_leetcode_topic_named_in_code_is_d1():
+    from nova.services.level_check import FIRST_LEETCODE_TOPIC
+
+    assert ID["D1"] == FIRST_LEETCODE_TOPIC
+    assert catalog().topics[FIRST_LEETCODE_TOPIC].name == "Your first LeetCode problems"

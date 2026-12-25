@@ -314,8 +314,9 @@ def test_level_check_route_returns_the_state_for_the_signed_in_student(client, m
                              "dsa_hard": "passed"}
     assert {k["name"] for k in body["known"]} >= {'Hard problems: arrays and strings', 'Hard problems: lists, trees, heaps and graphs'}
     likely = {e["topic"]: e for e in body["likely_known"]}
-    assert likely["Your first LeetCode problems"]["confirm_with"] == "Fizz Buzz"
-    assert likely["Your first LeetCode problems"]["minutes"] == 10
+    assert "Your first LeetCode problems" in {k["name"] for k in body["known"]}  # a DSA problem solved alone
+    arrays = likely["Arrays: walking through and changing in place"]
+    assert arrays["confirm_with"] == "Best Time to Buy and Sell Stock" and arrays["minutes"] == 30
     p2 = next(t for t in body["topics"] if t["id"] == "b0a00000-0000-4000-8000-000000001002")
     assert (p2["minutes"], p2["problem_count"], p2["move_on_check"]) == (65, 1, "50A accepted.")
     assert len(p2["usable_problem_ids"]) == 1

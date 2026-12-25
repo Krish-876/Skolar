@@ -133,14 +133,16 @@ def test_passing_dsa_basics_proves_programming():
     assert {f"P{i}" for i in range(1, 11)} | {"P12"} <= known
     assert "P11" not in keys(state, KNOWN) and "P11" not in keys(state, LIKELY)  # offered normally
     assert "P13" in keys(state, LIKELY)
-    assert {"D1", "D2", "D3", "D5", "D6", "D8", "D9", "D11", "D12", "D13"} == keys(state, LIKELY) - {"P13"}
+    assert "D1" in known  # any DSA problem solved alone
+    assert {"D2", "D3", "D5", "D6", "D8", "D9", "D11", "D12", "D13"} == keys(state, LIKELY) - {"P13"}
     assert state.next_part == "dsa_patterns"
 
 
 def test_an_untried_dsa_part_below_a_passed_one_is_likely_known_tested_topics_included():
     state = evaluate(CAT, None, part("dsa_patterns"))
-    basics = {f"D{i}" for i in range(1, 14)}
+    basics = {f"D{i}" for i in range(2, 14)}
     assert basics <= keys(state, LIKELY)  # D4, D10 and D7 too: their check was not tried
+    assert "D1" in keys(state, KNOWN)  # a DSA problem was solved alone
     assert {"D15", "D23", "D22"} <= keys(state, KNOWN)
     assert state.next_part == "dsa_hard"
 
@@ -252,28 +254,29 @@ def test_a_part_stopped_in_the_middle_is_carried_on_and_judged_like_a_failed_one
 
 
 def test_confirming_problem_solved_alone_makes_the_topic_known():
-    fizz = practice_id("D1", "Fizz Buzz")  # the last of three guided problems
-    state = evaluate(CAT, None, part("dsa_basics") + [linked(fizz)])
-    assert state.standings[ID["D1"]].kind == KNOWN and state.standings[ID["D1"]].reason == "confirmed"
+    stock = practice_id("D2", "Best Time to Buy and Sell Stock")  # the last of four with the same minutes
+    state = evaluate(CAT, None, part("dsa_basics") + [linked(stock)])
+    assert state.standings[ID["D2"]].kind == KNOWN and state.standings[ID["D2"]].reason == "confirmed"
 
 
 def test_another_problem_of_the_topic_does_not_confirm_it():
-    state = evaluate(CAT, None, part("dsa_basics") + [linked(practice_id("D1", "Running Sum of 1d Array"))])
-    assert state.standings[ID["D1"]].kind == LIKELY
+    state = evaluate(CAT, None, part("dsa_basics") + [linked(practice_id("D2", "Move Zeroes"))])
+    assert state.standings[ID["D2"]].kind == LIKELY
 
 
 @pytest.mark.parametrize("outcome", ["with_help", "could_not"])
 def test_confirming_problem_not_solved_alone_means_the_topic_is_learnt_normally(outcome):
-    state = evaluate(CAT, None, part("dsa_basics") + [linked(practice_id("D1", "Fizz Buzz"), outcome)])
-    assert ID["D1"] not in state.standings and ID["D1"] in state.confirm_failed
+    stock = practice_id("D2", "Best Time to Buy and Sell Stock")
+    state = evaluate(CAT, None, part("dsa_basics") + [linked(stock, outcome)])
+    assert ID["D2"] not in state.standings and ID["D2"] in state.confirm_failed
 
 
 def test_only_the_first_day_counts_and_a_same_day_correction_wins():
-    fizz = practice_id("D1", "Fizz Buzz")
-    later = evaluate(CAT, None, part("dsa_basics") + [linked(fizz, "with_help"), linked(fizz, "alone", DAY2)])
-    assert ID["D1"] not in later.standings  # a repeat on a later day is not a fresh test
-    corrected = evaluate(CAT, None, part("dsa_basics") + [linked(fizz, "with_help"), linked(fizz, "alone")])
-    assert corrected.standings[ID["D1"]].kind == KNOWN
+    stock = practice_id("D2", "Best Time to Buy and Sell Stock")
+    later = evaluate(CAT, None, part("dsa_basics") + [linked(stock, "with_help"), linked(stock, "alone", DAY2)])
+    assert ID["D2"] not in later.standings  # a repeat on a later day is not a fresh test
+    corrected = evaluate(CAT, None, part("dsa_basics") + [linked(stock, "with_help"), linked(stock, "alone")])
+    assert corrected.standings[ID["D2"]].kind == KNOWN
 
 
 # --------------------------------------------------------------------------- rows

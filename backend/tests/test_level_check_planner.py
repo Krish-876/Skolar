@@ -156,13 +156,13 @@ def test_a_likely_known_foundation_counts_as_met_for_interview_topics():
     choice = choose_topics(r, ME, TODAY)
     # D26 needs patterns topics: D15, D22, D23 known; the rest likely known -> met, so not held.
     assert ID["D26"] not in choice.held_topics
-    assert {KEY[t.id] for t in choice.topics if t.name.startswith("Confirm ")} >= {"D1", "D14"}
+    assert {KEY[t.id] for t in choice.topics if t.name.startswith("Confirm ")} >= {"D2", "D14"}
 
 
 def test_results_are_counted_by_their_first_day_for_confirming_problems():
     rows = results("dsa_basics")
-    fizz = next(p.id for p in CAT.practice[ID["D1"]] if p.title == "Fizz Buzz")
+    fizz = next(p.id for p in CAT.practice[ID["D2"]] if p.title == "Best Time to Buy and Sell Stock")
     rows.append({"user_id": ME, "level_check_problem_id": None, "study_resource_id": fizz, "outcome": "alone",
                  "recorded_on": (TODAY - timedelta(days=1)).isoformat(), "created_at": "2026-12-21T10:00:00+00:00"})
     topics = chosen(plan_raw(planner_rows(), BOTH, rows=rows))
-    assert ID["D1"] not in topics  # confirmed: known
+    assert ID["D2"] not in topics  # confirmed: known

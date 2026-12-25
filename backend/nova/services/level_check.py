@@ -27,8 +27,9 @@ RULES
    standing (known, likely known, or none).  Known wins over likely.
 6b. Any DSA level-check problem solved alone proves programming, even when its part was failed or
    is unfinished, and even over the programming part's own results: every programming topic gets
-   its ``when_below_passed`` standing (P1 to P10 and P12 known, P13 likely known, P11 none), and
-   those topics are no longer failed.
+   its ``when_below_passed`` standing (P1 to P10 and P12 known, P13 likely known, P11 none), D1
+   ("Your first LeetCode problems", :data:`FIRST_LEETCODE_TOPIC`) is known too, and those topics
+   are no longer failed.
 7. Rule 1's C++-only topics are not for the language, whatever their standing.
 8. Confirming.  A likely known topic is confirmed by its hardest usable linked problem
    (:func:`hardest`: most minutes, then the later one) and by no other.  That problem's result is
@@ -61,6 +62,10 @@ ALONE = "alone"
 PARTS: tuple[str, ...] = ("programming", "dsa_basics", "dsa_patterns", "dsa_hard")
 CHECK_TRACKS: tuple[str, ...] = ("programming", "dsa")
 CPP_ONLY_MARK = "C++ only."
+
+# D1, "Your first LeetCode problems" (fixed id from 20270101090000): known once any DSA level-check
+# problem is solved alone (rule 6b).  No level-check column says so, hence the id.
+FIRST_LEETCODE_TOPIC = "b0d5a000-0000-4000-8000-000000001001"
 
 KNOWN = "known"
 LIKELY = "likely_known"
@@ -392,6 +397,10 @@ def evaluate(catalog: Catalog | None, language: str | None, results: Sequence[Re
                 if pt.topic_id not in known:
                     likely[pt.topic_id] = likely.get(pt.topic_id, "dsa_solved_alone")
                 proved.add(pt.topic_id)
+        if FIRST_LEETCODE_TOPIC in topics:
+            known[FIRST_LEETCODE_TOPIC] = known.get(FIRST_LEETCODE_TOPIC, "dsa_solved_alone")
+            likely.pop(FIRST_LEETCODE_TOPIC, None)
+            proved.add(FIRST_LEETCODE_TOPIC)
     failed -= proved
 
     standings: dict[str, Standing] = {}

@@ -129,7 +129,9 @@ class TrackTopic:
     topic: Topic
     area: str
     must_have: bool = True
-    standing: str | None = None  # level check: "known" | "not_for_language" (left out) | "likely_known"
+    # level check: "known" | "not_for_language" (left out) | "likely_known" | "failed" (a problem testing
+    # it was not solved alone; learnt normally, next_topic offers it first)
+    standing: str | None = None
     confirm_problem: str | None = None  # likely_known: the one problem that confirms it (topic sized to it)
     confirm_url: str | None = None  # that problem's link
 

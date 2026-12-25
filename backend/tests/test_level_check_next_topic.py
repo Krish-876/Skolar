@@ -14,7 +14,7 @@ from nova.api.routers.forecast import NextTopic
 from nova.services.placement_forecast_service import RawForecastData, forecast_input, next_topic
 from tests.forecast_students import TODAY
 from tests.level_check_data import ID, KEY, catalog, part_problem_ids
-from tests.test_next_topic_seed import ME, first, seed_rows, started
+from tests.test_next_topic_seed import ME, seed_rows, started
 from tests.test_placement_forecast import H, api  # noqa: F401  (fixture)
 
 CAT = catalog()
@@ -70,34 +70,52 @@ def test_a_student_with_no_result_gets_the_same_topic_as_on_master(case, languag
     assert "confirm_problem" not in got
 
 
-def test_java_with_two_of_three_basics_suggests_a_topic_it_still_needs():
-    # Isomorphic Strings and Path Sum solved alone, Search a 2D Matrix (binary search) not.
+STOCK = {"title": "Best Time to Buy and Sell Stock",
+         "url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock/", "minutes": 30}
+
+
+def test_java_with_two_of_three_basics_suggests_binary_search_then_the_next_confirmation():
+    # Isomorphic Strings (D4) and Path Sum (D10) solved alone, Search a 2D Matrix (binary search) not.
     rows = results("dsa_basics", "alone", "alone", "could_not")
     got = pick("java", rows)
-    assert got is not None and got["track"] == "dsa"
-    assert KEY[got["id"]] not in {"D4", "D10"}  # known: never named
-    # Binary search, or a topic still needed: here D1, a likely known prerequisite of the two solved
-    # topics, which every basics topic (binary search included) waits on. It comes as its problem.
-    assert got["name"] == "Binary search" or got["name"] == "Your first LeetCode problems"
-    assert got["confirm_problem"] == {"title": "Fizz Buzz", "url": "https://leetcode.com/problems/fizz-buzz/",
-                                      "minutes": 10}
-    # Once D1 and D2 are confirmed, binary search's prerequisites are D2 (known) and P13: the next
-    # topic is one to learn, never a known one.
-    later = pick("java", rows + [solved("D1", "Fizz Buzz"), solved("D2", "Best Time to Buy and Sell Stock")])
-    assert later is not None and KEY[later["id"]] not in {"D1", "D2", "D4", "D10"}
-    assert later["name"] == "Strings: common techniques" and "confirm_problem" not in later
+    # Failed topics come first; binary search waits on D2 (likely known: met for a failed topic) and
+    # P13 (programming, not chosen from).
+    assert got is not None and got["name"] == "Binary search" and got["track"] == "dsa"
+    assert "confirm_problem" not in got
+    # Binary search done (or skipped): never suggested again. D1 is known (a DSA problem solved
+    # alone), so the next is D2's confirmation, not Fizz Buzz.
+    for status in ("done", "skipped"):
+        after = pick("java", rows, progress={ID["D7"]: status})
+        assert after is not None and after["name"] == "Arrays: walking through and changing in place"
+        assert after["confirm_problem"] == STOCK
 
 
-def test_dsa_basics_passed_suggests_a_confirming_problem():
+def test_dsa_basics_passed_suggests_the_next_confirmation():
     got = pick(None, results("dsa_basics"), [started("dsa")])
-    assert got is not None and got["id"] == first("dsa")["id"]
-    assert got["confirm_problem"] == {"title": "Fizz Buzz", "url": "https://leetcode.com/problems/fizz-buzz/",
-                                      "minutes": 10}
-    assert got["est_minutes"] == 10
-    # Confirmed: the next likely known basics topic, again as its problem.
-    after = pick(None, results("dsa_basics") + [solved("D1", "Fizz Buzz")], [started("dsa")])
-    assert after is not None and after["name"] == "Arrays: walking through and changing in place"
-    assert after["confirm_problem"]["title"] == "Best Time to Buy and Sell Stock"
+    assert got is not None and got["name"] == "Arrays: walking through and changing in place"
+    assert got["confirm_problem"] == STOCK and got["est_minutes"] == 30
+
+
+def test_a_failed_topic_waiting_on_one_neither_known_nor_likely_suggests_that_one_first():
+    # DSA patterns failed: Sliding window (D15) and Backtracking (D22) solved alone, Decode Ways
+    # (D23, DP 1) not. Basics was not tried and patterns was not passed, so D4 and D5, which D23
+    # needs, are neither known nor likely known; D4 comes first in map order and needs D2, which is
+    # neither either. D2 waits only on D1 (known: a DSA problem solved alone) and P13 (programming).
+    rows = results("dsa_patterns", "alone", "could_not", "alone")
+    track = [started("dsa")]
+    got = pick(None, rows, track)
+    assert got is not None and got["name"] == "Arrays: walking through and changing in place"
+    assert "confirm_problem" not in got  # learnt normally: not likely known
+    got = pick(None, rows, track, progress={ID["D2"]: "done"})
+    assert got is not None and got["name"] == "Hashing: sets and maps"
+    got = pick(None, rows, track, progress={ID["D2"]: "done", ID["D4"]: "done"})
+    assert got is not None and got["name"] == "Recursion"
+    done = {ID["D2"]: "done", ID["D4"]: "done", ID["D5"]: "done"}
+    got = pick(None, rows, track, progress=done)
+    assert got is not None and got["name"] == "Dynamic programming 1: one dimension"
+    # DP 1 skipped: no failed topic left, so the usual order (which never names it again).
+    got = pick(None, rows, track, progress={**done, ID["D23"]: "skipped"})
+    assert got is not None and KEY[got["id"]] != "D23"
 
 
 def test_known_and_not_for_language_topics_are_skipped_and_count_as_met():
@@ -131,8 +149,7 @@ def test_the_route_returns_the_confirming_problem_and_leaves_it_out_otherwise(ap
 
     monkeypatch.setattr(route, "load_forecast_data", lambda *_a: raw_for(None, results("dsa_basics")))
     body = client.get(f"/forecast/{ME}", headers=H).json()
-    assert body["next_topic"]["confirm_problem"] == {
-        "title": "Fizz Buzz", "url": "https://leetcode.com/problems/fizz-buzz/", "minutes": 10}
+    assert body["next_topic"]["confirm_problem"] == STOCK
     monkeypatch.setattr(route, "load_forecast_data", lambda *_a: raw_for(None, []))
     plain = client.get(f"/forecast/{ME}", headers=H).json()["next_topic"]
     assert plain["name"] == "Your first LeetCode problems" and "confirm_problem" not in plain

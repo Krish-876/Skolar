@@ -115,8 +115,10 @@ problem solved alone (below).
 **Solving a DSA problem alone proves programming.** Any DSA level-check problem solved alone
 (in a passed part, a failed one, or one stopped in the middle) proves programming, even when
 the programming part was tried and failed: P1 to P10 and P12 count as known, and P13 is likely
-known, confirmed by its own hardest usable problem. P11 is not affected: it is still offered to
-students working in C++, and skipped for the others.
+known, confirmed by its own hardest usable problem. It also makes D1 ("Your first LeetCode
+problems") known: solving any LeetCode problem alone shows the student can already work on
+LeetCode. P11 is not affected: it is still offered to students working in C++, and skipped for
+the others.
 
 **Failing a part.** In a failed part (or one the student stopped in the middle of), the
 topics whose problems were all solved alone still count as known, and their must-have

@@ -260,7 +260,13 @@ def forecast_input(
                 ),
                 area=str(row.get("track")).strip(),
                 must_have=row.get("is_optional") is not True,
-                standing=kind if kind in (KNOWN, NOT_FOR_LANGUAGE, LIKELY) else None,
+                standing=(
+                    kind
+                    if kind in (KNOWN, NOT_FOR_LANGUAGE, LIKELY)
+                    else FAILED
+                    if state is not None and cat is not None and tid in state.failed_topics
+                    else None
+                ),
                 confirm_problem=confirm.title if confirm is not None else None,
                 confirm_url=confirm.url if confirm is not None else None,
             )
@@ -313,6 +319,7 @@ def problem_results(catalog: Catalog | None, results: Sequence[Result]) -> list[
 
 DEFAULT_TRACK = "dsa"
 _FINISHED = ("done", "skipped")
+FAILED = "failed"  # TrackTopic.standing of a topic failed on the level check
 
 
 def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[str, Any] | None:
@@ -339,8 +346,13 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
     topic's track is "active", "paused" or "not_started".
 
     Level check (only for a student it changes, see :func:`forecast_input`): a known or
-    not-for-language topic counts as finished, so it is never named and is a met prerequisite.  A
-    likely known topic is named as its one confirming problem: ``confirm_problem`` gives that
+    not-for-language topic counts as finished, so it is never named and is a met prerequisite.
+    Within the tracks chosen from, a topic the student failed on the level check (and has not done
+    or skipped) comes first, in map order (track, ``sort_order``, id).  For it, and for the chain
+    below it, a likely known prerequisite counts as met; a prerequisite that is neither known nor
+    likely known is named first (its own unmet prerequisite before it, and so on).  With no failed
+    topic left, the order above applies, confirmations included.  A likely known topic is named
+    as its one confirming problem: ``confirm_problem`` gives that
     problem's title, link and minutes (``est_minutes`` is the same minutes).  Every other topic has
     no ``confirm_problem`` key, so its answer is exactly what it was.
     """
@@ -386,6 +398,14 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
 
         def waiting_on(t: TrackTopic) -> list[TrackTopic]:
             return sorted((by_id[p] for p in t.topic.prerequisites if open_(p)), key=order)
+
+        failed = sorted((t for t in inp.topics if t.standing == FAILED and open_(t.topic.id)), key=order)
+        if failed:
+            pick, seen = failed[0], {failed[0].topic.id}
+            while needed := [b for b in waiting_on(pick) if b.standing != LIKELY and b.topic.id not in seen]:
+                pick = needed[0]
+                seen.add(pick.topic.id)
+            return pick
 
         must = sorted((t for t in inp.topics if t.must_have and open_(t.topic.id)), key=order)
         pick = next((t for t in must if not waiting_on(t)), None)
