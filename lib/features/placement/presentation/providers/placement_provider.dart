@@ -5,8 +5,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../nova_chat/data/datasources/nova_chat_remote_datasource.dart'
+    show createNovaApiClient;
 import '../../data/placement_datasource.dart';
+import '../../data/placement_forecast_datasource.dart';
 import '../../domain/placement.dart';
+import '../../domain/placement_forecast.dart';
 
 /// Overridable in tests.
 final placementDataSourceProvider = Provider<PlacementDataSource>(
@@ -45,13 +49,35 @@ final trackDetailProvider = FutureProvider.autoDispose
       (ref, track) => ref.watch(placementDataSourceProvider).loadTrack(track),
     );
 
+/// Overridable in tests.
+final placementForecastDataSourceProvider =
+    Provider<PlacementForecastDataSource>(
+      (_) => PlacementForecastDataSource(
+        createNovaApiClient(),
+        currentUserId: () => Supabase.instance.client.auth.currentUser?.id,
+      ),
+    );
+
+/// The Placement check on Home, one per signed-in user id, so a student
+/// never sees the result of whoever was signed in before (not even while
+/// their own loads), and it is dropped once nothing shows it. Loaded again
+/// after any placement change (a track started, paused or resumed, a topic
+/// done or not done), after a focus session or task timer is saved, and on
+/// pull to refresh: `ref.invalidate(placementForecastProvider)` reloads it
+/// for every user id.
+final placementForecastProvider = FutureProvider.autoDispose
+    .family<PlacementForecast, String>(
+      (ref, userId) =>
+          ref.watch(placementForecastDataSourceProvider).load(userId),
+    );
+
 final placementActionsProvider = Provider<PlacementActions>(
   PlacementActions.new,
 );
 
 /// Every change returns null when it was saved, or a message to show. After a
-/// save the list and the track page load again, so they show what the server
-/// has. A failed save changes nothing on screen.
+/// save the list, the track page and the Placement check load again, so they
+/// show what the server has. A failed save changes nothing on screen.
 class PlacementActions {
   PlacementActions(this._ref);
   final Ref _ref;
@@ -66,7 +92,8 @@ class PlacementActions {
     }
     _ref
       ..invalidate(placementTracksProvider)
-      ..invalidate(trackDetailProvider(track));
+      ..invalidate(trackDetailProvider(track))
+      ..invalidate(placementForecastProvider);
     return null;
   }
 

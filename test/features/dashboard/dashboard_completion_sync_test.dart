@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:Skolar/features/placement/domain/placement_forecast.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,6 +70,15 @@ class _Server {
   }
 }
 
+const _forecast = PlacementForecast(
+  outlook: ForecastOutlook.unknown,
+  gate: null,
+  weeksToGate: null,
+  topicsLeft: 1,
+  placementHoursPerWeek: null,
+  hoursPerWeekNeeded: null,
+);
+
 const _stats = ProgressStats(
   tasksCompletedThisWeek: 0,
   tasksPlannedThisWeek: 1,
@@ -78,8 +89,14 @@ const _stats = ProgressStats(
   currentStreak: 0,
 );
 
-({ProviderContainer container, int Function() statsBuilds}) _setup(_Server s) {
+({
+  ProviderContainer container,
+  int Function() statsBuilds,
+  int Function() forecastBuilds,
+})
+_setup(_Server s) {
   var builds = 0;
+  var forecasts = 0;
   final client = SupabaseClient(
     'http://localhost',
     'anon-key',
@@ -94,10 +111,20 @@ const _stats = ProgressStats(
         builds++;
         return _stats;
       }),
+      placementForecastProvider.overrideWith((ref, userId) async {
+        forecasts++;
+        return _forecast;
+      }),
     ],
   );
   addTearDown(container.dispose);
-  return (container: container, statsBuilds: () => builds);
+  // Home shows the Placement check: keep it alive as the card would.
+  container.listen(placementForecastProvider('user-1'), (_, _) {});
+  return (
+    container: container,
+    statsBuilds: () => builds,
+    forecastBuilds: () => forecasts,
+  );
 }
 
 Map<String, dynamic> _row(String status) => {
@@ -125,6 +152,8 @@ void main() {
 
       final first = await n.syncPending();
       expect(first.synced, isEmpty);
+      await t.container.read(placementForecastProvider('user-1').future);
+      expect(t.forecastBuilds(), 1, reason: 'nothing synced: no reload');
       expect(first.remaining.single.clientId, 'uuid-1');
       expect(t.container.read(pendingCompletionTaskIdsProvider), {'task-1'});
       expect(await _store.loadPending(), hasLength(1));
@@ -142,6 +171,12 @@ void main() {
       );
       await t.container.read(progressStatsProvider.future);
       expect(t.statsBuilds(), 2, reason: 'weekly counts must be re-fetched');
+      await t.container.read(placementForecastProvider('user-1').future);
+      expect(
+        t.forecastBuilds(),
+        2,
+        reason: 'a saved timer is focused time the Placement check counts',
+      );
 
       // The one request that reached the server carried the original UUID,
       // start time and duration.

@@ -7,6 +7,8 @@ import '../../../focus_session/controllers/local_task_timer.dart';
 import '../../../focus_session/data/models/pending_completion.dart';
 import '../../../focus_session/services/pending_completion_sync.dart';
 import '../../../focus_session/services/task_timer_store.dart';
+import '../../../placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import '../../domain/failures/task_rejected_failure.dart';
 
 import '../../../../core/services/activity_log_service.dart';
@@ -245,7 +247,10 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     await _publishPending();
     if (report.synced.isNotEmpty && _latestSyncedPlan != null) {
       state = AsyncData(_latestSyncedPlan!);
-      ref.invalidate(progressStatsProvider);
+      ref
+        ..invalidate(progressStatsProvider)
+        // A saved task timer is focused time the Placement check counts.
+        ..invalidate(placementForecastProvider);
     }
     if (surfaceRejections && report.rejected.isNotEmpty) {
       ref.read(taskActionErrorProvider.notifier).state =

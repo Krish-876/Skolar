@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import '../../data/datasources/study_progress_datasource.dart';
 import '../../domain/entities/dashboard_entity.dart';
 
@@ -15,8 +17,11 @@ final studyProgressDataSourceProvider = Provider<StudyProgressDataSource>(
 final finishedTopicQuestionProvider =
     StateNotifierProvider<FinishedTopicQuestion, FinishedTopicPrompt?>(
       (ref) => FinishedTopicQuestion(
-        markDone: (id) =>
-            ref.read(studyProgressDataSourceProvider).markTopicDone(id),
+        markDone: (id) async {
+          await ref.read(studyProgressDataSourceProvider).markTopicDone(id);
+          // The Placement check names the next topic: load it again.
+          ref.invalidate(placementForecastProvider);
+        },
         isDone: (id) =>
             ref.read(studyProgressDataSourceProvider).isTopicDone(id),
       ),
