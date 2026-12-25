@@ -9,18 +9,9 @@ class GetSubjectsForUserUseCase {
 
   Future<Either<Failure, List<SubjectEntity>>> call({
     required String userId,
-    required String institutionId,
-    required String campusId,
-    required int academicYear,
-    required int semester,
+    required String semester,
   }) {
-    return _repository.getSubjectsForUser(
-      userId: userId,
-      institutionId: institutionId,
-      campusId: campusId,
-      academicYear: academicYear,
-      semester: semester,
-    );
+    return _repository.getSubjectsForUser(userId: userId, semester: semester);
   }
 }
 

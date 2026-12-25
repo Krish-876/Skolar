@@ -11,10 +11,12 @@ import 'package:Skolar/features/onboarding/presentation/pages/onboarding_profile
 import 'package:Skolar/features/onboarding/presentation/providers/onboarding_provider.dart';
 import 'package:Skolar/features/profile/domain/cgpa_target.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../profile/cgpa_fakes.dart';
+import '../semesters/fake_semester_repository.dart';
 import '../study_setup/fake_server.dart';
 
 class _Onboarding implements OnboardingRepository {
@@ -58,6 +60,8 @@ Future<void> _openAcademicStep(
           SaveOnboardingUseCase(_Onboarding()),
         ),
         cgpaTargetRepositoryProvider.overrideWithValue(repo),
+        // The usual dates prefill this semester's dates.
+        semesterRepositoryProvider.overrideWithValue(FakeSemesterRepository()),
       ],
       child: MaterialApp.router(
         routerConfig: GoRouter(
@@ -84,6 +88,11 @@ Future<void> _openAcademicStep(
   tester.takeException();
   expect(find.text('Academic Details'), findsOneWidget);
 }
+
+/// What the academic step handed to onboarding (saved at the end).
+OnboardingEntity _entity(WidgetTester tester) => ProviderScope.containerOf(
+  tester.element(find.byType(OnboardingProfilePage)),
+).read(onboardingProvider);
 
 /// Fills the required academic fields so Continue is enabled.
 Future<void> _pickAcademics(
@@ -218,11 +227,12 @@ void main() {
 
     await _continue(tester);
     _onPaceStep();
-    expect(repo.calls, ['saveTarget', 'setSemesterCredits']);
+    // This semester's credits wait for the semester onboarding creates.
+    expect(repo.calls, ['saveTarget']);
     expect(repo.target!.currentCgpa, 8.6);
     expect(repo.target!.creditsCompleted, 80);
     expect(repo.target!.targetCgpa, 8.75);
-    expect(repo.semesterCredits, 20);
+    expect(_entity(tester).semesterCredits, 20);
   });
 
   testWidgets('year 1, semester 1 hides current CGPA and credits, saves 0', (
@@ -242,7 +252,26 @@ void main() {
     expect(repo.target!.creditsCompleted, 0);
     expect(repo.target!.currentCgpa, isNull);
     expect(repo.target!.targetCgpa, 9);
-    expect(repo.semesterCredits, 22);
+    expect(_entity(tester).semesterCredits, 22);
+  });
+
+  testWidgets('the semester\'s usual dates are prefilled and handed on', (
+    tester,
+  ) async {
+    await _openAcademicStep(tester, FakeCgpaRepository());
+    await _pickAcademics(tester, year: 3, semester: 2);
+    expect(
+      find.text('These are the usual dates. Change them if yours differ.'),
+      findsOneWidget,
+    );
+    await _continue(tester);
+    _onPaceStep();
+    final e = _entity(tester);
+    expect((e.currentYear, e.currentSemester), (3, 2));
+    expect(e.semesterStartsOn!.month, 1);
+    expect(e.semesterStartsOn!.day, 6);
+    expect(e.semesterEndsOn!.month, 5);
+    expect(e.semesterEndsOn!.day, 15);
   });
 
   testWidgets('year 1, semester 2 still asks for current CGPA', (tester) async {

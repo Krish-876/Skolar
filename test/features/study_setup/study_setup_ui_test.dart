@@ -4,12 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/exam_dates.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/setup_prompt_card.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/week_minutes_editor.dart';
 
+import '../semesters/fake_semester_repository.dart';
 import 'fake_server.dart';
 
 const _hoursRow = {
@@ -19,7 +21,12 @@ const _hoursRow = {
   },
 };
 
-Widget _app(FakeServer s, Widget child, {DateTime Function()? clock}) {
+Widget _app(
+  FakeServer s,
+  Widget child, {
+  DateTime Function()? clock,
+  FakeSemesterRepository? semesters,
+}) {
   final router = GoRouter(
     routes: [
       GoRoute(
@@ -34,6 +41,9 @@ Widget _app(FakeServer s, Widget child, {DateTime Function()? clock}) {
     overrides: [
       studySetupDataSourceProvider.overrideWithValue(s.dataSource),
       if (clock != null) setupClockProvider.overrideWithValue(clock),
+      semesterRepositoryProvider.overrideWithValue(
+        semesters ?? FakeSemesterRepository(),
+      ),
     ],
     child: MaterialApp.router(routerConfig: router),
   );
@@ -67,13 +77,16 @@ void main() {
       });
     }
 
-    testWidgets('dismissal lasts for the semester', (tester) async {
+    testWidgets('dismissal lasts for the open semester, not a date', (
+      tester,
+    ) async {
       final s = FakeServer();
+      final semesters = FakeSemesterRepository();
       var now = DateTime(2026, 9, 1);
       Future<void> restart() async {
         await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(
-          _app(s, const SetupPromptCard(), clock: () => now),
+          _app(s, const SetupPromptCard(), clock: () => now, semesters: semesters),
         );
         await tester.pumpAndSettle();
       }
@@ -83,11 +96,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ListTile), findsNothing);
 
-      now = DateTime(2026, 12, 31);
+      // 1 January alone changes nothing: 3-1 is still open.
+      now = DateTime(2027, 1, 1);
       await restart();
       expect(find.byType(ListTile), findsNothing);
 
-      now = DateTime(2027, 1, 1);
+      // Closing 3-1 opens 3-2: ask again.
+      semesters.semesters = [
+        semester(id: 'sem-next', label: '2027-S2', semester: 2,
+            startsOn: DateTime(2027, 1, 6), endsOn: DateTime(2027, 5, 15)),
+      ];
       await restart();
       expect(find.text('Set your study hours'), findsOneWidget);
     });

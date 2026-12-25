@@ -114,9 +114,13 @@ INSERT INTO public.subjects (id, institution_id, name, academic_year)
 VALUES ('5ab00000-0000-0000-0000-000000000000', 'cccccccc-0000-0000-0000-000000000000', 'Study Test Subject', 1);
 INSERT INTO public.custom_subjects (id, institution_id, course_code, name)
 VALUES ('c5000000-0000-0000-0000-000000000000', 'cccccccc-0000-0000-0000-000000000000', 'STUDY-TEST', 'Custom');
+-- user_subjects.semester references the student's semester (20261230090000).
+INSERT INTO public.student_semesters (user_id, label, year_of_study, semester, starts_on, ends_on) VALUES
+    ('aaaaaaaa-0000-0000-0000-00000000000a', '2026-S1', 1, 1, '2026-08-01', '2026-12-18'),
+    ('bbbbbbbb-0000-0000-0000-00000000000b', '2026-S1', 1, 1, '2026-08-01', '2026-12-18');
 INSERT INTO public.user_subjects (id, user_id, subject_id, semester) VALUES
-    ('a5000000-0000-0000-0000-00000000000a', 'aaaaaaaa-0000-0000-0000-00000000000a', '5ab00000-0000-0000-0000-000000000000', 'test'),
-    ('b5000000-0000-0000-0000-00000000000b', 'bbbbbbbb-0000-0000-0000-00000000000b', '5ab00000-0000-0000-0000-000000000000', 'test');
+    ('a5000000-0000-0000-0000-00000000000a', 'aaaaaaaa-0000-0000-0000-00000000000a', '5ab00000-0000-0000-0000-000000000000', '2026-S1'),
+    ('b5000000-0000-0000-0000-00000000000b', 'bbbbbbbb-0000-0000-0000-00000000000b', '5ab00000-0000-0000-0000-000000000000', '2026-S1');
 
 -- Week starts Monday for A, so a 14-day plan always spans several weeks.
 INSERT INTO public.nova_config (user_id, key, value)

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:Skolar/core/utils/semester_utils.dart';
+import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
 import 'package:Skolar/core/utils/week_utils.dart';
 import 'package:Skolar/features/dashboard/data/dtos/dashboard_dto.dart';
 
@@ -11,7 +11,7 @@ void main() {
         // Setup dates:
         // Suppose current date is Jan 5, 2026 (Monday).
         // Week start is Sunday, Jan 4, 2026.
-        // Semester start is Jan 1, 2026.
+        // The open semester runs 1 Jan to 15 May.
         final today = DateTime(2026, 1, 5);
         final weekStart = weekStartFor(today, 7); // 2026-01-04
         final weekEnd = DateTime(
@@ -19,9 +19,11 @@ void main() {
           weekStart.month,
           weekStart.day + 6,
         ); // 2026-01-10
-        final (semStart, semEnd) = semesterRangeFromTerms(
-          now: today,
-        ); // 2026-01-01 to 2026-05-31
+        final (semStart, semEnd) = semesterCountRange(
+          DateTime(2026, 1, 1),
+          DateTime(2026, 5, 15),
+          today,
+        );
 
         // Simulated RPC output rows:
         final rawRpcRows = [
@@ -51,14 +53,9 @@ void main() {
             .map((r) => ActivityDailyRowDto.fromJson(r))
             .toList();
 
-        // Semester total: rows within [semStart, semEnd]
-        int semesterSeconds = 0;
-        for (final r in daily) {
-          final d = DateTime.parse(r.day);
-          if (!d.isBefore(semStart) && !d.isAfter(semEnd)) {
-            semesterSeconds += r.countedFocusSeconds;
-          }
-        }
+        final semester = semesterActivity(daily, semStart, semEnd);
+        final semesterSeconds = semester.seconds;
+        expect(semester.monthlySessions, [5, 0, 0, 0, 0]);
 
         // Week total: rows within [weekStart, weekEnd]
         int weekSeconds = 0;

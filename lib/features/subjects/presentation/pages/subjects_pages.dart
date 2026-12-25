@@ -16,6 +16,8 @@ import 'package:Skolar/features/study_topics/presentation/pages/my_topics_page.d
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
 import 'package:Skolar/features/subjects/presentation/widgets/subjects_widgets.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/past_semesters_section.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/semester_subjects_checklist.dart';
 
 class SubjectsPage extends ConsumerStatefulWidget {
   const SubjectsPage({super.key});
@@ -427,25 +429,53 @@ class SubjectsBody extends StatelessWidget {
 
         if (!state.editMode) const PlacementPrepLine(),
 
+        if (state.semester != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTheme.sm),
+            child: Text(
+              'Semester ${state.semester!.name}',
+              key: const Key('subjects-semester'),
+              style: GoogleFonts.googleSans(fontSize: 13, color: Colors.white54),
+            ),
+          ),
+
         Expanded(
           child: state.subjects.isEmpty
-              ? Center(
-                  child: Text(
-                    'No subjects yet.\nTap Add Subject below.',
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.googleSans(
-                      color: Colors.white54,
-                      fontSize: 15,
-                      height: 1.4,
-                    ),
-                  ),
+              ? ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: AppTheme.lg),
+                  children: [
+                    if (state.semester != null && !state.editMode)
+                      SemesterSubjectsChecklist(semester: state.semester!)
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 40),
+                        child: Text(
+                          state.semester == null
+                              ? 'No current semester yet.\nSet it up on Profile.'
+                              : 'No subjects yet.\nTap Add Subject below.',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.googleSans(
+                            color: Colors.white54,
+                            fontSize: 15,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    if (!state.editMode) const PastSemestersSection(),
+                  ],
                 )
               : ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: AppTheme.lg),
-                  itemCount: state.subjects.length,
+                  // The last item is "Past semesters".
+                  itemCount: state.subjects.length + 1,
                   separatorBuilder: (_, _) =>
                       const SizedBox(height: AppTheme.sm),
                   itemBuilder: (_, i) {
+                    if (i == state.subjects.length) {
+                      return state.editMode
+                          ? const SizedBox.shrink()
+                          : const PastSemestersSection();
+                    }
                     final s = state.subjects[i];
                     final marked = state.pendingDelete.contains(
                       s.userSubjectId,

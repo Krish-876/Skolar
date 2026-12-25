@@ -1,6 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../../core/utils/semester_utils.dart';
 import '../../../../core/utils/week_utils.dart';
 import '../../../study_setup/data/datasources/study_setup_datasource.dart';
 import '../../../study_setup/domain/entities/study_setup.dart';
@@ -14,7 +13,8 @@ import 'dashboard_datasource.dart';
 /// once, over the last 365 days up to the end of the semester or week, then
 /// aggregates in Dart:
 ///
-/// - semester total  = sum of counted_focus_seconds within the active semester
+/// - semester total  = sum of counted_focus_seconds within the open semester
+///   (student_semesters), from its start to the later of its end and today
 /// - this week total = sum of counted_focus_seconds within the calendar week
 /// - heatmap data    = 30-day daily completions array with session counts
 /// - current streak  = counted back over every loaded day
@@ -25,6 +25,34 @@ import 'dashboard_datasource.dart';
 /// `tasks` has no client INSERT/UPDATE path; new tasks go through the
 /// `add_task` RPC (see [addTask]) and removed ones through `remove_task` (see
 /// [removeTask]).
+/// The open semester's counted range: [startsOn] to the later of [endsOn]
+/// and [today] (a semester whose end date passed keeps counting until the
+/// student closes it).
+(DateTime, DateTime) semesterCountRange(
+  DateTime startsOn,
+  DateTime endsOn,
+  DateTime today,
+) => (startsOn, endsOn.isBefore(today) ? today : endsOn);
+
+/// Counted focus seconds in [start]..[end], and sessions per calendar month
+/// from [start]'s month to [end]'s.
+({int seconds, List<int> monthlySessions}) semesterActivity(
+  Iterable<ActivityDailyRowDto> daily,
+  DateTime start,
+  DateTime end,
+) {
+  final months = (end.year - start.year) * 12 + end.month - start.month + 1;
+  final monthly = List<int>.filled(months < 1 ? 0 : months, 0);
+  var seconds = 0;
+  for (final r in daily) {
+    final d = DateTime.parse(r.day);
+    if (d.isBefore(start) || d.isAfter(end)) continue;
+    seconds += r.countedFocusSeconds;
+    monthly[(d.year - start.year) * 12 + d.month - start.month] += r.sessions;
+  }
+  return (seconds: seconds, monthlySessions: monthly);
+}
+
 class DashboardSupabaseDataSource implements DashboardDataSource {
   final SupabaseClient _client;
 
@@ -98,7 +126,19 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     final today = _now();
     final todayLocal = DateTime(today.year, today.month, today.day);
 
-    final (semStart, semEnd) = semesterRangeFromTerms(now: todayLocal);
+    // The open semester is the only source of "current".
+    final semRow = await _client
+        .from('student_semesters')
+        .select('starts_on, ends_on')
+        .isFilter('closed_at', null)
+        .maybeSingle();
+    final (DateTime, DateTime)? semRange = semRow == null
+        ? null
+        : semesterCountRange(
+            DateTime.parse(semRow['starts_on'] as String),
+            DateTime.parse(semRow['ends_on'] as String),
+            todayLocal,
+          );
 
     final startDay = await _weekStartDay();
     final weekStart = weekStartFor(todayLocal, startDay);
@@ -112,14 +152,16 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
     // One RPC call. The last 365 days, for the streak, also cover the
     // semester, week and heatmap starts.
-    final queryStart = DateTime(
+    var queryStart = DateTime(
       todayLocal.year,
       todayLocal.month,
       todayLocal.day - 364,
     );
+    if (semRange != null && semRange.$1.isBefore(queryStart)) {
+      queryStart = semRange.$1;
+    }
 
-    DateTime queryEnd = semEnd;
-    if (weekEnd.isAfter(queryEnd)) queryEnd = weekEnd;
+    DateTime queryEnd = weekEnd;
     if (heatmapEnd.isAfter(queryEnd)) queryEnd = heatmapEnd;
 
     final fromStr = _dateStr(queryStart);
@@ -140,14 +182,9 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       for (final r in daily) r.day: r,
     };
 
-    // Semester total: sum of countedFocusSeconds within [semStart, semEnd]
-    int semesterSeconds = 0;
-    for (final r in daily) {
-      final d = DateTime.parse(r.day);
-      if (!d.isBefore(semStart) && !d.isAfter(semEnd)) {
-        semesterSeconds += r.countedFocusSeconds;
-      }
-    }
+    final semester = semRange == null
+        ? null
+        : semesterActivity(daily, semRange.$1, semRange.$2);
 
     // This week total: sum of countedFocusSeconds within [weekStart, weekEnd]
     int weekSeconds = 0;
@@ -189,12 +226,15 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       currentStreak: streak,
       tasksCompletedThisWeek: weekTaskCounts.completed,
       tasksPlannedThisWeek: weekTaskCounts.planned,
-      focusSecondsThisSemester: semesterSeconds,
+      focusSecondsThisSemester: semester?.seconds ?? 0,
       focusSecondsThisWeek: weekSeconds,
       focusSecondsToday:
           dailyByDateStr[_dateStr(todayLocal)]?.countedFocusSeconds ?? 0,
       dailyCompletions: completions,
       weekStart: _dateStr(weekStart),
+      semesterStart: semRange == null ? null : _dateStr(semRange.$1),
+      semesterEnd: semRange == null ? null : _dateStr(semRange.$2),
+      semesterMonthlySessions: semester?.monthlySessions ?? const [],
     );
   }
 
@@ -351,20 +391,41 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
   /// labelled with the catalog or custom subject name.
   @override
   Future<List<SubjectOptionDto>> getUserSubjects() async {
+    // The open semester's subjects, plus older ones with an exam still ahead
+    // (they stay in the plan until that exam).
+    final today = _now();
+    final todayStr = _dateStr(DateTime(today.year, today.month, today.day));
+    final open = await _client
+        .from('student_semesters')
+        .select('label')
+        .isFilter('closed_at', null)
+        .maybeSingle();
+    final openLabel = open?['label'] as String?;
     final rows = await _client
         .from('user_subjects')
-        .select('id, subjects(name), custom_subjects(name)');
-    final options = <SubjectOptionDto>[];
+        .select(
+          'id, semester, subjects(name), custom_subjects(name), '
+          'user_subject_exams(exam_date)',
+        );
+    final byName = <String, (SubjectOptionDto, bool)>{};
     for (final r in rows as List<dynamic>) {
       final m = r as Map<String, dynamic>;
       final name =
           (m['subjects'] as Map<String, dynamic>?)?['name'] ??
           (m['custom_subjects'] as Map<String, dynamic>?)?['name'];
-      if (name is String) {
-        options.add(SubjectOptionDto(id: m['id'] as String, name: name));
-      }
+      if (name is! String) continue;
+      final isOpen = openLabel != null && m['semester'] == openLabel;
+      final examAhead = ((m['user_subject_exams'] as List?) ?? const []).any(
+        (e) => ((e as Map)['exam_date'] as String? ?? '').compareTo(todayStr) >= 0,
+      );
+      if (!isOpen && !examAhead) continue;
+      // A retaken subject appears once: the open semester's row wins.
+      final seen = byName[name];
+      if (seen != null && (seen.$2 || !isOpen)) continue;
+      byName[name] = (SubjectOptionDto(id: m['id'] as String, name: name), isOpen);
     }
-    options.sort((a, b) => a.name.compareTo(b.name));
+    final options = [for (final v in byName.values) v.$1]
+      ..sort((a, b) => a.name.compareTo(b.name));
     return options;
   }
 

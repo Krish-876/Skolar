@@ -11,6 +11,7 @@ from nova.schemas.subject_match import (
 from nova.services.subject_enrollment import (
     create_custom_subject,
     create_user_subject,
+    open_semester_label,
     resolve_match_log,
     verify_custom_subject_belongs_to_institution,
     verify_subject_belongs_to_institution,
@@ -34,6 +35,18 @@ def _require_institution(supabase: Client, user_id: str) -> tuple[str, str | Non
     return institution_id, campus_id
 
 
+def _require_open_semester(supabase: Client, user_id: str) -> str:
+    """The label new subjects go into: always the student's open semester. A semester sent by the
+    client is ignored (older apps guessed it from the date)."""
+    label = open_semester_label(supabase, user_id)
+    if not label:
+        raise HTTPException(
+            status_code=409,
+            detail="You have no open semester yet - finish setting up your semester before adding subjects.",
+        )
+    return label
+
+
 @router.post("/subjects/{user_id}/add", response_model=AddSubjectResponse)
 def add_subject(
     user_id: str,
@@ -43,6 +56,7 @@ def add_subject(
     supabase, groq, groq_backup = clients
 
     institution_id, campus_id = _require_institution(supabase, user_id)
+    semester = _require_open_semester(supabase, user_id)
 
     result = match_subject(
         groq,
@@ -58,7 +72,7 @@ def add_subject(
         user_subject = create_user_subject(
             supabase,
             user_id,
-            req.semester,
+            semester,
             subject_id=result.subject_id if result.source == "subject" else None,
             custom_subject_id=result.subject_id if result.source == "custom_subject" else None,
         )
@@ -87,6 +101,7 @@ def confirm_subject(
         )
 
     institution_id, campus_id = _require_institution(supabase, user_id)
+    semester = _require_open_semester(supabase, user_id)
 
     subject_id = req.subject_id
     custom_subject_id = req.custom_subject_id
@@ -94,8 +109,8 @@ def confirm_subject(
     # All ownership/existence validation for this request - institution
     # scoping on subject_id/custom_subject_id, and (below) match_log
     # ownership - must run before create_user_subject. A 404/400 here must
-    # never leave an orphaned user_subjects row behind (user_subjects has no
-    # uniqueness constraint on user/subject/semester, so a client retry
+    # never leave an orphaned user_subjects row behind (a custom subject has
+    # no uniqueness constraint on user/subject/semester, so a client retry
     # after a partial failure could also duplicate it).
     try:
         if req.subject_id is not None:
@@ -120,7 +135,7 @@ def confirm_subject(
             raise HTTPException(status_code=404, detail=str(e))
 
     user_subject = create_user_subject(
-        supabase, user_id, req.semester, subject_id=subject_id, custom_subject_id=custom_subject_id
+        supabase, user_id, semester, subject_id=subject_id, custom_subject_id=custom_subject_id
     )
 
     return ConfirmSubjectResponse(user_subject=user_subject)

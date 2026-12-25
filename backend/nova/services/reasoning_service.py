@@ -115,8 +115,9 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
               question_results aggregated by topic_id (not raw rows).
               nova_history dropped. staleness + weights capped at top 10.
 
-    Both tiers keep today, activity, study_minutes_by_weekday and knowledge_levels whole, and
-    open_tasks (tier 3: soonest 10 only).
+    Both tiers keep today, activity, study_minutes_by_weekday, knowledge_levels and semester whole,
+    and open_tasks (tier 3: soonest 10 only). past_semesters: whole summaries at tier 2; at tier 3
+    only name, label, totals and CGPA at closing.
     """
     if tier == 1:
         return facts.model_dump(mode="json")
@@ -130,6 +131,7 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
         "current_semester": facts.current_semester,
         "dual_branch": facts.dual_branch,
         "study_capacity": facts.study_capacity,
+        "semester": facts.semester,
     }
 
     # ── Always-keep, always-projected ──────────────────────────────────────
@@ -141,6 +143,19 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
     base["standing_flags"] = [
         _pick(f, ["instruction_text"]) for f in facts.standing_flags
     ]
+
+    # Past semesters: their summaries are all Nova knows about them.
+    if tier == 2:
+        base["past_semesters"] = [dict(p) for p in facts.past_semesters]
+    else:
+        base["past_semesters"] = [
+            {
+                "name": p.get("name"),
+                "label": p.get("label"),
+                **_pick(p.get("summary") or {}, ["total_focused_minutes", "tasks_done", "cgpa", "result"]),
+            }
+            for p in facts.past_semesters
+        ]
 
     # Capacity: one row max, keep only the value
     base["capacity_today"] = [_pick(c, ["capacity"]) for c in facts.capacity_today]

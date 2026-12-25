@@ -84,6 +84,24 @@ def create_custom_subject(
     return row["id"]
 
 
+def open_semester_label(supabase: Client, user_id: str) -> str | None:
+    """The label of the student's open student_semesters row: the only semester new subjects go
+    into. None when the student has no open semester (onboarding not finished)."""
+    rows = cast(
+        list[dict[str, Any]],
+        supabase.table("student_semesters")
+        .select("label")
+        .eq("user_id", user_id)
+        .is_("closed_at", "null")
+        .limit(1)
+        .execute()
+        .data
+        or [],
+    )
+    label = rows[0].get("label") if rows else None
+    return label if isinstance(label, str) else None
+
+
 def create_user_subject(
     supabase: Client,
     user_id: str,

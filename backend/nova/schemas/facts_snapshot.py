@@ -37,6 +37,14 @@ class FactsSnapshot(BaseModel):
     # The student's own level per track: {"os": "learning", ...}, levels not_started | learning |
     # comfortable. A track that is absent is UNKNOWN; {} when nothing is saved (or the read failed).
     knowledge_levels: dict[str, str] = Field(default_factory=dict)
+    # The open semester, the only "current" one: {label, name ("3-1"), year_of_study, semester,
+    # starts_on, ends_on, credits, on_break, ended}; None when the student has none. user_subjects
+    # and user_subject_exams hold this semester's subjects only.
+    semester: dict[str, Any] | None = None
+    # Closed semesters, newest first: {label, name, summary}. The summary (dates, subjects with
+    # credits, exam dates, focused minutes and topics done, totals, goals, deadlines, CGPA at
+    # closing, and any result added later) is all Nova knows about an old semester.
+    past_semesters: list[dict] = Field(default_factory=list)
 
     def row_count(self) -> int:
         return sum(

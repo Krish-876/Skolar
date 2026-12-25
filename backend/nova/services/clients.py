@@ -84,6 +84,7 @@ FACTS_TABLES = [
     "user_topic_weights",
     "study_plans",
     "test_attempts",  # completion can be set here independent of a question_results write
+    "student_semesters",
 ]
 
 
@@ -127,6 +128,7 @@ async def _subscribe_async(supabase_url: str, supabase_key: str, user_id: str, o
 
     direct_filter_tables = [
         "user_subjects",
+        "student_semesters",
         "nova_capacity_log",
         "staleness_tracker",
         "standing_flags",

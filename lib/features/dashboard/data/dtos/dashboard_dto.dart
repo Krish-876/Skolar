@@ -73,6 +73,11 @@ class ProgressStatsDto {
   /// ISO yyyy-MM-dd: first day of the current configured week.
   final String? weekStart;
 
+  /// ISO yyyy-MM-dd: the open semester's counted range (see ProgressStats).
+  final String? semesterStart;
+  final String? semesterEnd;
+  final List<int> semesterMonthlySessions;
+
   const ProgressStatsDto({
     required this.currentStreak,
     required this.tasksCompletedThisWeek,
@@ -82,6 +87,9 @@ class ProgressStatsDto {
     required this.focusSecondsToday,
     required this.dailyCompletions,
     this.weekStart,
+    this.semesterStart,
+    this.semesterEnd,
+    this.semesterMonthlySessions = const [],
   });
 
   factory ProgressStatsDto.fromJson(Map<String, dynamic> json) =>
@@ -96,6 +104,12 @@ class ProgressStatsDto {
             .map((e) => DailyCompletionDto.fromJson(e as Map<String, dynamic>))
             .toList(),
         weekStart: json['weekStart'] as String?,
+        semesterStart: json['semesterStart'] as String?,
+        semesterEnd: json['semesterEnd'] as String?,
+        semesterMonthlySessions: [
+          for (final v in (json['semesterMonthlySessions'] as List?) ?? const [])
+            (v as num).toInt(),
+        ],
       );
 
   Map<String, dynamic> toJson() => {
@@ -107,6 +121,9 @@ class ProgressStatsDto {
     'focusSecondsToday': focusSecondsToday,
     'dailyCompletions': dailyCompletions.map((e) => e.toJson()).toList(),
     'weekStart': weekStart,
+    'semesterStart': semesterStart,
+    'semesterEnd': semesterEnd,
+    'semesterMonthlySessions': semesterMonthlySessions,
   };
 
   ProgressStats toEntity() => ProgressStats(
@@ -118,6 +135,9 @@ class ProgressStatsDto {
     focusSecondsToday: focusSecondsToday,
     dailyCompletions: dailyCompletions.map((e) => e.toEntity()).toList(),
     weekStart: weekStart == null ? null : DateTime.tryParse(weekStart!),
+    semesterStart: semesterStart == null ? null : DateTime.tryParse(semesterStart!),
+    semesterEnd: semesterEnd == null ? null : DateTime.tryParse(semesterEnd!),
+    semesterMonthlySessions: semesterMonthlySessions,
   );
 }
 

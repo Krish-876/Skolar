@@ -44,5 +44,21 @@ class OnboardingRemoteDataSource implements OnboardingDataSource {
         'p_study_capacity': dto.studyCapacity,
       },
     );
+    // Onboarding creates the first semester (the open one). Run again it
+    // updates the same semester's dates, or keeps it once it has subjects.
+    final year = dto.currentYear, semester = dto.currentSemester;
+    final start = dto.semesterStartsOn, end = dto.semesterEndsOn;
+    if (year != null && semester != null && start != null && end != null) {
+      await _client.rpc(
+        'open_first_semester',
+        params: {
+          'p_year_of_study': year,
+          'p_semester': semester,
+          'p_starts_on': plainDate(start),
+          'p_ends_on': plainDate(end),
+          'p_credits': dto.semesterCredits,
+        },
+      );
+    }
   }
 }

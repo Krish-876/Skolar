@@ -13,7 +13,7 @@ class EmailParser {
     final rollNumber = match.group(2)!;
     final subdomain = match.group(3)!;
     final currentYear = DateTime.now().year;
-    final academicYear = (currentYear - batchYear + 1).clamp(1, 4);
+    final academicYear = (currentYear - batchYear + 1).clamp(1, 5);
 
     return ParsedEmail(
       batchYear: batchYear,

@@ -13,6 +13,7 @@ class _Server {
   final requests = <http.Request>[];
   List<Map<String, dynamic>> planRows = [];
   List<Map<String, dynamic>> subjectRows = [];
+  String? openLabel = '2026-S1';
   String? rpcErrorCode;
   String rpcErrorMessage = 'boom';
   int rpcCalls = 0;
@@ -46,6 +47,15 @@ class _Server {
         );
       }
       return http.Response(jsonEncode({'id': _clientId}), 200, headers: _json);
+    }
+    if (r.url.path.endsWith('/rest/v1/student_semesters')) {
+      return http.Response(
+        jsonEncode([
+          if (openLabel != null) {'label': openLabel},
+        ]),
+        200,
+        headers: _json,
+      );
     }
     if (r.url.path.endsWith('/rest/v1/user_subjects')) {
       return http.Response(jsonEncode(subjectRows), 200, headers: _json);
@@ -192,11 +202,13 @@ void main() {
         ..subjectRows = [
           {
             'id': 'u2',
+            'semester': '2026-S1',
             'subjects': null,
             'custom_subjects': {'name': 'Zoology Club'},
           },
           {
             'id': 'u1',
+            'semester': '2026-S1',
             'subjects': {'name': 'Algorithms'},
             'custom_subjects': null,
           },
@@ -206,6 +218,46 @@ void main() {
         ('u1', 'Algorithms'),
         ('u2', 'Zoology Club'),
       ]);
+    });
+
+    test('open semester only, plus older subjects with an exam ahead; '
+        'a retake shows once', () async {
+      final s = _Server()
+        ..openLabel = '2027-S2'
+        ..subjectRows = [
+          {
+            'id': 'old-done',
+            'semester': '2026-S1',
+            'subjects': {'name': 'Ethics'},
+            'user_subject_exams': [
+              {'exam_date': '2020-01-01'},
+            ],
+          },
+          {
+            'id': 'old-exam',
+            'semester': '2026-S1',
+            'subjects': {'name': 'Networks'},
+            'user_subject_exams': [
+              {'exam_date': '2999-01-01'},
+            ],
+          },
+          {
+            'id': 'old-retake',
+            'semester': '2026-S1',
+            'subjects': {'name': 'Algorithms'},
+            'user_subject_exams': [
+              {'exam_date': '2999-01-01'},
+            ],
+          },
+          {
+            'id': 'new-retake',
+            'semester': '2027-S2',
+            'subjects': {'name': 'Algorithms'},
+            'user_subject_exams': <Object>[],
+          },
+        ];
+      final list = await _ds(s).getUserSubjects();
+      expect(list.map((o) => o.id), ['new-retake', 'old-exam']);
     });
   });
 }

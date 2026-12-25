@@ -26,10 +26,11 @@ import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/onboarding/presentation/providers/onboarding_provider.dart';
-import 'package:Skolar/features/profile/data/datasources/cgpa_target_datasource.dart';
 import 'package:Skolar/features/profile/domain/cgpa_target.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_form.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/semester_dates_field.dart';
 import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/widgets/week_minutes_editor.dart';
@@ -166,6 +167,21 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
   int? _currentYear;
   int? _currentSemester;
 
+  // Dates of this semester: the student's own once edited, else the usual
+  // dates of the chosen semester (shown as "usual").
+  DateTime? _semesterStart;
+  DateTime? _semesterEnd;
+
+  ({DateTime? start, DateTime? end}) _semesterDatesShown() {
+    if (_semesterStart != null || _semesterEnd != null) {
+      return (start: _semesterStart, end: _semesterEnd);
+    }
+    final usual = ref.watch(usualSemesterDatesProvider).valueOrNull;
+    if (usual == null || _currentSemester == null) return (start: null, end: null);
+    final w = usual.current(_currentSemester!, DateTime.now());
+    return (start: w.start, end: w.end);
+  }
+
   // Optional CGPA target (collapsed until opened; never required).
   final _cgpa = CgpaFormControllers();
   bool _cgpaOpen = false;
@@ -180,14 +196,19 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
 
   /// Saves the CGPA target only when every entry shown is filled in and
   /// valid: blanks never replace saved values. Not awaited, and a failure
-  /// is only logged, so it never holds up onboarding.
+  /// is only logged, so it never holds up onboarding. This semester's
+  /// credits wait for the semester itself, which onboarding creates at the
+  /// end (`open_first_semester`).
   void _saveCgpaTarget() {
     if (_cgpa.entries.isBlank(firstSemester: _firstSemester)) return;
     final v = _cgpaValidation();
-    if (!v.isValid) return;
+    if (!v.isValid || v.cgpa == null) return;
+    if (v.semesterCredits != null) {
+      ref.read(onboardingProvider.notifier).setSemesterCredits(v.semesterCredits!);
+    }
     final repo = ref.read(cgpaTargetRepositoryProvider);
     unawaited(
-      Future(() => saveCgpaTarget(repo, v)).then<void>(
+      Future(() => repo.saveTarget(v.cgpa!)).then<void>(
         (_) {},
         onError: (Object e) =>
             debugPrint('[onboarding] CGPA target not saved: $e'),
@@ -316,6 +337,10 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
         n.setDualBranch(_dualBranch);
         if (_currentYear != null) n.setCurrentYear(_currentYear!);
         if (_currentSemester != null) n.setCurrentSemester(_currentSemester!);
+        final dates = _semesterDatesShown();
+        if (dates.start != null && dates.end != null) {
+          n.setSemesterDates(dates.start!, dates.end!);
+        }
         _saveCgpaTarget();
       case 4:
         if (_studyCapacity != null) n.setStudyCapacity(_studyCapacity!);
@@ -342,9 +367,12 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
       case 2:
         return true; // Campus confirmation
       case 3:
+        final dates = _semesterDatesShown();
         return _branch != null &&
             _currentYear != null &&
             _currentSemester != null &&
+            dates.start != null &&
+            dates.end != null &&
             (!_isDualDegree || _dualBranch != null);
       case 4:
         return _studyCapacity != null;
@@ -489,7 +517,32 @@ class _OnboardingProfilePageState extends ConsumerState<OnboardingProfilePage>
           }),
           onDualBranchChanged: (v) => setState(() => _dualBranch = v),
           onYearChanged: (v) => setState(() => _currentYear = v),
-          onSemesterChanged: (v) => setState(() => _currentSemester = v),
+          onSemesterChanged: (v) => setState(() {
+            // Another semester means its own usual dates.
+            if (v != _currentSemester) _semesterStart = _semesterEnd = null;
+            _currentSemester = v;
+          }),
+          datesSection: _currentSemester == null
+              ? null
+              : Builder(
+                  builder: (_) {
+                    final dates = _semesterDatesShown();
+                    return SemesterDatesField(
+                      semester: _currentSemester!,
+                      start: dates.start,
+                      end: dates.end,
+                      usual: ref.watch(usualSemesterDatesProvider).valueOrNull,
+                      onStartChanged: (start, end) => setState(() {
+                        _semesterStart = start;
+                        _semesterEnd = end;
+                      }),
+                      onEndChanged: (end) => setState(() {
+                        _semesterStart ??= dates.start;
+                        _semesterEnd = end;
+                      }),
+                    );
+                  },
+                ),
           cgpaSection: _CgpaTargetSection(
             controllers: _cgpa,
             open: _cgpaOpen,
@@ -1469,6 +1522,9 @@ class _AcademicStep extends StatelessWidget {
   final ValueChanged<String?> onDualBranchChanged;
   final ValueChanged<int?> onYearChanged;
   final ValueChanged<int?> onSemesterChanged;
+
+  /// Dates of the chosen semester; null until one is chosen.
+  final Widget? datesSection;
   final Widget cgpaSection;
 
   const _AcademicStep({
@@ -1483,6 +1539,7 @@ class _AcademicStep extends StatelessWidget {
     required this.onDualBranchChanged,
     required this.onYearChanged,
     required this.onSemesterChanged,
+    this.datesSection,
     required this.cgpaSection,
   });
 
@@ -1626,6 +1683,10 @@ class _AcademicStep extends StatelessWidget {
               ),
             ],
           ),
+          if (datesSection != null) ...[
+            const SizedBox(height: 16),
+            datesSection!,
+          ],
           const SizedBox(height: 16),
           cgpaSection,
           const SizedBox(height: 100),

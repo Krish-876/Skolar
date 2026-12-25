@@ -48,7 +48,7 @@ if urlparse(URL).hostname not in ("localhost", "127.0.0.1", "::1"):
 
 from supabase import Client, create_client  # noqa: E402
 
-from nova.services.study_planner_service import plan_week, semester_of  # noqa: E402
+from nova.services.study_planner_service import plan_week  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -81,8 +81,12 @@ def stack():
                                    "academic_year": 2, "campus_id": campus})["id"]
         other_subject = ins("subjects", {"institution_id": institution_id, "name": "Other", "short_name": "OTH",
                                          "academic_year": 2, "campus_id": campus})["id"]
-        us = ins("user_subjects", {"user_id": uid, "subject_id": subject,
-                                   "semester": semester_of(today)})["id"]
+        # The open semester started a month ago; user_subjects.semester references it.
+        label = "2026-S1"  # any label: the dates decide whether the semester has started
+        ins("student_semesters", {"user_id": uid, "label": label, "year_of_study": 2, "semester": 1,
+                                  "starts_on": (today - timedelta(days=30)).isoformat(),
+                                  "ends_on": (today + timedelta(days=90)).isoformat()})
+        us = ins("user_subjects", {"user_id": uid, "subject_id": subject, "semester": label})["id"]
         ins("user_subject_exams", {"user_subject_id": us, "exam_type": "quiz1",
                                    "exam_date": (today + timedelta(days=5)).isoformat()})
         svc.table("nova_config").upsert(

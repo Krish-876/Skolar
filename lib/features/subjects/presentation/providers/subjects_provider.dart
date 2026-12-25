@@ -7,7 +7,8 @@ import '../../data/repository_impl/subjects_repository_impl.dart';
 import '../../domain/entities/subject_entity.dart';
 import '../../domain/repositories/subjects_repository.dart';
 import '../../domain/usecases/subjects_usecases.dart';
-import '../../domain/utils/semester_utils.dart';
+import 'package:Skolar/features/semesters/domain/student_semester.dart';
+import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 
 // ── Wiring ────────────────────────────────────────────────────────────────
 
@@ -65,7 +66,11 @@ class SubjectsPageState {
   final Map<String, bool> uploadingHandout;
   final Map<String, StagedHandout> stagedHandouts;
 
+  /// The open semester the page shows (null when the student has none yet).
+  final StudentSemester? semester;
+
   const SubjectsPageState({
+    this.semester,
     this.subjects = const [],
     this.editMode = false,
     this.pendingDelete = const {},
@@ -89,6 +94,7 @@ class SubjectsPageState {
     Map<String, bool>? uploadingHandout,
     Map<String, StagedHandout>? stagedHandouts,
   }) => SubjectsPageState(
+    semester: semester,
     subjects: subjects ?? this.subjects,
     editMode: editMode ?? this.editMode,
     pendingDelete: pendingDelete ?? this.pendingDelete,
@@ -109,10 +115,7 @@ final subjectsProvider =
 class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
   late String _userId;
   late String _institutionId;
-  late String _campusId;
-  late int _academicYear;
-  late int _semester;
-  late String _semesterLabel;
+  String? _semesterLabel;
 
   @override
   Future<SubjectsPageState> build() async {
@@ -120,12 +123,9 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
 
     _userId = user.id;
     _institutionId = user.institutionId ?? '';
-    _campusId = user.campusId ?? '';
-    _academicYear = user.academicYear;
-    _semester = user.currentSemester ?? SemesterUtils.currentSemesterNumber();
-    _semesterLabel = user.currentSemester != null
-        ? '${DateTime.now().year}-S${user.currentSemester}'
-        : SemesterUtils.currentSemesterLabel();
+    // The open semester is the only source of "current".
+    final open = await ref.watch(openSemesterProvider.future);
+    _semesterLabel = open?.label;
 
     int? creditTarget;
     bool creditTargetLoaded = false;
@@ -147,19 +147,20 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
       },
     );
 
+    if (open == null) {
+      return SubjectsPageState(
+        creditTarget: creditTarget,
+        creditTargetLoaded: creditTargetLoaded,
+      );
+    }
     final result = await ref
         .read(getSubjectsForUserUseCaseProvider)
-        .call(
-          userId: _userId,
-          institutionId: _institutionId,
-          campusId: _campusId,
-          academicYear: _academicYear,
-          semester: _semester,
-        );
+        .call(userId: _userId, semester: open.label);
 
     return result.fold(
       (failure) => throw Exception(failure.message),
       (subjects) => SubjectsPageState(
+        semester: open,
         subjects: subjects,
         creditTarget: creditTarget,
         creditTargetLoaded: creditTargetLoaded,
@@ -247,6 +248,7 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
           .toList();
       state = AsyncData(
         SubjectsPageState(
+          semester: current.semester,
           subjects: remaining,
           creditTarget: current.creditTarget,
           creditTargetLoaded: current.creditTargetLoaded,
@@ -267,6 +269,8 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
   }) async {
     final current = state.valueOrNull;
     if (current == null) return 'State not ready';
+    final label = _semesterLabel;
+    if (label == null) return 'Set up your semester on Profile first';
 
     final target = current.creditTarget;
     if (target != null && current.totalCredits + credits > target) {
@@ -279,7 +283,7 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
         .call(
           userId: _userId,
           institutionId: _institutionId,
-          semester: _semesterLabel,
+          semester: label,
           name: name,
           courseCode: courseCode,
           credits: credits,
@@ -295,6 +299,7 @@ class SubjectsNotifier extends AutoDisposeAsyncNotifier<SubjectsPageState> {
           ..add(newSubject);
         state = AsyncData(
           SubjectsPageState(
+            semester: current.semester,
             subjects: updated,
             creditTarget: current.creditTarget,
             creditTargetLoaded: current.creditTargetLoaded,

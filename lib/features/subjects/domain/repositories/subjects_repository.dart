@@ -3,15 +3,12 @@ import 'package:Skolar/core/errors/failures.dart';
 import '../entities/subject_entity.dart';
 
 abstract class SubjectsRepository {
-  /// Fetches the user's subjects for the given campus/year/semester.
-  /// On first load, auto-seeds compulsory (CDC) subjects from the
-  /// read-only catalog for that campus/year/semester.
+  /// The user's subjects in semester [semester] (a label such as
+  /// "2026-S1": the open semester). Nothing is added automatically: catalog
+  /// subjects are only added when the student ticks them.
   Future<Either<Failure, List<SubjectEntity>>> getSubjectsForUser({
     required String userId,
-    required String institutionId,
-    required String campusId,
-    required int academicYear,
-    required int semester,
+    required String semester,
   });
 
   /// Adds a free-text elective. Not catalog-backed by design.
@@ -38,11 +35,11 @@ abstract class SubjectsRepository {
     required String filename,
   });
 
-  /// Reads the student's self-reported total credit load for the
-  /// semester. Returns null if never set.
+  /// The open semester's registered credits (`student_semesters.credits`).
+  /// Returns null if never set.
   Future<Either<Failure, int?>> getCreditTarget({required String userId});
 
-  /// Persists the student's self-reported total credit load.
+  /// Sets the open semester's credits (`set_semester_credits`).
   Future<Either<Failure, Unit>> setCreditTarget({
     required String userId,
     required int value,

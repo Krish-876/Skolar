@@ -19,6 +19,7 @@ Future<ProgressStatsDto> _stats(
   WeekMinutes? week,
   bool hoursFail = false,
   List<Map<String, dynamic>>? rpcCalls,
+  Map<String, dynamic>? openSemester,
 }) async {
   final today = now ?? _now;
   final client = SupabaseClient(
@@ -39,6 +40,8 @@ Future<ProgressStatsDto> _stats(
                     day.compareTo(range['p_to'] as String) <= 0)
               {'day': day, 'sessions': 1, 'counted_focus_seconds': 1500},
         ];
+      } else if (r.url.path.endsWith('/student_semesters')) {
+        body = openSemester == null ? <Object>[] : [openSemester];
       } else if (r.url.query.contains('capacity_hour_mapping')) {
         if (hoursFail) {
           status = 400;
@@ -129,12 +132,13 @@ void main() {
   });
 
   test('a 60-day streak crosses a semester start; totals do not', () async {
-    // 20 January: the semester began on the 1st, 19 days earlier.
+    // 20 January: the open semester began on the 1st, 19 days earlier.
     final calls = <Map<String, dynamic>>[];
     final stats = await _stats(
       List.generate(60, (i) => i + 1),
       now: DateTime(2026, 1, 20, 8),
       rpcCalls: calls,
+      openSemester: {'starts_on': '2026-01-01', 'ends_on': '2026-05-15'},
     );
     expect(stats.currentStreak, 60);
     expect(stats.focusSecondsThisSemester, 19 * 1500);
@@ -145,6 +149,21 @@ void main() {
     expect(stats.dailyCompletions.first.date, '2025-12-22');
     expect(calls, hasLength(1));
     expect(calls.single['p_from'], '2025-01-21');
+  });
+
+  test('semester total: from the open semester; none without one', () async {
+    final none = await _stats([1, 2], now: DateTime(2026, 1, 20, 8));
+    expect(none.focusSecondsThisSemester, 0);
+    expect(none.semesterStart, isNull);
+    // Ended on 18 December, not closed yet: still counts up to today.
+    final late = await _stats(
+      [1, 30, 60],
+      now: DateTime(2027, 1, 3, 8),
+      openSemester: {'starts_on': '2026-11-15', 'ends_on': '2026-12-18'},
+    );
+    expect(late.focusSecondsThisSemester, 2 * 1500);
+    expect(late.semesterEnd, '2027-01-03');
+    expect(late.semesterMonthlySessions, [0, 1, 1]);
   });
 
   test('a streak longer than the loaded year shows what was loaded', () async {
