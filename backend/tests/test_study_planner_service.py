@@ -202,9 +202,20 @@ def test_topic_choice_scope_campus_enrolment_and_activity():
     assert set(got) == {mine["id"], base_enrolled["id"], college_mine["id"], custom_enrolled["id"]}
 
 
-def test_own_student_topic_is_chosen_even_without_enrolment():
-    own = topic(subject=SUBJ2)
-    assert own["id"] in chosen(raw([own]))
+def test_own_student_topic_without_enrolment_needs_a_target_date_from_today():
+    # SUBJ2 is not enrolled. Only the student's own date keeps the topic in the plan.
+    no_date = topic(subject=SUBJ2)
+    past = topic(subject=SUBJ2, progress={"target_date": (TODAY - timedelta(days=1)).isoformat()})
+    on_today = topic(subject=SUBJ2, progress={"target_date": TODAY.isoformat()})
+    later = topic(subject=SUBJ2, progress={"target_date": (TODAY + timedelta(days=5)).isoformat()})
+    got = chosen(raw([no_date, past, on_today, later]))
+    assert set(got) == {on_today["id"], later["id"]}
+    assert got[later["id"]].deadline.day == TODAY + timedelta(days=5)
+
+
+def test_own_topic_without_subject_needs_no_enrolment():
+    own = topic(subject=None)
+    assert own["id"] in chosen(raw([own], prof=profile([])))
 
 
 def test_no_campus_means_no_college_topics():
@@ -280,6 +291,46 @@ def test_break_before_the_open_semester_starts_plans_no_college_subjects():
                    semesters=semesters)
     got = chosen(raw([track, new_subject, own], prof=prof), today=JAN1)
     assert set(got) == {track["id"], own["id"]}
+
+
+def test_own_topics_of_a_closed_semester_leave_the_plan_on_break():
+    # 2026-S1 closed on 20 December, 2027-S2 starts on 6 January: TODAY (22 December) is on break.
+    subjects = [user_subject(US1, semester="2026-S1", exams={"compre": TODAY - timedelta(days=5)}),
+                user_subject(US2, SUBJ2, semester="2027-S2", short="OS")]
+    own = topic(name="Own notes")
+    own_exam = topic(name="Own compre", exam="compre")
+    track = topic(scope="base", subject=None, track="dsa", name="Arrays")
+    started = (TODAY - timedelta(days=3)).isoformat()
+    prof = {**profile(subjects, tracks=[{"user_id": ME, "track": "dsa", "started_on": started, "paused_at": None}],
+                      semesters=[CLOSED_S1, OPEN_S2]),
+            "student_goals": [{"id": uid(80001), "user_id": ME, "title": "Research", "weekly_minutes": 120,
+                               "created_at": "2026-12-01T00:00:00+00:00"}]}
+    r = raw([own, own_exam, track], prof=prof)
+    assert set(chosen(r)) == {track["id"]}
+    week = build(r)
+    planned = {p["study_topic_id"] for p in week.payload}
+    assert own["id"] not in planned and own_exam["id"] not in planned
+    assert track["id"] in planned
+    assert any(p["study_topic_id"] is None and p["title"] == "Research" for p in week.payload)
+
+
+def test_own_topic_of_a_closed_semester_with_an_exam_ahead_is_planned():
+    exam_day = TODAY + timedelta(days=4)
+    subjects = [user_subject(US1, semester="2026-S1", exams={"compre": exam_day})]
+    own = topic(exam="compre")
+    got = chosen(raw([own], prof=profile(subjects, semesters=[CLOSED_S1, OPEN_S2])))
+    assert got[own["id"]].deadline.day == exam_day - timedelta(days=1)
+    assert got[own["id"]].user_subject_id == US1
+
+
+def test_own_topics_of_the_open_started_semester_are_planned():
+    exam_day = TODAY + timedelta(days=4)
+    subjects = [user_subject(US1, semester="2026-S1", exams={"compre": exam_day})]
+    own = topic()
+    own_exam = topic(exam="compre")
+    got = chosen(raw([own, own_exam], prof=profile(subjects, semesters=[OPEN_S1])))
+    assert set(got) == {own["id"], own_exam["id"]}
+    assert got[own_exam["id"]].deadline.day == exam_day - timedelta(days=1)
 
 
 def test_retake_uses_the_open_semesters_row():
