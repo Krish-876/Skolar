@@ -334,6 +334,65 @@ void main() {
         ['https://p.test', 'https://b.test'],
       );
     });
+
+    // 20270101090000_programming_dsa_tracks.sql adds practice links (linked
+    // problems) and the sort_order and language columns. This app does not
+    // show practice links yet: it must keep working and simply leave them out.
+    test('practice links and the new columns are ignored', () async {
+      Map<String, dynamic> link(String url, String kind, int order) => {
+        'title': kind,
+        'url': url,
+        'kind': kind,
+        'source': 'LeetCode',
+        'sort_order': order,
+        'language': kind == 'practice' ? 'cpp' : null,
+      };
+      final server = _Server()
+        ..resources = [
+          link('https://leetcode.com/problems/two-sum/', 'practice', 3),
+          link('https://usaco.guide/bronze/intro-sets', 'primary', 1),
+          link('https://www.programiz.com/dsa/hash-table', 'backup', 2),
+        ]
+        ..detail = [
+          {
+            ..._topic('t1', 'Hashing: sets and maps'),
+            'study_resources': [
+              link('https://leetcode.com/problems/two-sum/', 'practice', 3),
+              link('https://usaco.guide/bronze/intro-sets', 'primary', 1),
+            ],
+          },
+        ];
+      final links = await server.source.linksFor('t1');
+      expect(
+        [for (final l in links) l.url],
+        [
+          'https://usaco.guide/bronze/intro-sets',
+          'https://www.programiz.com/dsa/hash-table',
+        ],
+      );
+      final detail = await server.source.loadTrack('dsa');
+      expect(
+        [for (final l in detail.topics.single.links) l.url],
+        ['https://usaco.guide/bronze/intro-sets'],
+      );
+    });
+
+    test('programming is listed before DSA, all basics', () async {
+      final server = _Server()
+        ..topics = [
+          {'track': 'dsa', 'stage': 'foundation', 'est_minutes': 50},
+          {'track': 'dsa', 'stage': 'interview', 'est_minutes': 300},
+          {'track': 'programming', 'stage': 'foundation', 'est_minutes': 55},
+          {'track': 'programming', 'stage': 'foundation', 'est_minutes': 85},
+        ];
+      final tracks = await server.source.loadTracks();
+      expect(
+        [for (final t in tracks) t.name],
+        ['Programming', 'Data Structures and Algorithms'],
+      );
+      expect(topicCountText(tracks.first), '2 basics');
+      expect(tracks.first.totalMinutes, 140);
+    });
   });
 
   group('rules in plain words', () {

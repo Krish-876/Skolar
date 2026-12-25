@@ -95,19 +95,21 @@ def _never_read_env(monkeypatch):
     [("operating systems", "os"), ("Operating System", "os"), ("OS", "os"), ("OOPs", "oop"),
      ("Object-Oriented Programming", "oop"), ("DBMS", "dbms"), ("databases", "dbms"),
      ("Computer Networks", "cn"), ("data structures & algorithms", "dsa"), ("System Design", "system_design"),
-     ("system_design", "system_design"), ("Aptitude", "aptitude")],
+     ("system_design", "system_design"), ("Aptitude", "aptitude"), ("Programming", "programming"),
+     ("programming basics", "programming"), ("Learn to code", "programming"), ("cpp", "programming"),
+     ("object-oriented programming", "oop")],
 )
 def test_track_aliases(name, track):
     assert track_for(name) == track
 
 
-@pytest.mark.parametrize("name", ["", "   ", "Quantum Physics", "operating", "machine learning", None, 42, "x" * 200])
+@pytest.mark.parametrize("name", ["", "   ", "Quantum Physics", "c++", "coding", "operating", "machine learning", None, 42, "x" * 200])
 def test_unknown_names_are_not_guessed(name):
     assert track_for(name) is None
 
 
-def test_every_track_is_one_of_the_seven():
-    assert set(TRACKS) == {"dsa", "os", "dbms", "cn", "oop", "aptitude", "system_design"}
+def test_every_track_is_one_of_the_eight():
+    assert set(TRACKS) == {"programming", "dsa", "os", "dbms", "cn", "oop", "aptitude", "system_design"}
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,7 @@ import re
 
 # track id -> the name shown to students
 TRACKS: dict[str, str] = {
+    "programming": "Programming",
     "dsa": "Data Structures and Algorithms",
     "os": "Operating Systems",
     "dbms": "Database Management Systems",
@@ -22,6 +23,7 @@ TRACKS: dict[str, str] = {
 
 # Short names for one line of text ("OS interview questions").
 SHORT_NAMES: dict[str, str] = {
+    "programming": "Programming",
     "dsa": "DSA",
     "os": "OS",
     "dbms": "DBMS",
@@ -34,6 +36,8 @@ SHORT_NAMES: dict[str, str] = {
 # Other names for a track, compared after _normalise (lowercase, "&" -> "and", punctuation and
 # extra spaces removed). The track id and its full and short names always match too.
 ALIASES: dict[str, tuple[str, ...]] = {
+    # "c++" is left out: _normalise turns it into "c", which names no track for sure.
+    "programming": ("programming basics", "basic programming", "coding basics", "learn to code", "cpp"),
     "dsa": (
         "data structures",
         "algorithms",
