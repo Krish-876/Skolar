@@ -354,41 +354,201 @@ class SubjectRow extends StatelessWidget {
       return animatedChild;
     }
 
-    return Dismissible(
+    return _SwipeToRevealDelete(
       key: Key('subject_${subject.userSubjectId}'),
-      direction: DismissDirection.endToStart,
-      background: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 24),
-        decoration: BoxDecoration(
-          color: const Color(0xFFE53935).withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.delete_sweep_rounded,
-              color: Colors.white,
-              size: 24,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              'Delete',
-              style: GoogleFonts.googleSans(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-      onDismissed: (_) {
+      onDelete: () {
         HapticFeedback.mediumImpact();
         onDelete?.call();
       },
       child: animatedChild,
+    );
+  }
+}
+
+/// Reveals a red "Delete" button when swiped left. Deleting only happens
+/// when the user explicitly taps that revealed button (never on swipe alone).
+class _SwipeToRevealDelete extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onDelete;
+
+  const _SwipeToRevealDelete({
+    super.key,
+    required this.child,
+    required this.onDelete,
+  });
+
+  @override
+  State<_SwipeToRevealDelete> createState() => _SwipeToRevealDeleteState();
+}
+
+class _SnapToRevealPhysics extends BouncingScrollPhysics {
+  const _SnapToRevealPhysics({super.parent});
+
+  @override
+  _SnapToRevealPhysics applyTo(ScrollPhysics? ancestor) =>
+      _SnapToRevealPhysics(parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    final max = position.maxScrollExtent;
+    final pixels = position.pixels;
+    if (max <= 0) return super.createBallisticSimulation(position, velocity);
+
+    // Let BouncingScrollPhysics handle overscroll past either edge naturally.
+    if (pixels < position.minScrollExtent || pixels > max) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+
+    final double target;
+    if (velocity > 180) {
+      target = max;
+    } else if (velocity < -180) {
+      target = 0.0;
+    } else {
+      target = pixels >= max * 0.42 ? max : 0.0;
+    }
+
+    if ((pixels - target).abs() < 0.5 && velocity.abs() < 10) return null;
+    return ScrollSpringSimulation(spring, pixels, target, velocity, tolerance: toleranceFor(position));
+  }
+}
+
+class _SwipeToRevealDeleteState extends State<_SwipeToRevealDelete> {
+  static const double _actionWidth = 96.0;
+
+  final ScrollController _scrollController = ScrollController();
+  double _offset = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final next = _scrollController.hasClients ? _scrollController.offset : 0.0;
+    if (next == _offset) return;
+    setState(() => _offset = next);
+  }
+
+  void _close() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0.0,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isOpen = _offset > _actionWidth * 0.5;
+    final revealWidth = _offset > _actionWidth ? _offset : _actionWidth;
+    final iconScale = 0.8 + 0.25 * (_offset / _actionWidth).clamp(0.0, 1.3);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+          child: Stack(
+            children: [
+              if (_offset > 0.5)
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE53935),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: SizedBox(
+                        width: revealWidth,
+                        height: double.infinity,
+                        child: Transform.scale(
+                          scale: iconScale,
+                          child: const Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.delete_outline_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'Delete',
+                                style: TextStyle(
+                                  fontFamily: 'GoogleSans',
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              SingleChildScrollView(
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const _SnapToRevealPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: width,
+                      child: Stack(
+                        children: [
+                          widget.child,
+                          if (isOpen)
+                            Positioned.fill(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _close,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(
+                      width: _actionWidth,
+                      height: 1,
+                      child: const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+              ),
+              if (isOpen)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: _actionWidth,
+                  child: GestureDetector(
+                    key: const Key('subject-delete-confirm'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onDelete,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
