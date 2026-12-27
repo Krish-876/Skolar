@@ -11,7 +11,6 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/mock_tests/presentation/providers/mock_tests_provider.dart';
@@ -20,9 +19,9 @@ import 'package:Skolar/core/network/supabase_auth_interceptor.dart';
 import 'package:Skolar/core/widgets/error_view.dart';
 
 Color _marksColor(int marks) {
-  if (marks <= 3) return const Color(0xFF4CAF50);
-  if (marks <= 6) return const Color(0xFFF5C518);
-  return const Color(0xFFFF7A00);
+  if (marks <= 3) return AppTheme.progressRing;
+  if (marks <= 6) return AppTheme.alertYellow;
+  return AppTheme.alertRed;
 }
 
 final _gfm = md.ExtensionSet(
@@ -67,7 +66,7 @@ MarkdownStyleSheet _answerMarkdownStyle() {
     codeblockDecoration: BoxDecoration(
       color: AppTheme.surfaceLight,
       borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-      border: Border.all(color: AppTheme.onboardingButtonBorder),
+      border: Border.all(color: AppTheme.white.withValues(alpha: 0.08)),
     ),
     codeblockPadding: const EdgeInsets.all(12),
     listBullet: const TextStyle(color: AppTheme.accentPurple, fontSize: 14),
@@ -87,7 +86,7 @@ MarkdownStyleSheet _answerMarkdownStyle() {
       height: 1.5,
     ),
     tableBorder: TableBorder.all(
-      color: AppTheme.onboardingButtonBorder,
+      color: AppTheme.white.withValues(alpha: 0.10),
       width: 1,
       borderRadius: BorderRadius.circular(6),
     ),
@@ -95,9 +94,9 @@ MarkdownStyleSheet _answerMarkdownStyle() {
     tableColumnWidth: const FlexColumnWidth(),
     tableCellsPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
     tableCellsDecoration: const BoxDecoration(color: AppTheme.surfaceLight),
-    horizontalRuleDecoration: const BoxDecoration(
+    horizontalRuleDecoration: BoxDecoration(
       border: Border(
-        top: BorderSide(color: AppTheme.onboardingButtonBorder, width: 1),
+        top: BorderSide(color: AppTheme.white.withValues(alpha: 0.08), width: 1),
       ),
     ),
   );
@@ -147,7 +146,7 @@ MarkdownStyleSheet _questionMarkdownStyle() {
       height: 1.5,
     ),
     tableBorder: TableBorder.all(
-      color: AppTheme.onboardingButtonBorder,
+      color: AppTheme.white.withValues(alpha: 0.10),
       width: 1,
       borderRadius: BorderRadius.circular(6),
     ),
@@ -334,7 +333,7 @@ class _NoSubjectsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: AppTheme.pureBlack,
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -344,13 +343,9 @@ class _NoSubjectsScreen extends StatelessWidget {
               Container(
                 width: 72,
                 height: 72,
-                decoration: BoxDecoration(
+                decoration: const BoxDecoration(
                   color: AppTheme.surface,
                   shape: BoxShape.circle,
-                  border: Border.all(
-                    color: AppTheme.onboardingButtonBorder,
-                    width: 1.5,
-                  ),
                 ),
                 child: const Icon(
                   Icons.menu_book_outlined,
@@ -418,12 +413,12 @@ class _SetupScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      backgroundColor: AppTheme.pureBlack,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 96),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   minHeight: constraints.maxHeight - 40,
@@ -441,22 +436,24 @@ class _SetupScreen extends StatelessWidget {
                               GestureDetector(
                                 onTap: () => Navigator.maybePop(context),
                                 child: Container(
-                                  width: 42,
-                                  height: 42,
+                                  width: 38,
+                                  height: 38,
                                   decoration: BoxDecoration(
                                     color: AppTheme.surface,
                                     borderRadius: BorderRadius.circular(
                                       AppTheme.radiusLg,
                                     ),
                                     border: Border.all(
-                                      color: AppTheme.onboardingButtonBorder,
+                                      color: AppTheme.white.withValues(
+                                        alpha: 0.08,
+                                      ),
                                       width: 1,
                                     ),
                                   ),
                                   alignment: Alignment.center,
                                   child: const Icon(
                                     Icons.arrow_back_ios_new_rounded,
-                                    color: AppTheme.onBackground,
+                                    color: AppTheme.textPrimary,
                                     size: 16,
                                   ),
                                 ),
@@ -473,28 +470,25 @@ class _SetupScreen extends StatelessWidget {
                                   vertical: 8,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.surface,
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: AppTheme.accentPurple.withValues(
-                                      alpha: 0.35,
-                                    ),
-                                    width: 1,
+                                  color: AppTheme.accent.withValues(
+                                    alpha: 0.14,
                                   ),
+                                  borderRadius: BorderRadius.circular(20),
                                 ),
-                                child: Row(
+                                child: const Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.auto_awesome_rounded,
-                                      color: AppTheme.accentPurple,
+                                      color: AppTheme.accent,
                                       size: 15,
                                     ),
-                                    const SizedBox(width: 6),
+                                    SizedBox(width: 6),
                                     Text(
                                       'Predictions',
-                                      style: GoogleFonts.googleSans(
-                                        color: AppTheme.accentPurple,
+                                      style: TextStyle(
+                                        fontFamily: 'GoogleSans',
+                                        color: AppTheme.accent,
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -514,24 +508,21 @@ class _SetupScreen extends StatelessWidget {
                                 decoration: BoxDecoration(
                                   color: AppTheme.surface,
                                   borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.12),
-                                    width: 1,
-                                  ),
                                 ),
-                                child: Row(
+                                child: const Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(
+                                    Icon(
                                       Icons.upload_file_rounded,
-                                      color: Colors.white70,
+                                      color: AppTheme.textMuted,
                                       size: 15,
                                     ),
-                                    const SizedBox(width: 6),
+                                    SizedBox(width: 6),
                                     Text(
                                       'Upload PYQ',
-                                      style: GoogleFonts.googleSans(
-                                        color: Colors.white70,
+                                      style: TextStyle(
+                                        fontFamily: 'GoogleSans',
+                                        color: AppTheme.textMuted,
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
                                       ),
@@ -543,25 +534,32 @@ class _SetupScreen extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 20),
-                        Text(
-                          'Mock Test',
-                          style: GoogleFonts.googleSansFlex(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.onBackground,
-                            letterSpacing: -0.5,
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            'Mock Test',
+                            style: TextStyle(
+                              fontFamily: 'GoogleSans',
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textPrimary,
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'AI-generated from your college PYQs',
-                          style: GoogleFonts.googleSans(
-                            color: AppTheme.onBackground2,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w400,
+                        const SizedBox(height: 4),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            'AI-generated from your college PYQs',
+                            style: TextStyle(
+                              fontFamily: 'GoogleSans',
+                              color: AppTheme.textMuted,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 24),
                         const _SectionLabel('Exam Type'),
                         const SizedBox(height: 12),
                         _ExamTypeGrid(
@@ -576,10 +574,6 @@ class _SetupScreen extends StatelessWidget {
                             color: AppTheme.surface,
                             borderRadius: BorderRadius.circular(
                               AppTheme.radiusXl,
-                            ),
-                            border: Border.all(
-                              color: AppTheme.onboardingButtonBorder,
-                              width: 1.2,
                             ),
                           ),
                           padding: const EdgeInsets.symmetric(
@@ -596,7 +590,7 @@ class _SetupScreen extends StatelessWidget {
                               ),
                               style: const TextStyle(
                                 fontFamily: 'GoogleSans',
-                                color: AppTheme.onBackground,
+                                color: AppTheme.textPrimary,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w500,
                               ),
@@ -633,20 +627,16 @@ class _SetupScreen extends StatelessWidget {
                                 vertical: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: AppTheme.surfaceLight,
+                                color: AppTheme.surface,
                                 borderRadius: BorderRadius.circular(
                                   AppTheme.radiusXl,
-                                ),
-                                border: Border.all(
-                                  color: AppTheme.onboardingButtonBorder,
-                                  width: 1,
                                 ),
                               ),
                               child: Text(
                                 '$questionCount',
                                 style: const TextStyle(
                                   fontFamily: 'GoogleSans',
-                                  color: AppTheme.accentPurple,
+                                  color: AppTheme.accent,
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -683,23 +673,19 @@ class _SetupScreen extends StatelessWidget {
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
+                              const Text(
                                 '3 min',
                                 style: TextStyle(
                                   fontFamily: 'GoogleSans',
-                                  color: AppTheme.onBackground2.withValues(
-                                    alpha: 0.7,
-                                  ),
+                                  color: AppTheme.textMuted,
                                   fontSize: 11,
                                 ),
                               ),
                               Text(
                                 '${selectedExam.maxCount} max',
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontFamily: 'GoogleSans',
-                                  color: AppTheme.onBackground2.withValues(
-                                    alpha: 0.7,
-                                  ),
+                                  color: AppTheme.textMuted,
                                   fontSize: 11,
                                 ),
                               ),
@@ -722,8 +708,9 @@ class _SetupScreen extends StatelessWidget {
                             selectedExam.mode == ExamMode.mcqBlitz
                                 ? 'Generation takes ~${questionCount * 4}s'
                                 : 'Generation takes ~${questionCount * 8}s (questions + answers)',
-                            style: GoogleFonts.googleSans(
-                              color: AppTheme.onBackground2,
+                            style: const TextStyle(
+                              fontFamily: 'GoogleSans',
+                              color: AppTheme.textMuted,
                               fontSize: 12,
                             ),
                           ),
@@ -766,21 +753,21 @@ class _ExamTypeGrid extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: isSel
-                  ? AppTheme.accentPurple.withValues(alpha: 0.16)
+                  ? AppTheme.accent.withValues(alpha: 0.14)
                   : AppTheme.surface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              border: Border.all(
-                color: isSel
-                    ? AppTheme.accentPurple
-                    : AppTheme.onboardingButtonBorder,
-                width: isSel ? 1.5 : 1,
-              ),
+              borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+              border: isSel
+                  ? Border.all(
+                      color: AppTheme.accent.withValues(alpha: 0.45),
+                      width: 1.2,
+                    )
+                  : null,
             ),
             child: Row(
               children: [
                 Icon(
                   type.icon,
-                  color: isSel ? AppTheme.accentPurple : AppTheme.onBackground2,
+                  color: isSel ? AppTheme.accent : AppTheme.textMuted,
                   size: 18,
                 ),
                 const SizedBox(width: 10),
@@ -789,9 +776,7 @@ class _ExamTypeGrid extends StatelessWidget {
                     type.label,
                     style: TextStyle(
                       fontFamily: 'GoogleSans',
-                      color: isSel
-                          ? AppTheme.onBackground
-                          : AppTheme.onBackground2,
+                      color: isSel ? AppTheme.textPrimary : AppTheme.textMuted,
                       fontSize: 13,
                       fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
                     ),
@@ -882,7 +867,6 @@ class _QuestionCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-        border: Border.all(color: AppTheme.onboardingButtonBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -896,19 +880,15 @@ class _QuestionCard extends StatelessWidget {
                     width: 28,
                     height: 28,
                     decoration: BoxDecoration(
-                      color: AppTheme.accentPurple.withValues(alpha: 0.18),
+                      color: AppTheme.accent.withValues(alpha: 0.14),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: AppTheme.accentPurple.withValues(alpha: 0.4),
-                        width: 1,
-                      ),
                     ),
                     child: Center(
                       child: Text(
                         '$questionNumber',
                         style: const TextStyle(
                           fontFamily: 'GoogleSans',
-                          color: AppTheme.accentPurple,
+                          color: AppTheme.accent,
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
                         ),
@@ -922,7 +902,7 @@ class _QuestionCard extends StatelessWidget {
                     subject,
                     style: const TextStyle(
                       fontFamily: 'GoogleSans',
-                      color: AppTheme.onBackground2,
+                      color: AppTheme.textMuted,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -934,12 +914,8 @@ class _QuestionCard extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: mc.withValues(alpha: 0.12),
+                    color: mc.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: mc.withValues(alpha: 0.4),
-                      width: 1,
-                    ),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -965,15 +941,15 @@ class _QuestionCard extends StatelessWidget {
             Container(
               width: double.infinity,
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: AppTheme.surfaceLight,
                 border: Border(
                   top: BorderSide(
-                    color: AppTheme.onboardingButtonBorder,
+                    color: AppTheme.white.withValues(alpha: 0.08),
                     width: 0.8,
                   ),
                   bottom: BorderSide(
-                    color: AppTheme.onboardingButtonBorder,
+                    color: AppTheme.white.withValues(alpha: 0.08),
                     width: 0.8,
                   ),
                 ),
@@ -1032,7 +1008,6 @@ class _ModelAnswerCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-        border: Border.all(color: AppTheme.onboardingButtonBorder, width: 1.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1040,10 +1015,10 @@ class _ModelAnswerCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             decoration: BoxDecoration(
-              color: AppTheme.accentPurple.withValues(alpha: 0.12),
-              border: const Border(
+              color: AppTheme.accent.withValues(alpha: 0.12),
+              border: Border(
                 bottom: BorderSide(
-                  color: AppTheme.onboardingButtonBorder,
+                  color: AppTheme.white.withValues(alpha: 0.08),
                   width: 1,
                 ),
               ),
@@ -1295,8 +1270,8 @@ class _McqQuestionScreenState extends State<_McqQuestionScreen>
 
   Color get _timerColor {
     if (_seconds > 15) return AppTheme.accentPurple;
-    if (_seconds > 7) return const Color(0xFFF5C518);
-    return const Color(0xFFFF5252);
+    if (_seconds > 7) return AppTheme.alertYellow;
+    return AppTheme.alertRed;
   }
 
   @override
@@ -1317,7 +1292,7 @@ class _McqQuestionScreenState extends State<_McqQuestionScreen>
                     color: AppTheme.surfaceLight,
                     borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                     border: Border.all(
-                      color: AppTheme.onboardingButtonBorder,
+                      color: AppTheme.white.withValues(alpha: 0.08),
                       width: 1,
                     ),
                   ),
@@ -1508,9 +1483,9 @@ class _McqResultScreenState extends State<_McqResultScreen>
   Color get _gradeColor {
     final p = widget.score / widget.total;
     if (p >= 0.9) return AppTheme.accentPurple;
-    if (p >= 0.7) return const Color(0xFF9E77ED);
-    if (p >= 0.5) return const Color(0xFFF5C518);
-    return const Color(0xFFFF5252);
+    if (p >= 0.7) return AppTheme.accent;
+    if (p >= 0.5) return AppTheme.alertYellow;
+    return AppTheme.alertRed;
   }
 
   int get _correctCount => widget.answers
@@ -1608,7 +1583,7 @@ class _McqResultScreenState extends State<_McqResultScreen>
                   Expanded(
                     child: _StatCard(
                       icon: Icons.check_circle_rounded,
-                      iconColor: const Color(0xFF4CAF50),
+                      iconColor: AppTheme.progressRing,
                       label: 'Correct',
                       value: '$_correctCount',
                     ),
@@ -1617,7 +1592,7 @@ class _McqResultScreenState extends State<_McqResultScreen>
                   Expanded(
                     child: _StatCard(
                       icon: Icons.cancel_rounded,
-                      iconColor: const Color(0xFFFF5252),
+                      iconColor: AppTheme.alertRed,
                       label: 'Wrong',
                       value:
                           '${widget.answers.where((a) => a != null).length - _correctCount}',
@@ -1772,22 +1747,14 @@ class _ModeCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppTheme.surface,
           borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-          border: Border.all(
-            color: AppTheme.onboardingButtonBorder,
-            width: 1.2,
-          ),
         ),
         child: Row(
           children: [
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppTheme.accentPurple.withValues(alpha: 0.15),
+                color: AppTheme.accent.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                border: Border.all(
-                  color: AppTheme.accentPurple.withValues(alpha: 0.3),
-                  width: 1,
-                ),
               ),
               child: Icon(icon, color: AppTheme.accentPurple, size: 22),
             ),
@@ -1887,7 +1854,7 @@ class _FlashcardViewState extends State<_FlashcardView> {
                         color: AppTheme.surfaceLight,
                         borderRadius: BorderRadius.circular(AppTheme.radiusMd),
                         border: Border.all(
-                          color: AppTheme.onboardingButtonBorder,
+                          color: AppTheme.white.withValues(alpha: 0.08),
                           width: 1,
                         ),
                       ),
@@ -2045,7 +2012,7 @@ class _PaperViewState extends State<_PaperView> {
                               AppTheme.radiusMd,
                             ),
                             border: Border.all(
-                              color: AppTheme.onboardingButtonBorder,
+                              color: AppTheme.white.withValues(alpha: 0.08),
                               width: 1,
                             ),
                           ),
@@ -2227,18 +2194,18 @@ class _OptionTileState extends State<_OptionTile>
   }
 
   Color get _borderColor => switch (widget.state) {
-    _OptionState.correct => const Color(0xFF4CAF50),
-    _OptionState.wrong => const Color(0xFFFF5252),
-    _ => AppTheme.onboardingButtonBorder,
+    _OptionState.correct => AppTheme.progressRing,
+    _OptionState.wrong => AppTheme.alertRed,
+    _ => AppTheme.transparent,
   };
   Color get _bgColor => switch (widget.state) {
-    _OptionState.correct => const Color(0xFF4CAF50).withValues(alpha: 0.12),
-    _OptionState.wrong => const Color(0xFFFF5252).withValues(alpha: 0.12),
+    _OptionState.correct => AppTheme.progressRing.withValues(alpha: 0.12),
+    _OptionState.wrong => AppTheme.alertRed.withValues(alpha: 0.12),
     _ => AppTheme.surface,
   };
   Color get _labelColor => switch (widget.state) {
-    _OptionState.correct => const Color(0xFF4CAF50),
-    _OptionState.wrong => const Color(0xFFFF5252),
+    _OptionState.correct => AppTheme.progressRing,
+    _OptionState.wrong => AppTheme.alertRed,
     _ => AppTheme.accentPurple,
   };
 
@@ -2293,8 +2260,8 @@ class _OptionTileState extends State<_OptionTile>
                     color: widget.state == _OptionState.idle
                         ? AppTheme.onBackground
                         : widget.state == _OptionState.correct
-                        ? const Color(0xFF4CAF50)
-                        : const Color(0xFFFF5252),
+                        ? AppTheme.progressRing
+                        : AppTheme.alertRed,
                     fontSize: 14,
                     height: 1.4,
                     fontWeight: FontWeight.w500,
@@ -2304,13 +2271,13 @@ class _OptionTileState extends State<_OptionTile>
               if (widget.state == _OptionState.correct)
                 const Icon(
                   Icons.check_circle_rounded,
-                  color: Color(0xFF4CAF50),
+                  color: AppTheme.progressRing,
                   size: 20,
                 ),
               if (widget.state == _OptionState.wrong)
                 const Icon(
                   Icons.cancel_rounded,
-                  color: Color(0xFFFF5252),
+                  color: AppTheme.alertRed,
                   size: 20,
                 ),
             ],
@@ -2364,13 +2331,17 @@ class _SectionLabel extends StatelessWidget {
   final String text;
   const _SectionLabel(this.text);
   @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: GoogleFonts.googleSans(
-      color: AppTheme.onBackground2,
-      fontSize: 13,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0.4,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4),
+    child: Text(
+      text.toUpperCase(),
+      style: TextStyle(
+        fontFamily: 'GoogleSans',
+        color: AppTheme.white.withValues(alpha: 0.40),
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 1.1,
+      ),
     ),
   );
 }
@@ -2488,7 +2459,6 @@ class _GlassContainer extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-        border: Border.all(color: AppTheme.onboardingButtonBorder, width: 1.2),
       ),
       child: child,
     );
@@ -2505,7 +2475,6 @@ class _GlassChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppTheme.surfaceLight,
         borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-        border: Border.all(color: AppTheme.onboardingButtonBorder, width: 1),
       ),
       child: child,
     );
