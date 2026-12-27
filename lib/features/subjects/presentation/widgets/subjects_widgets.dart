@@ -238,12 +238,12 @@ class SubjectRow extends StatelessWidget {
               ? AppTheme.wishlist.withValues(alpha: 0.14)
               : AppTheme.surface,
           borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-          border: Border.all(
-            color: marked
-                ? AppTheme.wishlist.withValues(alpha: 0.5)
-                : Colors.white.withValues(alpha: 0.08),
-            width: marked ? 1.5 : 1.0,
-          ),
+          border: marked
+              ? Border.all(
+                  color: AppTheme.wishlist.withValues(alpha: 0.5),
+                  width: 1.5,
+                )
+              : null,
           boxShadow: marked
               ? [
                   BoxShadow(

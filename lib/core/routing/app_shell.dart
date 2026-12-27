@@ -450,6 +450,32 @@ class _AppShellState extends ConsumerState<AppShell> {
             left: 0,
             right: 0,
             bottom: 0,
+            height: kDockInset + MediaQuery.paddingOf(context).bottom + 36,
+            child: IgnorePointer(
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 200),
+                opacity: showBar ? 1.0 : 0.0,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0.0),
+                        Colors.black.withValues(alpha: 0.72),
+                        Colors.black.withValues(alpha: 0.94),
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
             child: IgnorePointer(
               ignoring: !showBar,
               child: AnimatedSlide(

@@ -3,6 +3,7 @@ import 'package:Skolar/core/config/environment.dart';
 import 'package:Skolar/core/loading/loading_overlay.dart';
 import 'package:Skolar/core/notifications/app_notifications.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/deadline_reminders/deadline_reminders.dart';
 import 'package:Skolar/features/study_setup/data/datasources/study_setup_datasource.dart';
 import 'package:Skolar/features/study_setup/data/datasources/upcoming_events_cache.dart';
@@ -87,11 +88,19 @@ class NovaApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: Colors.black,
-        canvasColor: Colors.black,
-        colorScheme: ColorScheme.dark(
-          primary: Colors.deepPurple,
-          surface: Colors.black,
+        scaffoldBackgroundColor: AppTheme.pureBlack,
+        canvasColor: AppTheme.pureBlack,
+        colorScheme: const ColorScheme.dark(
+          primary: AppTheme.accent,
+          onPrimary: AppTheme.onPrimary,
+          surface: AppTheme.pureBlack,
+          onSurface: AppTheme.textPrimary,
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            foregroundColor: AppTheme.accent,
+            textStyle: const TextStyle(fontFamily: 'GoogleSans'),
+          ),
         ),
         useMaterial3: true,
       ),

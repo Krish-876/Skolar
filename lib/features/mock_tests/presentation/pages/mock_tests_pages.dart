@@ -415,13 +415,17 @@ class _SetupScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppTheme.pureBlack,
       body: SafeArea(
+        bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final bottomClearance =
+                _dockInset + MediaQuery.paddingOf(context).bottom + 24;
             return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+              padding: EdgeInsets.fromLTRB(16, 16, 16, bottomClearance),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - 40,
+                  minHeight: (constraints.maxHeight - bottomClearance - 16)
+                      .clamp(0.0, double.infinity),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -737,63 +741,77 @@ class _ExamTypeGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisSpacing: 10,
-      mainAxisSpacing: 10,
-      childAspectRatio: 2.3,
-      children: _ExamType.values.map((type) {
-        final isSel = type == selected;
-        return GestureDetector(
-          onTap: () => onChanged(type),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: isSel
-                  ? AppTheme.accent.withValues(alpha: 0.14)
-                  : AppTheme.surface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-              border: isSel
-                  ? Border.all(
-                      color: AppTheme.accent.withValues(alpha: 0.45),
-                      width: 1.2,
-                    )
-                  : null,
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  type.icon,
-                  color: isSel ? AppTheme.accent : AppTheme.textMuted,
-                  size: 18,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    type.label,
-                    style: TextStyle(
-                      fontFamily: 'GoogleSans',
-                      color: isSel ? AppTheme.textPrimary : AppTheme.textMuted,
-                      fontSize: 13,
-                      fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                    ),
+    final types = _ExamType.values;
+    Widget tile(_ExamType type) {
+      final isSel = type == selected;
+      return GestureDetector(
+        onTap: () => onChanged(type),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          height: 62,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: isSel
+                ? AppTheme.accent.withValues(alpha: 0.14)
+                : AppTheme.surface,
+            borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+            border: isSel
+                ? Border.all(
+                    color: AppTheme.accent.withValues(alpha: 0.45),
+                    width: 1.2,
+                  )
+                : null,
+          ),
+          child: Row(
+            children: [
+              Icon(
+                type.icon,
+                color: isSel ? AppTheme.accent : AppTheme.textMuted,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  type.label,
+                  style: TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: isSel ? AppTheme.textPrimary : AppTheme.textMuted,
+                    fontSize: 13,
+                    fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
                   ),
                 ),
-                if (isSel)
-                  const Icon(
-                    Icons.check_circle_rounded,
-                    color: AppTheme.accentPurple,
-                    size: 16,
-                  ),
-              ],
-            ),
+              ),
+              if (isSel)
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: AppTheme.accentPurple,
+                  size: 16,
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final rows = <Widget>[];
+    for (var i = 0; i < types.length; i += 2) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+      if (i + 1 < types.length) {
+        rows.add(
+          Row(
+            children: [
+              Expanded(child: tile(types[i])),
+              const SizedBox(width: 10),
+              Expanded(child: tile(types[i + 1])),
+            ],
           ),
         );
-      }).toList(),
-    );
+      } else {
+        // Odd final exam type spans full width so there is no orphan gap.
+        rows.add(tile(types[i]));
+      }
+    }
+    return Column(children: rows);
   }
 }
 

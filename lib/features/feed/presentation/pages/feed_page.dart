@@ -85,6 +85,16 @@ class FeedPage extends ConsumerWidget {
 // ── Top bar ───────────────────────────────────────────────────────────────────
 
 class _TopBar extends ConsumerWidget {
+  String _formatCampus(String college) {
+    final trimmed = college.trim();
+    if (trimmed.isEmpty) return 'Peer questions & PYQ practice';
+    final lc = trimmed.toLowerCase();
+    if (lc.contains('hyderabad') || lc == 'bphc') return 'Hyderabad Campus';
+    if (lc.contains('goa') || lc == 'bpgc') return 'Goa Campus';
+    if (lc.contains('pilani')) return 'Pilani Campus';
+    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final college = ref.watch(userProvider).college;
@@ -133,9 +143,7 @@ class _TopBar extends ConsumerWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  college.isNotEmpty
-                      ? college
-                      : 'Peer questions & PYQ practice',
+                  _formatCampus(college),
                   style: const TextStyle(
                     fontFamily: 'GoogleSans',
                     fontSize: 12,

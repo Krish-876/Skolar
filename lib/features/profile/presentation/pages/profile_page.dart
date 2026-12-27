@@ -356,9 +356,6 @@ class _UserHeaderCard extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: AppTheme.accent.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: AppTheme.accent.withValues(alpha: 0.35),
-                          ),
                         ),
                         child: Text(
                           user.plan.toUpperCase(),
@@ -559,9 +556,6 @@ class _StrategyCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: AppTheme.accent.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppTheme.accent.withValues(alpha: 0.35),
-                    ),
                   ),
                   child: Text(
                     '$capacity Pace ($hours)',
@@ -658,10 +652,6 @@ class _InterestsCard extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: AppTheme.accent.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: AppTheme.accent.withValues(alpha: 0.35),
-                            width: 1.0,
-                          ),
                         ),
                         child: Text(
                           interest,

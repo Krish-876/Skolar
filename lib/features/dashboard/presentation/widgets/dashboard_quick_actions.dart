@@ -147,7 +147,7 @@ class _ActionCard extends StatelessWidget {
         }
       },
       child: Container(
-        width: 154,
+        width: 174,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: AppTheme.surface,
