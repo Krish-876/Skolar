@@ -320,5 +320,6 @@ def test_level_check_route_returns_the_state_for_the_signed_in_student(client, m
     p2 = next(t for t in body["topics"] if t["id"] == "b0a00000-0000-4000-8000-000000001002")
     assert (p2["minutes"], p2["problem_count"], p2["move_on_check"]) == (65, 1, "50A accepted.")
     assert len(p2["usable_problem_ids"]) == 1
+    assert (p2["name"], p2["track"]) == ("Input, output and variables", "programming")
     # Another student's state is refused before anything is read.
     assert c.get(f"/level-check/{'22222222-2222-4222-8222-222222222222'}", headers=H).status_code == 403

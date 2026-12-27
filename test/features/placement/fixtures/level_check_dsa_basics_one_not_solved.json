@@ -1,0 +1,828 @@
+{
+  "end_reason": "programming_proved",
+  "ended": true,
+  "failed": [
+    "b0d5a000-0000-4000-8000-000000001007"
+  ],
+  "known": [
+    {
+      "id": "b0d5a000-0000-4000-8000-000000001001",
+      "name": "Your first LeetCode problems"
+    },
+    {
+      "id": "b0d5a000-0000-4000-8000-000000001004",
+      "name": "Hashing: sets and maps"
+    },
+    {
+      "id": "b0d5a000-0000-4000-8000-000000001010",
+      "name": "Binary trees and traversal"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001001",
+      "name": "Your first program"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001002",
+      "name": "Input, output and variables"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001003",
+      "name": "Arithmetic, number types and overflow"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001004",
+      "name": "Conditions (if and else)"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001005",
+      "name": "Loops"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001006",
+      "name": "Nested loops and grids"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001007",
+      "name": "Functions"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001008",
+      "name": "Arrays and lists"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001009",
+      "name": "Strings"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001010",
+      "name": "Sorting with the built-in sort"
+    },
+    {
+      "id": "b0a00000-0000-4000-8000-000000001012",
+      "name": "Finding your own bugs"
+    }
+  ],
+  "language": "python",
+  "likely_known": [
+    {
+      "confirm_with": "Best Time to Buy and Sell Stock",
+      "id": "b0d5a000-0000-4000-8000-000000001002",
+      "minutes": 30,
+      "problem_id": "b0d5a000-0000-4000-8000-000010020005",
+      "topic": "Arrays: walking through and changing in place",
+      "url": "https://leetcode.com/problems/best-time-to-buy-and-sell-stock/"
+    },
+    {
+      "confirm_with": "Pow(x, n)",
+      "id": "b0d5a000-0000-4000-8000-000000001005",
+      "minutes": 45,
+      "problem_id": "b0d5a000-0000-4000-8000-000010050005",
+      "topic": "Recursion",
+      "url": "https://leetcode.com/problems/powx-n/"
+    },
+    {
+      "confirm_with": "Evaluate Reverse Polish Notation",
+      "id": "b0d5a000-0000-4000-8000-000000001009",
+      "minutes": 45,
+      "problem_id": "b0d5a000-0000-4000-8000-000010090006",
+      "topic": "Stacks and queues",
+      "url": "https://leetcode.com/problems/evaluate-reverse-polish-notation/"
+    },
+    {
+      "confirm_with": "Missing Number",
+      "id": "b0a00000-0000-4000-8000-000000001013",
+      "minutes": 30,
+      "problem_id": "b0a00000-0000-4000-8000-000010130003",
+      "topic": "Basic complexity (Big-O)",
+      "url": "https://leetcode.com/problems/missing-number/"
+    }
+  ],
+  "next_part": null,
+  "not_for_language": [
+    {
+      "id": "b0a00000-0000-4000-8000-000000001011",
+      "name": "References and pointers"
+    }
+  ],
+  "parts": {
+    "dsa_basics": "failed",
+    "dsa_hard": "untried",
+    "dsa_patterns": "untried",
+    "programming": "untried"
+  },
+  "topics": [
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001001",
+      "minutes": 50,
+      "move_on_check": "All three accepted.",
+      "name": "Your first LeetCode problems",
+      "problem_count": 3,
+      "standing": "known",
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010010002",
+        "b0d5a000-0000-4000-8000-000010010003",
+        "b0d5a000-0000-4000-8000-000010010004"
+      ]
+    },
+    {
+      "confirm_problem_id": "b0d5a000-0000-4000-8000-000010020005",
+      "id": "b0d5a000-0000-4000-8000-000000001002",
+      "minutes": 150,
+      "move_on_check": "All four accepted, each in O(n).",
+      "name": "Arrays: walking through and changing in place",
+      "problem_count": 4,
+      "standing": "likely_known",
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010020002",
+        "b0d5a000-0000-4000-8000-000010020003",
+        "b0d5a000-0000-4000-8000-000010020004",
+        "b0d5a000-0000-4000-8000-000010020005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001003",
+      "minutes": 120,
+      "move_on_check": "All three accepted.",
+      "name": "Strings: common techniques",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010030002",
+        "b0d5a000-0000-4000-8000-000010030003",
+        "b0d5a000-0000-4000-8000-000010030004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001004",
+      "minutes": 180,
+      "move_on_check": "All four accepted, and you can say why Two Sum with a map is O(n).",
+      "name": "Hashing: sets and maps",
+      "problem_count": 4,
+      "standing": "known",
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010040003",
+        "b0d5a000-0000-4000-8000-000010040004",
+        "b0d5a000-0000-4000-8000-000010040005",
+        "b0d5a000-0000-4000-8000-000010040006"
+      ]
+    },
+    {
+      "confirm_problem_id": "b0d5a000-0000-4000-8000-000010050005",
+      "id": "b0d5a000-0000-4000-8000-000000001005",
+      "minutes": 165,
+      "move_on_check": "All three accepted with recursion, and you can draw the calls for fib(4).",
+      "name": "Recursion",
+      "problem_count": 3,
+      "standing": "likely_known",
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010050003",
+        "b0d5a000-0000-4000-8000-000010050004",
+        "b0d5a000-0000-4000-8000-000010050005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001006",
+      "minutes": 150,
+      "move_on_check": "Both accepted without the built-in sort (Sort an Array with your own merge sort).",
+      "name": "Sorting algorithms (merge sort, quick sort)",
+      "problem_count": 2,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010060003",
+        "b0d5a000-0000-4000-8000-000010060004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001007",
+      "minutes": 165,
+      "move_on_check": "All four accepted, and you can say what the low and high ends mean at every step.",
+      "name": "Binary search",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010070003",
+        "b0d5a000-0000-4000-8000-000010070004",
+        "b0d5a000-0000-4000-8000-000010070005",
+        "b0d5a000-0000-4000-8000-000010070006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001008",
+      "minutes": 180,
+      "move_on_check": "All four accepted.",
+      "name": "Linked lists",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010080003",
+        "b0d5a000-0000-4000-8000-000010080004",
+        "b0d5a000-0000-4000-8000-000010080005",
+        "b0d5a000-0000-4000-8000-000010080006"
+      ]
+    },
+    {
+      "confirm_problem_id": "b0d5a000-0000-4000-8000-000010090006",
+      "id": "b0d5a000-0000-4000-8000-000000001009",
+      "minutes": 195,
+      "move_on_check": "All four accepted.",
+      "name": "Stacks and queues",
+      "problem_count": 4,
+      "standing": "likely_known",
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010090003",
+        "b0d5a000-0000-4000-8000-000010090004",
+        "b0d5a000-0000-4000-8000-000010090005",
+        "b0d5a000-0000-4000-8000-000010090006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001010",
+      "minutes": 195,
+      "move_on_check": "All four accepted.",
+      "name": "Binary trees and traversal",
+      "problem_count": 4,
+      "standing": "known",
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010100003",
+        "b0d5a000-0000-4000-8000-000010100004",
+        "b0d5a000-0000-4000-8000-000010100005",
+        "b0d5a000-0000-4000-8000-000010100006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001011",
+      "minutes": 165,
+      "move_on_check": "All three accepted.",
+      "name": "Binary search trees",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010110002",
+        "b0d5a000-0000-4000-8000-000010110003",
+        "b0d5a000-0000-4000-8000-000010110004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001012",
+      "minutes": 165,
+      "move_on_check": "All three accepted using a priority queue.",
+      "name": "Heaps and priority queues",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010120003",
+        "b0d5a000-0000-4000-8000-000010120004",
+        "b0d5a000-0000-4000-8000-000010120005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001013",
+      "minutes": 210,
+      "move_on_check": "All four accepted; at least one with BFS and one with DFS.",
+      "name": "Graphs: storing them, BFS and DFS",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010130003",
+        "b0d5a000-0000-4000-8000-000010130004",
+        "b0d5a000-0000-4000-8000-000010130005",
+        "b0d5a000-0000-4000-8000-000010130006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001014",
+      "minutes": 165,
+      "move_on_check": "All three accepted in better than O(n\u00b2) (O(n\u00b2) for 3Sum).",
+      "name": "Two pointers",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010140002",
+        "b0d5a000-0000-4000-8000-000010140003",
+        "b0d5a000-0000-4000-8000-000010140004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001015",
+      "minutes": 210,
+      "move_on_check": "All four accepted, each in O(n).",
+      "name": "Sliding window",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010150002",
+        "b0d5a000-0000-4000-8000-000010150003",
+        "b0d5a000-0000-4000-8000-000010150004",
+        "b0d5a000-0000-4000-8000-000010150005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001016",
+      "minutes": 150,
+      "move_on_check": "All three accepted.",
+      "name": "Prefix sums",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010160002",
+        "b0d5a000-0000-4000-8000-000010160003",
+        "b0d5a000-0000-4000-8000-000010160004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001017",
+      "minutes": 180,
+      "move_on_check": "All three accepted in O(log n) or O(n log m).",
+      "name": "Binary search, harder uses",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010170002",
+        "b0d5a000-0000-4000-8000-000010170003",
+        "b0d5a000-0000-4000-8000-000010170004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001018",
+      "minutes": 165,
+      "move_on_check": "All three accepted in O(n).",
+      "name": "Monotonic stack",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010180002",
+        "b0d5a000-0000-4000-8000-000010180003",
+        "b0d5a000-0000-4000-8000-000010180004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001019",
+      "minutes": 165,
+      "move_on_check": "All three accepted.",
+      "name": "Intervals and sorting by a key",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010190003",
+        "b0d5a000-0000-4000-8000-000010190004",
+        "b0d5a000-0000-4000-8000-000010190005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001020",
+      "minutes": 165,
+      "move_on_check": "All three accepted, and you can say in one sentence why the greedy choice is safe.",
+      "name": "Greedy",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010200002",
+        "b0d5a000-0000-4000-8000-000010200003",
+        "b0d5a000-0000-4000-8000-000010200004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001021",
+      "minutes": 180,
+      "move_on_check": "All four accepted.",
+      "name": "Trees: harder recursion",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010210002",
+        "b0d5a000-0000-4000-8000-000010210003",
+        "b0d5a000-0000-4000-8000-000010210004",
+        "b0d5a000-0000-4000-8000-000010210005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001022",
+      "minutes": 240,
+      "move_on_check": "All four accepted.",
+      "name": "Backtracking",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010220003",
+        "b0d5a000-0000-4000-8000-000010220004",
+        "b0d5a000-0000-4000-8000-000010220005",
+        "b0d5a000-0000-4000-8000-000010220006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001023",
+      "minutes": 225,
+      "move_on_check": "All four accepted, and for one of them you wrote both a memoised and a table version.",
+      "name": "Dynamic programming 1: one dimension",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010230003",
+        "b0d5a000-0000-4000-8000-000010230004",
+        "b0d5a000-0000-4000-8000-000010230005",
+        "b0d5a000-0000-4000-8000-000010230006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001024",
+      "minutes": 240,
+      "move_on_check": "All four accepted.",
+      "name": "Dynamic programming 2: grids and two strings",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010240003",
+        "b0d5a000-0000-4000-8000-000010240004",
+        "b0d5a000-0000-4000-8000-000010240005",
+        "b0d5a000-0000-4000-8000-000010240006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001025",
+      "minutes": 240,
+      "move_on_check": "All four accepted; Redundant Connection with union-find.",
+      "name": "Graphs 2: topological sort and union-find",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010250003",
+        "b0d5a000-0000-4000-8000-000010250004",
+        "b0d5a000-0000-4000-8000-000010250005",
+        "b0d5a000-0000-4000-8000-000010250006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001026",
+      "minutes": 300,
+      "move_on_check": "Three of four accepted without a solution; the fourth accepted after reading one, then rewritten from memory the next day.",
+      "name": "Hard problems: arrays and strings",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010260002",
+        "b0d5a000-0000-4000-8000-000010260003",
+        "b0d5a000-0000-4000-8000-000010260004",
+        "b0d5a000-0000-4000-8000-000010260005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001027",
+      "minutes": 300,
+      "move_on_check": "Three of four accepted without a solution; the fourth accepted after reading one, then rewritten from memory the next day.",
+      "name": "Hard problems: lists, trees, heaps and graphs",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000010270002",
+        "b0d5a000-0000-4000-8000-000010270003",
+        "b0d5a000-0000-4000-8000-000010270004",
+        "b0d5a000-0000-4000-8000-000010270005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001028",
+      "minutes": 240,
+      "move_on_check": "In each of two virtual contests in a row, at least 2 of 4 solved within the 90 minutes.",
+      "name": "Timed contests",
+      "problem_count": 2,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000001029",
+      "minutes": 180,
+      "move_on_check": "Three times, an unseen medium solved within 45 minutes while explaining aloud, including its Big-O.",
+      "name": "Mock interviews: solving aloud",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000002001",
+      "minutes": 120,
+      "move_on_check": "All three accepted.",
+      "name": "Bit manipulation basics",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000020010003",
+        "b0d5a000-0000-4000-8000-000020010004",
+        "b0d5a000-0000-4000-8000-000020010005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000002002",
+      "minutes": 195,
+      "move_on_check": "All three accepted.",
+      "name": "Shortest paths (Dijkstra)",
+      "problem_count": 3,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000020020002",
+        "b0d5a000-0000-4000-8000-000020020003",
+        "b0d5a000-0000-4000-8000-000020020004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000002003",
+      "minutes": 135,
+      "move_on_check": "Both accepted.",
+      "name": "Tries",
+      "problem_count": 2,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000020030002",
+        "b0d5a000-0000-4000-8000-000020030003"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000002004",
+      "minutes": 300,
+      "move_on_check": "Three of four accepted without a solution; the fourth accepted after reading one, then rewritten from memory the next day.",
+      "name": "Hard problems: dynamic programming",
+      "problem_count": 4,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": [
+        "b0d5a000-0000-4000-8000-000020040002",
+        "b0d5a000-0000-4000-8000-000020040003",
+        "b0d5a000-0000-4000-8000-000020040004",
+        "b0d5a000-0000-4000-8000-000020040005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0d5a000-0000-4000-8000-000000002005",
+      "minutes": 300,
+      "move_on_check": "In each, at least 3 problems solved within the time.",
+      "name": "More timed contests",
+      "problem_count": 2,
+      "standing": null,
+      "track": "dsa",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001001",
+      "minutes": 45,
+      "move_on_check": "You wrote and ran a program in your language that prints a message, then changed the message and ran it again yourself.",
+      "name": "Your first program",
+      "problem_count": null,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001002",
+      "minutes": 65,
+      "move_on_check": "50A accepted.",
+      "name": "Input, output and variables",
+      "problem_count": 1,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010020004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001003",
+      "minutes": 100,
+      "move_on_check": "All three accepted, and you can say why the answer to 1A can be too big for a 32-bit integer.",
+      "name": "Arithmetic, number types and overflow",
+      "problem_count": 3,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010030002",
+        "b0a00000-0000-4000-8000-000010030003",
+        "b0a00000-0000-4000-8000-000010030004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001004",
+      "minutes": 70,
+      "move_on_check": "Both Codeforces problems accepted.",
+      "name": "Conditions (if and else)",
+      "problem_count": 2,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010040003",
+        "b0a00000-0000-4000-8000-000010040004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001005",
+      "minutes": 105,
+      "move_on_check": "All three Codeforces problems accepted.",
+      "name": "Loops",
+      "problem_count": 3,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010050003",
+        "b0a00000-0000-4000-8000-000010050004",
+        "b0a00000-0000-4000-8000-000010050005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001006",
+      "minutes": 100,
+      "move_on_check": "All three accepted, and you can trace the loops of 263A by hand for a 2 by 2 grid.",
+      "name": "Nested loops and grids",
+      "problem_count": 3,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010060002",
+        "b0a00000-0000-4000-8000-000010060003",
+        "b0a00000-0000-4000-8000-000010060004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001007",
+      "minutes": 85,
+      "move_on_check": "Both Codeforces problems accepted, each using at least one function of your own that the rest of the program calls.",
+      "name": "Functions",
+      "problem_count": 2,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010070003",
+        "b0a00000-0000-4000-8000-000010070004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001008",
+      "minutes": 85,
+      "move_on_check": "Both Codeforces problems accepted, using an array that can grow.",
+      "name": "Arrays and lists",
+      "problem_count": 2,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010080003",
+        "b0a00000-0000-4000-8000-000010080004"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001009",
+      "minutes": 135,
+      "move_on_check": "All four Codeforces problems accepted.",
+      "name": "Strings",
+      "problem_count": 4,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010090003",
+        "b0a00000-0000-4000-8000-000010090004",
+        "b0a00000-0000-4000-8000-000010090005",
+        "b0a00000-0000-4000-8000-000010090006"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001010",
+      "minutes": 100,
+      "move_on_check": "All three accepted using your language's built-in sort.",
+      "name": "Sorting with the built-in sort",
+      "problem_count": 3,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010100003",
+        "b0a00000-0000-4000-8000-000010100004",
+        "b0a00000-0000-4000-8000-000010100005"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001011",
+      "minutes": 75,
+      "move_on_check": "Accepted, and on paper you can show what a swap function changes when it takes values, references and pointers.",
+      "name": "References and pointers",
+      "problem_count": null,
+      "standing": "not_for_language",
+      "track": "programming",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000001012",
+      "minutes": 60,
+      "move_on_check": "You found the bug in one of your wrong submissions by printing values or using a debugger, and got it accepted.",
+      "name": "Finding your own bugs",
+      "problem_count": 1,
+      "standing": "known",
+      "track": "programming",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": "b0a00000-0000-4000-8000-000010130003",
+      "id": "b0a00000-0000-4000-8000-000000001013",
+      "minutes": 120,
+      "move_on_check": "Both accepted, and for each you can give the Big-O of a slow and a fast solution and say which would pass for n = 100000.",
+      "name": "Basic complexity (Big-O)",
+      "problem_count": 2,
+      "standing": "likely_known",
+      "track": "programming",
+      "usable_problem_ids": [
+        "b0a00000-0000-4000-8000-000010130002",
+        "b0a00000-0000-4000-8000-000010130003"
+      ]
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000002001",
+      "minutes": 45,
+      "move_on_check": "You grouped related values into a struct or class of your own and used it in a program that runs.",
+      "name": "Grouping data: structs and classes",
+      "problem_count": null,
+      "standing": null,
+      "track": "programming",
+      "usable_problem_ids": []
+    },
+    {
+      "confirm_problem_id": null,
+      "id": "b0a00000-0000-4000-8000-000000002002",
+      "minutes": 200,
+      "move_on_check": "Ten more accepted.",
+      "name": "Ten more easy problems",
+      "problem_count": 10,
+      "standing": null,
+      "track": "programming",
+      "usable_problem_ids": []
+    }
+  ],
+  "unconfirmable": []
+}

@@ -9,10 +9,16 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
 import 'package:Skolar/features/dashboard/data/dtos/dashboard_dto.dart';
 import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart'
+    show SignedInUserId, signedInUserIdProvider;
+import 'package:Skolar/features/placement/data/placement_forecast_datasource.dart';
+import 'package:Skolar/features/placement/domain/placement_forecast.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/cg_pull_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_focus_tile.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
@@ -44,9 +50,34 @@ class _Source extends DashboardDummyDataSource {
   }
 }
 
+class _User extends SignedInUserId {
+  @override
+  String? build() => 'user-1';
+}
+
+/// Today's placement time, as the placement check reports it.
+class _Forecast implements PlacementForecastDataSource {
+  _Forecast(this.seconds);
+  final int seconds;
+
+  @override
+  Future<PlacementForecast> load(String userId) async => PlacementForecast(
+    outlook: ForecastOutlook.unknown,
+    gate: null,
+    weeksToGate: null,
+    topicsLeft: 10,
+    placementHoursPerWeek: null,
+    hoursPerWeekNeeded: null,
+    placementSecondsToday: seconds,
+  );
+}
+
 /// What the tile reads, changeable while a test runs.
 class _World {
   final source = _Source();
+
+  /// Today's seconds on placement topics; null: signed out, so not known.
+  int? placementSeconds;
 
   /// Saved study minutes for every weekday; null if never set.
   WeekMinutes? week = _everyDay(255);
@@ -57,6 +88,10 @@ class _World {
   DateTime now = DateTime(2026, 3, 2, 12);
 
   List<Override> get overrides => [
+    if (placementSeconds case final s?) ...[
+      signedInUserIdProvider.overrideWith(_User.new),
+      placementForecastDataSourceProvider.overrideWithValue(_Forecast(s)),
+    ],
     dashboardDataSourceProvider.overrideWithValue(source),
     setupClockProvider.overrideWithValue(() => now),
     studyMinutesProvider.overrideWith((ref) async {
@@ -112,11 +147,18 @@ Future<ProviderContainer> _pump(
   );
 }
 
+/// The share of the bar that is filled, either colour; null with no bar.
 double? _bar(WidgetTester tester) {
-  final bar = find.byType(LinearProgressIndicator);
-  return bar.evaluate().isEmpty
-      ? null
-      : tester.widget<LinearProgressIndicator>(bar).value;
+  final bar = find.byKey(const Key('focus-split-bar'));
+  if (bar.evaluate().isEmpty) return null;
+  return (_width(tester, 'focus-split-placement') +
+          _width(tester, 'focus-split-other')) /
+      tester.getSize(bar).width;
+}
+
+double _width(WidgetTester tester, String key) {
+  final part = find.byKey(Key(key));
+  return part.evaluate().isEmpty ? 0 : tester.getSize(part).width;
 }
 
 const _error = "Couldn't load today's progress";
@@ -140,7 +182,87 @@ void main() {
     expect(find.byType(Icon), findsNothing);
     expect(find.text('1h 20m of 4h 15m'), findsOneWidget);
     expect(find.text('2h 55m left'), findsOneWidget);
-    expect(_bar(tester), closeTo(80 / 255, 1e-9));
+    expect(_bar(tester), closeTo(80 / 255, 0.003));
+  });
+
+  group('placement time and other study in one bar', () {
+    testWidgets('purple for placement, green for the rest, with a key', (
+      tester,
+    ) async {
+      final world = _World()
+        ..source.seconds = 80 * 60
+        ..placementSeconds = 30 * 60;
+      await _pump(tester, world);
+      await tester.pump();
+      expect(find.text('1h 20m of 4h 15m'), findsOneWidget);
+      expect(find.text('30m placement'), findsOneWidget);
+      expect(find.text('50m other'), findsOneWidget);
+      final full = tester.getSize(find.byKey(const Key('focus-split-bar')));
+      expect(
+        _width(tester, 'focus-split-placement') / full.width,
+        closeTo(30 / 255, 0.003),
+      );
+      expect(
+        _width(tester, 'focus-split-other') / full.width,
+        closeTo(50 / 255, 0.003),
+      );
+      ColoredBox box(String key) =>
+          tester.widget<ColoredBox>(find.byKey(Key(key)));
+      expect(box('focus-split-placement').color, AppTheme.accentPurple);
+      expect(box('focus-split-other').color, AppTheme.progressRing);
+      // Placement comes first.
+      expect(
+        tester.getTopLeft(find.byKey(const Key('focus-split-placement'))).dx,
+        lessThan(
+          tester.getTopLeft(find.byKey(const Key('focus-split-other'))).dx,
+        ),
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('30m on placement, 50m on other study')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('past the goal: full, still split by share', (tester) async {
+      final world = _World()
+        ..week = _everyDay(60)
+        ..source.seconds = 120 * 60
+        ..placementSeconds = 90 * 60;
+      await _pump(tester, world);
+      await tester.pump();
+      expect(_bar(tester), closeTo(1, 0.003));
+      final full = tester.getSize(find.byKey(const Key('focus-split-bar')));
+      expect(
+        _width(tester, 'focus-split-placement') / full.width,
+        closeTo(0.75, 0.003),
+      );
+    });
+
+    testWidgets('never more placement than the time done', (tester) async {
+      final world = _World()
+        ..source.seconds = 10 * 60
+        ..placementSeconds = 40 * 60;
+      await _pump(tester, world);
+      await tester.pump();
+      expect(find.text('10m placement'), findsOneWidget);
+      expect(find.text('0m other'), findsOneWidget);
+      expect(_width(tester, 'focus-split-other'), 0);
+    });
+
+    testWidgets('not known (signed out): one white bar, no key', (
+      tester,
+    ) async {
+      final world = _World()..source.seconds = 80 * 60;
+      await _pump(tester, world);
+      expect(find.textContaining('placement'), findsNothing);
+      expect(
+        tester
+            .widget<ColoredBox>(find.byKey(const Key('focus-split-other')))
+            .color,
+        AppTheme.white,
+      );
+      expect(find.byKey(const Key('focus-split-placement')), findsNothing);
+    });
   });
 
   testWidgets('uses the target for today\'s weekday', (tester) async {
@@ -378,9 +500,10 @@ void main() {
 
     await settle();
     expect(find.text('0m of 4h 15m'), findsOneWidget);
+    // Below the CG pull card, and so below Upcoming events.
     expect(
-      tester.getTopLeft(find.byType(DashboardFocusTile)).dy,
-      lessThan(tester.getTopLeft(find.byType(CgPullCard)).dy),
+      tester.getTopLeft(find.byType(CgPullCard)).dy,
+      lessThan(tester.getTopLeft(find.byType(DashboardFocusTile)).dy),
     );
     expect(
       tester.getTopLeft(find.byType(UpcomingEventsTile)).dy,

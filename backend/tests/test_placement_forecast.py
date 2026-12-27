@@ -28,7 +28,12 @@ from nova.services.placement_forecast import (
     required_topics,
     weekly_hours,
 )
-from nova.services.placement_forecast_service import RawForecastData, forecast_input, next_topic
+from nova.services.placement_forecast_service import (
+    RawForecastData,
+    forecast_input,
+    next_topic,
+    placement_seconds_on,
+)
 from nova.services.placement_planner import (
     DEFAULT_CONFIG,
     PlannerInput,
@@ -435,6 +440,24 @@ def test_forecast_input_keeps_only_this_students_readable_track_rows():
     assert f.hours.recorded_weeks == 1 and f.hours.placement == 60 and f.hours.other == 30
 
 
+def test_placement_seconds_today_counts_only_this_students_track_topics():
+    raw = raw_data()
+    raw.activity += [
+        session("b1", "2026-12-25", 1500, uid(1)),  # placement, today
+        session("b2", "2026-12-25", 900, uid(2)),  # placement, today
+        session("b3", "2026-12-25", 600, uid(6)),  # not a track topic
+        session("b4", "2026-12-25", 700, None),  # no task
+        session("b5", "2026-12-25", 800, uid(5)),  # someone else's topic
+        session("b6", "2026-12-25", 9000, uid(1), user=OTHER),  # someone else's time
+        session("b7", "2026-12-24", 400, uid(1)),  # yesterday
+    ]
+    assert placement_seconds_on(raw, ME, TODAY) == 2400
+    assert placement_seconds_on(raw, ME, date(2026, 12, 24)) == 400
+    assert placement_seconds_on(RawForecastData(None, [], [], [], []), ME, TODAY) == 0
+    raw.activity.append(session("b8", "2026-12-25", 999999, uid(1)))
+    assert placement_seconds_on(raw, ME, TODAY) == 86400  # never more than a day
+
+
 def test_forecast_input_of_an_empty_student_never_fails():
     f = forecast(forecast_input(RawForecastData(None, [], [], [], []), ME, TODAY))
     assert f.topics_left == 0 and f.gate is None
@@ -487,6 +510,7 @@ def test_route_guards_and_returns_the_forecast(api):
     assert set(body["finish"]) == {"early", "likely", "late"}
     assert set(body["hours_per_week"]) == {"placement", "other_study", "stated"}
     assert "if_stated_hours" in body
+    assert body["placement_seconds_today"] == 0  # raw_data has no session today
     assert seen["user"] == ME
 
 
