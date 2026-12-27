@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:Skolar/core/theme/app_theme.dart';
 
 import '../../domain/cgpa_target.dart';
 
@@ -78,16 +79,49 @@ class CgpaTargetFields extends StatelessWidget {
           ),
           LengthLimitingTextInputFormatter(decimal ? 5 : 3),
         ],
-        style: const TextStyle(color: Colors.white),
+        style: const TextStyle(
+          fontFamily: 'GoogleSans',
+          color: AppTheme.textPrimary,
+        ),
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
           errorText: errors[f],
           errorMaxLines: 2,
-          labelStyle: const TextStyle(color: Colors.white54),
-          hintStyle: const TextStyle(color: Colors.white24),
+          errorStyle: const TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.wishlist,
+          ),
+          labelStyle: const TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textMuted,
+          ),
+          hintStyle: TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.white.withValues(alpha: 0.24),
+          ),
           filled: true,
-          fillColor: Colors.white.withValues(alpha: 0.05),
+          fillColor: AppTheme.white.withValues(alpha: 0.05),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(
+              color: AppTheme.white.withValues(alpha: 0.08),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(
+              color: AppTheme.accentPurple.withValues(alpha: 0.5),
+            ),
+          ),
+          errorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: AppTheme.wishlist),
+          ),
+          focusedErrorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: AppTheme.wishlist),
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: BorderSide.none,

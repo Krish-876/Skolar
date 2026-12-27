@@ -11,6 +11,12 @@ import 'package:Skolar/core/theme/app_theme.dart';
 /// Can be toggled to false during active immersive sessions (e.g. running focus timer).
 final dockVisibilityProvider = StateProvider<bool>((ref) => true);
 
+/// Whether a full-screen overlay inside a tab (e.g. the expanded progress
+/// card on Home) currently hides the bottom navigation bar. Kept separate
+/// from [dockVisibilityProvider] so routes like the focus timer restoring
+/// that provider on pop never bring the bar back over an open overlay.
+final overlayHidesDockProvider = StateProvider<bool>((ref) => false);
+
 const double _dockHeight = 64;
 const double _dockBottomGap = 12;
 
@@ -257,7 +263,9 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
 
   @override
   Widget build(BuildContext context) {
-    final dockVisible = ref.watch(dockVisibilityProvider);
+    final dockVisible =
+        ref.watch(dockVisibilityProvider) &&
+        !ref.watch(overlayHidesDockProvider);
     final branch = widget.navigationShell.route.branches[_index];
     final hasSubPage = branch is TabBranch ? branch.hasSubPage : _noSubPage;
 
@@ -382,7 +390,9 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final showDock = ref.watch(dockVisibilityProvider);
+    final showDock =
+        ref.watch(dockVisibilityProvider) &&
+        !ref.watch(overlayHidesDockProvider);
     final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final showBar = _isNavBarVisible && showDock && !isKeyboardOpen;
 

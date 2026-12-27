@@ -22,9 +22,11 @@ const _body = TextStyle(
   color: Colors.white,
   height: 1.35,
 );
-final _muted = _body.copyWith(
+const _muted = TextStyle(
+  fontFamily: 'GoogleSans',
   fontSize: 13,
-  color: Colors.white.withValues(alpha: 0.6),
+  color: AppTheme.textMuted,
+  height: 1.35,
 );
 
 /// The Profile page's "Semester" card: the open semester and its dates, with
@@ -39,88 +41,111 @@ class SemesterProfileCard extends ConsumerWidget {
     final past = ref.watch(pastSemestersProvider).valueOrNull ?? const [];
     final today = dateOnly(ref.watch(semesterClockProvider)());
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.timeline_rounded,
-                color: AppTheme.accentPurple,
-                size: 20,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                open == null ? 'Semester' : 'Semester ${open.name}',
-                style: _title,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (all.isLoading && open == null)
-            const LinearProgressIndicator()
-          else if (open == null) ...[
-            Text('No current semester yet.', style: _muted),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: const Key('profile-first-semester'),
-                onPressed: () async {
-                  final saved = await showDialog<bool>(
-                    context: context,
-                    builder: (_) => const _FirstSemesterDialog(),
-                  );
-                  if (saved == true) await refreshAfterSemesterChange(ref);
-                },
-                child: const Text('Set up semester'),
-              ),
-            ),
-          ] else ...[
-            Text(
-              formatSemesterRange(open.startsOn, open.endsOn),
-              key: const Key('profile-semester-dates'),
-              style: _body,
-            ),
-            Text(
-              open.isOnBreak(today)
-                  ? 'On break until it starts.'
-                  : open.hasEnded(today)
-                  ? 'Its end date has passed.'
-                  : 'In progress.',
-              style: _muted,
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 4,
+    return Material(
+      color: AppTheme.surface,
+      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+      child: Padding(
+        padding: const EdgeInsets.all(AppTheme.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                TextButton(
-                  key: const Key('profile-edit-dates'),
-                  onPressed: () => _editDates(context, ref, open),
-                  child: const Text('Edit dates'),
+                const Icon(
+                  Icons.timeline_rounded,
+                  color: AppTheme.accentPurple,
+                  size: 20,
                 ),
-                TextButton(
-                  key: const Key('profile-end-semester'),
-                  onPressed: () => endSemesterFlow(context, ref, open),
-                  child: Text('End ${open.name}'),
+                const SizedBox(width: AppTheme.sm),
+                Text(
+                  open == null ? 'Semester' : 'Semester ${open.name}',
+                  style: _title,
                 ),
-                if (past.isNotEmpty)
-                  TextButton(
-                    key: const Key('profile-reopen'),
-                    onPressed: () => _reopen(context, ref, open, past.first),
-                    child: Text('Reopen ${past.first.name}'),
-                  ),
               ],
             ),
+            const SizedBox(height: 12),
+            if (all.isLoading && open == null)
+              const LinearProgressIndicator(
+                color: AppTheme.accent,
+                backgroundColor: AppTheme.surfaceLight,
+              )
+            else if (open == null) ...[
+              const Text('No current semester yet.', style: _muted),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: const Key('profile-first-semester'),
+                  style: TextButton.styleFrom(foregroundColor: AppTheme.accent),
+                  onPressed: () async {
+                    final saved = await showDialog<bool>(
+                      context: context,
+                      builder: (_) => const _FirstSemesterDialog(),
+                    );
+                    if (saved == true) await refreshAfterSemesterChange(ref);
+                  },
+                  child: const Text(
+                    'Set up semester',
+                    style: TextStyle(fontFamily: 'GoogleSans'),
+                  ),
+                ),
+              ),
+            ] else ...[
+              Text(
+                formatSemesterRange(open.startsOn, open.endsOn),
+                key: const Key('profile-semester-dates'),
+                style: _body,
+              ),
+              Text(
+                open.isOnBreak(today)
+                    ? 'On break until it starts.'
+                    : open.hasEnded(today)
+                    ? 'Its end date has passed.'
+                    : 'In progress.',
+                style: _muted,
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 4,
+                children: [
+                  TextButton(
+                    key: const Key('profile-edit-dates'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.accent,
+                    ),
+                    onPressed: () => _editDates(context, ref, open),
+                    child: const Text(
+                      'Edit dates',
+                      style: TextStyle(fontFamily: 'GoogleSans'),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('profile-end-semester'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.accent,
+                    ),
+                    onPressed: () => endSemesterFlow(context, ref, open),
+                    child: Text(
+                      'End ${open.name}',
+                      style: const TextStyle(fontFamily: 'GoogleSans'),
+                    ),
+                  ),
+                  if (past.isNotEmpty)
+                    TextButton(
+                      key: const Key('profile-reopen'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.accent,
+                      ),
+                      onPressed: () => _reopen(context, ref, open, past.first),
+                      child: Text(
+                        'Reopen ${past.first.name}',
+                        style: const TextStyle(fontFamily: 'GoogleSans'),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
