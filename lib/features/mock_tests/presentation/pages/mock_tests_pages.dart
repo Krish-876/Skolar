@@ -96,7 +96,10 @@ MarkdownStyleSheet _answerMarkdownStyle() {
     tableCellsDecoration: const BoxDecoration(color: AppTheme.surfaceLight),
     horizontalRuleDecoration: BoxDecoration(
       border: Border(
-        top: BorderSide(color: AppTheme.white.withValues(alpha: 0.08), width: 1),
+        top: BorderSide(
+          color: AppTheme.white.withValues(alpha: 0.08),
+          width: 1,
+        ),
       ),
     ),
   );

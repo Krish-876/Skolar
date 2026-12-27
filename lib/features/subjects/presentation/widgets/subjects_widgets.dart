@@ -412,7 +412,13 @@ class _SnapToRevealPhysics extends BouncingScrollPhysics {
     }
 
     if ((pixels - target).abs() < 0.5 && velocity.abs() < 10) return null;
-    return ScrollSpringSimulation(spring, pixels, target, velocity, tolerance: toleranceFor(position));
+    return ScrollSpringSimulation(
+      spring,
+      pixels,
+      target,
+      velocity,
+      tolerance: toleranceFor(position),
+    );
   }
 }
 
