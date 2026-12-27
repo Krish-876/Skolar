@@ -7,8 +7,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../nova_chat/data/datasources/nova_chat_remote_datasource.dart'
     show createNovaApiClient;
+import '../../data/level_check_datasource.dart';
 import '../../data/placement_datasource.dart';
 import '../../data/placement_forecast_datasource.dart';
+import '../../domain/level_check.dart';
 import '../../domain/placement.dart';
 import '../../domain/placement_forecast.dart';
 
@@ -32,6 +34,7 @@ String placementErrorMessage(Object error, {String? fallback}) {
   if (error is PostgrestException) {
     debugPrint('placement request failed: ${error.code} ${error.message}');
     if (error.code == '23514') return proofUrlError;
+    if (error.code == 'PR001') return earlierDayError;
   } else {
     debugPrint('placement request failed: $error');
   }
@@ -125,4 +128,109 @@ class PlacementActions {
 
   Future<String?> markNotDone(String track, String topicId) =>
       _run(track, () => _source.markNotDone(topicId));
+}
+
+// --------------------------------------------------------------------------
+// Level check and coding language
+
+/// Overridable in tests.
+final levelCheckDataSourceProvider = Provider<LevelCheckDataSource>(
+  (_) => LevelCheckDataSource(Supabase.instance.client),
+);
+
+/// Overridable in tests.
+final levelCheckApiProvider = Provider<LevelCheckApi>(
+  (_) => LevelCheckApi(
+    createNovaApiClient(),
+    currentUserId: () => Supabase.instance.client.auth.currentUser?.id,
+  ),
+);
+
+/// The clock for "today in India" (the day a tap can still be changed).
+/// Overridable in tests.
+final levelCheckClockProvider = Provider<DateTime Function()>(
+  (_) => DateTime.now,
+);
+
+/// The saved coding language; null when never chosen.
+final codingLanguageProvider = FutureProvider.autoDispose<CodingLanguage?>(
+  (ref) => ref.watch(levelCheckDataSourceProvider).loadLanguage(),
+);
+
+/// The level check's parts and problems with this student's taps.
+final levelCheckDataProvider = FutureProvider.autoDispose<LevelCheckData>(
+  (ref) => ref.watch(levelCheckDataSourceProvider).loadCheck(),
+);
+
+/// The outcome the server works out, per signed-in user id (as the
+/// Placement check), so one student never sees another's.
+final levelCheckOutcomeProvider = FutureProvider.autoDispose
+    .family<LevelCheckOutcome, String>(
+      (ref, userId) => ref.watch(levelCheckApiProvider).load(userId),
+    );
+
+/// Whether this student has any level-check tap: Home offers "Check your
+/// level" only when not. False when it cannot be read.
+final hasLevelCheckResultProvider = FutureProvider.autoDispose
+    .family<bool, String>((ref, userId) async {
+      try {
+        return await ref.watch(levelCheckDataSourceProvider).hasCheckResult();
+      } catch (_) {
+        return true; // unknown: the link stays hidden
+      }
+    });
+
+/// This student's taps on linked problems, newest first.
+final practiceAnswersProvider = FutureProvider.autoDispose<List<ProblemAnswer>>(
+  (ref) => ref.watch(levelCheckDataSourceProvider).loadPracticeAnswers(),
+);
+
+final levelCheckActionsProvider = Provider<LevelCheckActions>(
+  LevelCheckActions.new,
+);
+
+/// Each save returns null when saved, or a message to show. After a save,
+/// everything that reads the language or the taps loads again: the level
+/// check, Home's Placement check, the track list and every track page. A
+/// failed save changes nothing on screen.
+class LevelCheckActions {
+  LevelCheckActions(this._ref);
+  final Ref _ref;
+
+  LevelCheckDataSource get _source => _ref.read(levelCheckDataSourceProvider);
+
+  Future<String?> _run(Future<void> Function() change) async {
+    try {
+      await change();
+    } catch (e) {
+      return placementErrorMessage(e);
+    }
+    reloadAfterLevelCheckChange(_ref.invalidate);
+    return null;
+  }
+
+  Future<String?> saveLanguage(CodingLanguage language) =>
+      _run(() => _source.saveLanguage(language));
+
+  Future<String?> saveCheckAnswer(String problemId, ProblemOutcome outcome) =>
+      _run(() => _source.saveCheckAnswer(problemId, outcome));
+
+  Future<String?> savePracticeAnswer(
+    String resourceId,
+    ProblemOutcome outcome, {
+    ProblemAnswer? today,
+  }) =>
+      _run(() => _source.savePracticeAnswer(resourceId, outcome, today: today));
+}
+
+/// Everything that depends on the language or the taps.
+void reloadAfterLevelCheckChange(void Function(ProviderOrFamily) invalidate) {
+  invalidate(codingLanguageProvider);
+  invalidate(levelCheckDataProvider);
+  invalidate(levelCheckOutcomeProvider);
+  invalidate(hasLevelCheckResultProvider);
+  invalidate(practiceAnswersProvider);
+  invalidate(placementForecastProvider);
+  invalidate(placementTracksProvider);
+  invalidate(trackDetailProvider);
 }

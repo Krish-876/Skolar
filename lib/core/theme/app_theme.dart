@@ -227,6 +227,12 @@ class AppTheme {
   static const Color accent = Color(0xFFB388FF); // brand purple accent
   // Sage green, a soft complement to `accent`: the done part of progress rings.
   static const Color progressRing = Color(0xFF9CCC8F);
+  // Soft yellow, a warm complement to `accent` at the same pastel strength as
+  // `progressRing`: alerts that ask for attention (the Placement alert bell).
+  static const Color alertYellow = Color(0xFFFFD580);
+  // Soft red, at the same pastel strength: numbers that ask for effort (the
+  // hours a week needed, in the Placement alert pop-up).
+  static const Color alertRed = Color(0xFFFF8A80);
   static const Color dividerColor = surface; // already have this
 
   // ── Chart segments ────────────────────────────────────────────────────────

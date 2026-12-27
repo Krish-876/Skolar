@@ -12,7 +12,12 @@ from nova.api.deps import get_supabase, rate_limit
 from nova.services.knowledge_tracks import track_for
 from nova.services.local_date import student_today
 from nova.services.placement_forecast import ForecastValidationError, forecast
-from nova.services.placement_forecast_service import forecast_input, load_forecast_data, next_topic
+from nova.services.placement_forecast_service import (
+    forecast_input,
+    load_forecast_data,
+    next_topic,
+    placement_seconds_on,
+)
 from nova.services.study_planner_service import PlanRequestError
 from shared.http import server_error
 
@@ -115,6 +120,14 @@ class ForecastResponse(BaseModel):
     evidence: dict[str, Any]
     problem_results: dict[str, int]
     notes: list[dict[str, Any]]
+    placement_seconds_today: int = Field(
+        ...,
+        description=(
+            "Focused seconds today (the student's local date) on placement topics, counted as hours_per_week "
+            "counts placement time. Today's own week is outside the forecast's window, so this is the only "
+            "place it shows."
+        ),
+    )
     next_topic: NextTopic | None = Field(
         ...,
         description=(
@@ -166,6 +179,7 @@ def get_forecast(
         inp = forecast_input(raw, user_id, today, areas=chosen, gate_kind=kind)
         body = forecast(inp).to_dict()
         body["next_topic"] = next_topic(raw, inp, user_id)  # topics do not depend on areas
+        body["placement_seconds_today"] = placement_seconds_on(raw, user_id, today)
     except (PlanRequestError, ForecastValidationError) as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
     except Exception:

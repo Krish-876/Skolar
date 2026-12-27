@@ -33,10 +33,7 @@ class RoadAheadHomeCard extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
             child: Row(
               children: [
-                const Icon(
-                  Icons.signpost_outlined,
-                  color: AppTheme.accentPurple,
-                ),
+                const Icon(Icons.signpost_outlined, color: AppTheme.white),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(

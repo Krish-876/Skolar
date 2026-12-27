@@ -135,6 +135,41 @@ class StudyLink {
   });
 }
 
+/// A linked problem of a topic (a 'practice' study_resources row).
+class PracticeProblem {
+  final String id;
+  final String title;
+  final String url;
+  final String? source;
+
+  /// Null = any language, else the one it is written for (e.g. 'cpp').
+  final String? language;
+  final int? minutes;
+  final int sortOrder;
+
+  const PracticeProblem({
+    required this.id,
+    required this.title,
+    required this.url,
+    this.source,
+    this.language,
+    this.minutes,
+    this.sortOrder = 0,
+  });
+
+  /// Usable in [language] (the server's rule, level_check.usable): with no
+  /// language or C++, every problem; otherwise only problems for any language
+  /// or for that one.
+  bool usableIn(String? language) =>
+      language == null ||
+      language == 'cpp' ||
+      this.language == null ||
+      this.language == language;
+}
+
+/// Marks a topic only for C++ ("why it matters" starts with it).
+const cppOnlyMark = 'C++ only.';
+
 class TrackTopic {
   final String id;
   final String name;
@@ -147,6 +182,18 @@ class TrackTopic {
   final String? proofNote;
   final List<StudyLink> links;
 
+  /// The topic page's notes (programming and DSA topics have them).
+  final String? whyItMatters;
+  final String? howDeep;
+  final String? whatToSkip;
+  final String? moveOnCheck;
+
+  /// The move-on check for students not working in C++, where it differs.
+  final String? moveOnCheckNotCpp;
+
+  /// In order.
+  final List<PracticeProblem> practice;
+
   const TrackTopic({
     required this.id,
     required this.name,
@@ -158,9 +205,29 @@ class TrackTopic {
     this.proofUrl,
     this.proofNote,
     this.links = const [],
+    this.whyItMatters,
+    this.howDeep,
+    this.whatToSkip,
+    this.moveOnCheck,
+    this.moveOnCheckNotCpp,
+    this.practice = const [],
   });
 
   bool get done => status == TrackTopicStatus.done;
+
+  bool get cppOnly => whyItMatters?.startsWith(cppOnlyMark) ?? false;
+
+  /// The move-on check for [language] (the server's rule).
+  String? moveOnCheckFor(String? language) =>
+      language != null && language != 'cpp' && moveOnCheckNotCpp != null
+      ? moveOnCheckNotCpp
+      : moveOnCheck;
+
+  /// The linked problems usable in [language], in order.
+  List<PracticeProblem> practiceFor(String? language) => [
+    for (final p in practice)
+      if (p.usableIn(language)) p,
+  ];
 
   StudyLink? get primaryLink => _link(true);
   StudyLink? get backupLink => _link(false);

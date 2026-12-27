@@ -4,8 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
-import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/study_setup/domain/entities/study_setup.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 
@@ -55,9 +56,19 @@ class _DashboardFocusTileState extends ConsumerState<DashboardFocusTile> {
       progress = const _Placeholder();
     } else {
       final week = minutes.requireValue;
+      // Today's placement time, from the placement check; null until it
+      // loads (or when signed out), and then the bar is one colour.
+      final userId = ref.watch(signedInUserIdProvider);
+      final placement = userId == null
+          ? null
+          : ref
+                .watch(placementForecastProvider(userId))
+                .valueOrNull
+                ?.placementSecondsToday;
       progress = _Progress(
         completedSeconds: stats.requireValue.focusSecondsToday,
         targetMinutes: week == null ? null : week[today.weekday] ?? 0,
+        placementSeconds: placement,
       );
     }
 
@@ -73,11 +84,12 @@ class _DashboardFocusTileState extends ConsumerState<DashboardFocusTile> {
           onTapUp: (_) => setState(() => _isPressed = false),
           onTapCancel: () => setState(() => _isPressed = false),
           onTap: _onTap,
-          // Same background as the All-Round Development card. The page
-          // behind is plain black, so a blur would change nothing.
-          child: GlassCard(
-            borderRadius: 24,
-            enableBlur: false,
+          // Same solid background as the Placement alert card.
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               child: SizedBox(width: double.infinity, child: progress),
@@ -105,9 +117,14 @@ class _Progress extends StatelessWidget {
   /// Null when no study hours are saved; 0 is a rest day.
   final int? targetMinutes;
 
+  /// Of [completedSeconds], the time on placement topics; null when not
+  /// known.
+  final int? placementSeconds;
+
   const _Progress({
     required this.completedSeconds,
     required this.targetMinutes,
+    this.placementSeconds,
   });
 
   @override
@@ -166,10 +183,16 @@ class _Progress extends StatelessWidget {
       second = '${formatMinutes(target - completedSeconds ~/ 60)} left';
     }
 
+    final placement = placementSeconds?.clamp(0, completedSeconds);
+    final other = completedSeconds - (placement ?? 0);
+    final split = placement == null
+        ? ''
+        : ', ${_duration(placement)} on placement, ${_duration(other)} '
+              'on other study';
     return Semantics(
       container: true,
       excludeSemantics: true,
-      label: "Today's focus: $done completed, target $goal$status",
+      label: "Today's focus: $done completed, target $goal$status$split",
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -182,15 +205,112 @@ class _Progress extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppTheme.sm),
-          LinearProgressIndicator(
-            value: (completedSeconds / (target * 60)).clamp(0.0, 1.0),
-            minHeight: 6,
-            color: AppTheme.white,
-            backgroundColor: AppTheme.surfaceLight,
-            borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+          _SplitBar(
+            // Past the goal the bar is full, still split by share.
+            full: completedSeconds > target * 60
+                ? completedSeconds
+                : target * 60,
+            placement: placement ?? 0,
+            other: placement == null ? completedSeconds : other,
+            otherColor: placement == null ? AppTheme.white : _otherColor,
           ),
+          if (placement != null) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: AppTheme.smd,
+              children: [
+                _Key(
+                  color: _placementColor,
+                  label: '${_duration(placement)} placement',
+                ),
+                _Key(color: _otherColor, label: '${_duration(other)} other'),
+              ],
+            ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+const _placementColor = AppTheme.accentPurple;
+const _otherColor = AppTheme.progressRing;
+
+/// One bar out of [full] seconds: [placement] first, then [other].
+class _SplitBar extends StatelessWidget {
+  const _SplitBar({
+    required this.full,
+    required this.placement,
+    required this.other,
+    required this.otherColor,
+  });
+
+  final int full;
+  final int placement;
+  final int other;
+  final Color otherColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = full <= 0 ? 0.0 : (placement / full).clamp(0.0, 1.0);
+    final o = full <= 0 ? 0.0 : (other / full).clamp(0.0, 1.0 - p);
+    return ClipRRect(
+      key: const Key('focus-split-bar'),
+      borderRadius: BorderRadius.circular(AppTheme.radiusSm),
+      child: SizedBox(
+        height: 6,
+        child: ColoredBox(
+          color: AppTheme.surfaceLight,
+          child: Row(
+            children: [
+              if (p > 0)
+                Flexible(
+                  flex: (p * 1000).round(),
+                  child: const ColoredBox(
+                    key: Key('focus-split-placement'),
+                    color: _placementColor,
+                    child: SizedBox.expand(),
+                  ),
+                ),
+              if (o > 0)
+                Flexible(
+                  flex: (o * 1000).round(),
+                  child: ColoredBox(
+                    key: const Key('focus-split-other'),
+                    color: otherColor,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              if (1 - p - o > 0.0005)
+                Spacer(flex: ((1 - p - o) * 1000).round()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A coloured dot and what it stands for.
+class _Key extends StatelessWidget {
+  const _Key({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        Text(label, style: _detailStyle),
+      ],
     );
   }
 }
