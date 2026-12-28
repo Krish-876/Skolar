@@ -1,6 +1,10 @@
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
+import 'package:Skolar/features/profile/domain/cgpa_target.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/providers/profile_provider.dart';
 import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_card.dart';
@@ -60,8 +64,9 @@ class ProfilePage extends ConsumerWidget {
               if (context.mounted) context.go(AppRoutes.onboardingWelcome);
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.wishlist,
-              foregroundColor: AppTheme.onPrimary,
+              backgroundColor: AppTheme.alertRed.withValues(alpha: 0.18),
+              foregroundColor: AppTheme.alertRed,
+              elevation: 0,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -83,19 +88,18 @@ class ProfilePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(userProvider);
     final detailsAsync = ref.watch(profileDetailsProvider);
+    final backdropOffset = AppShell.profileScrollOffsetOf(context);
 
+    final topInset = MediaQuery.paddingOf(context).top;
     final sections = <Widget>[
-      // 1. Identity & Avatar Header
-      _ProfileSectionAnim(index: 0, child: _UserHeaderCard(user: user)),
-      // 2. Academic Setup Card
-      _ProfileSectionAnim(index: 1, child: _AcademicCard(user: user)),
-      // 2a. Semester: the open one, end it, reopen the last one
+      // Zone 2: Highlighted live status (translucent GlassCard).
       const _ProfileSectionAnim(index: 1, child: SemesterProfileCard()),
-      // 2b. CGPA target
-      const _ProfileSectionAnim(index: 2, child: CgpaTargetCard()),
-      // 3. Study Capacity & Prep Style Card
+
+      // Zone 3: Grouped details & prep (solid borderless AppTheme.surface).
+      const _SectionHeading('ACADEMICS & PREP'),
+      _ProfileSectionAnim(index: 3, child: _AcademicCard(user: user)),
       _ProfileSectionAnim(
-        index: 2,
+        index: 3,
         child: detailsAsync.when(
           data: (details) => _StrategyCard(
             user: user,
@@ -106,16 +110,17 @@ class ProfilePage extends ConsumerWidget {
           error: (_, _) => _StrategyCard(user: user),
         ),
       ),
-      // 4. Career Interests Card
       _ProfileSectionAnim(
-        index: 3,
+        index: 4,
         child: detailsAsync.when(
           data: (details) => _InterestsCard(interests: details.careerInterests),
           loading: () => const _LoadingCard(height: 120),
           error: (_, _) => const _InterestsCard(interests: []),
         ),
       ),
-      // 5. Account & Quick Actions
+
+      // Zone 4: Account & settings (solid borderless AppTheme.surface).
+      const _SectionHeading('ACCOUNT'),
       _ProfileSectionAnim(
         index: 4,
         child: _AccountActionsCard(
@@ -126,17 +131,29 @@ class ProfilePage extends ConsumerWidget {
     ];
 
     return Scaffold(
-      backgroundColor: AppTheme.pureBlack,
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          color: AppTheme.accent,
-          backgroundColor: AppTheme.surface,
-          onRefresh: () async {
-            await ref.read(userProvider.notifier).refresh();
-            ref.invalidate(profileDetailsProvider);
-            ref.invalidate(cgpaCardProvider);
-            ref.invalidate(semestersProvider);
+      // Transparent so AppShell's shared top purple gradient shows through and
+      // persists across the swipe between Community Feed and Profile.
+      backgroundColor: Colors.transparent,
+      body: RefreshIndicator(
+        edgeOffset: topInset,
+        color: AppTheme.textPrimary,
+        backgroundColor: const Color(0xFF2E1159),
+        onRefresh: () async {
+          await ref.read(userProvider.notifier).refresh();
+          ref.invalidate(progressStatsProvider);
+          ref.invalidate(profileDetailsProvider);
+          ref.invalidate(cgpaCardProvider);
+          ref.invalidate(semestersProvider);
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (n) {
+            if (backdropOffset != null &&
+                n.depth == 0 &&
+                n.metrics.axis == Axis.vertical) {
+              final next = n.metrics.pixels < 0 ? 0.0 : n.metrics.pixels;
+              if (backdropOffset.value != next) backdropOffset.value = next;
+            }
+            return false;
           },
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(
@@ -144,8 +161,19 @@ class ProfilePage extends ConsumerWidget {
             ),
             slivers: [
               SliverToBoxAdapter(
-                child: _ProfileHeader(
-                  onSignOut: () => _showSignOutDialog(context),
+                child: Column(
+                  children: [
+                    _ProfileHero(
+                      user: user,
+                      topInset: topInset,
+                      onSignOut: () => _showSignOutDialog(context),
+                      onEdit: () => context.go(AppRoutes.onboardingProfile),
+                    ),
+                    const _ProfileSectionAnim(
+                      index: 0,
+                      child: _ProfileStatsStrip(),
+                    ),
+                  ],
                 ),
               ),
               for (final section in sections)
@@ -165,51 +193,206 @@ class ProfilePage extends ConsumerWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Header (mirrors DashboardHeader spacing and styling)
+// Hero Header
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _ProfileHeader extends StatelessWidget {
+class _ProfileHero extends StatelessWidget {
+  final UserModel user;
+  final double topInset;
   final VoidCallback onSignOut;
+  final VoidCallback onEdit;
 
-  const _ProfileHeader({required this.onSignOut});
+  const _ProfileHero({
+    required this.user,
+    required this.topInset,
+    required this.onSignOut,
+    required this.onEdit,
+  });
+
+  String _formatCampus(String college) {
+    final lc = college.toLowerCase();
+    if (lc.contains('hyderabad') || lc == 'bphc') return 'Hyderabad Campus';
+    if (lc.contains('goa') || lc == 'bpgc') return 'Goa Campus';
+    return 'Pilani Campus';
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 14),
-      child: Row(
+    final campus = _formatCampus(user.college);
+    final initial = user.name.isNotEmpty ? user.name[0].toUpperCase() : 'S';
+    final subtitle = user.rollNumber.isNotEmpty
+        ? '${user.rollNumber} · $campus'
+        : campus;
+
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(20, topInset + 14, 20, 20),
+      child: Column(
         children: [
-          const Expanded(
-            child: Text(
-              'My Profile',
-              style: TextStyle(
-                fontFamily: 'GoogleSans',
-                color: AppTheme.textPrimary,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-              ),
+          // Top row: centered "Profile" title + subtle sign-out action
+          SizedBox(
+            height: 40,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Text(
+                  'Profile',
+                  style: TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.textPrimary,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppTheme.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+                    ),
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.logout_rounded,
+                        color: AppTheme.textPrimary,
+                        size: 18,
+                      ),
+                      tooltip: 'Sign Out',
+                      onPressed: onSignOut,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: AppTheme.surface,
-              borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-              border: Border.all(
-                color: AppTheme.white.withValues(alpha: 0.08),
-                width: 1,
+          const SizedBox(height: 22),
+
+          // Centered avatar with floating edit pencil badge
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 112,
+                height: 112,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [AppTheme.primary, AppTheme.accentPurpleDark],
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: AppTheme.primary.withValues(alpha: 0.35),
+                      blurRadius: 24,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                alignment: Alignment.center,
+                child:
+                    (user.avatarData != null &&
+                        user.avatarData!.trim().isNotEmpty)
+                    ? FramedAvatar(
+                        size: 112,
+                        backgroundColor: Colors.transparent,
+                        svgString: user.avatarData!,
+                      )
+                    : Text(
+                        initial,
+                        style: const TextStyle(
+                          fontFamily: 'GoogleSans',
+                          color: AppTheme.textPrimary,
+                          fontSize: 42,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
               ),
-            ),
-            child: IconButton(
-              padding: EdgeInsets.zero,
-              icon: const Icon(
-                Icons.logout_rounded,
-                color: AppTheme.textMuted,
-                size: 18,
+              Positioned(
+                right: 0,
+                bottom: 2,
+                child: Material(
+                  color: const Color(0xFF5D4678),
+                  shape: const CircleBorder(),
+                  elevation: 0,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onEdit,
+                    child: Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          width: 2,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.edit_outlined,
+                        color: AppTheme.textPrimary,
+                        size: 16,
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              tooltip: 'Sign Out',
-              onPressed: onSignOut,
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Centered name + subtle plan badge
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  user.name,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.textPrimary,
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  user.plan.toUpperCase(),
+                  style: const TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.accent,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+
+          // Centered roll number & campus subtitle
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.white.withValues(alpha: 0.68),
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],
@@ -247,6 +430,194 @@ class _ProfileSectionAnim extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Quick Stats Strip (mirrors compact 4-column social stats layout)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _ProfileStatsStrip extends ConsumerWidget {
+  const _ProfileStatsStrip();
+
+  Future<void> _editCgpaTarget(
+    BuildContext context,
+    WidgetRef ref,
+    CgpaCardData? data,
+  ) async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => CgpaTargetSheet(
+        repository: ref.read(cgpaTargetRepositoryProvider),
+        initial: data?.target,
+        semesterCredits: data?.semesterCredits,
+      ),
+    );
+    if (saved == true) ref.invalidate(cgpaCardProvider);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final stats = ref.watch(progressStatsProvider).valueOrNull;
+    final cgpaData = ref.watch(cgpaCardProvider).valueOrNull;
+    final cgpaTarget = cgpaData?.target;
+
+    final streakValue = stats == null ? '—' : '${stats.currentStreak}';
+    final weekValue = stats == null
+        ? '—'
+        : '${stats.hoursThisWeek.toStringAsFixed(1)}h';
+    final goalValue = cgpaTarget == null
+        ? '—'
+        : formatHundredths((cgpaTarget.targetCgpa * 100).round());
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+      child: Row(
+        children: [
+          _StatStripItem(
+            leading: StreakFlame(
+              assetPath: ref.watch(streakFlameAssetProvider),
+              size: 22,
+            ),
+            value: streakValue,
+            label: 'Streak',
+          ),
+          _StatStripItem(
+            leading: const Icon(
+              Icons.timer_outlined,
+              color: AppTheme.textSecondary,
+              size: 16,
+            ),
+            value: weekValue,
+            label: 'This week',
+          ),
+          _StatStripItem(
+            leading: const Icon(
+              Icons.flag_outlined,
+              color: AppTheme.progressRing,
+              size: 16,
+            ),
+            value: goalValue,
+            label: 'CGPA goal',
+            showEdit: true,
+            onTap: () => _editCgpaTarget(context, ref, cgpaData),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatStripItem extends StatelessWidget {
+  final Widget leading;
+  final String value;
+  final String label;
+  final bool showEdit;
+  final VoidCallback? onTap;
+
+  const _StatStripItem({
+    required this.leading,
+    required this.value,
+    required this.label,
+    this.showEdit = false,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 24,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              leading,
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (showEdit) ...[
+                const SizedBox(width: 4),
+                const Icon(
+                  Icons.edit_outlined,
+                  color: AppTheme.textMuted,
+                  size: 13,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textMuted,
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+
+    if (onTap == null) return Expanded(child: content);
+    return Expanded(
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const Key('profile-edit-cgpa-goal'),
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppTheme.radiusLg),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Section Heading (mirrors Dashboard's uppercase tracked labels)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _SectionHeading extends StatelessWidget {
+  final String text;
+  const _SectionHeading(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontFamily: 'GoogleSans',
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.1,
+          color: AppTheme.white.withValues(alpha: 0.40),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Loading Placeholder Card
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -263,150 +634,6 @@ class _LoadingCard extends StatelessWidget {
         width: double.infinity,
         height: height,
         child: const Center(child: AppLoader(size: 24)),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 1. User Header Card
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _UserHeaderCard extends StatelessWidget {
-  final UserModel user;
-
-  const _UserHeaderCard({required this.user});
-
-  String _formatCampus(String college) {
-    final lc = college.toLowerCase();
-    if (lc.contains('hyderabad') || lc == 'bphc') return 'Hyderabad Campus';
-    if (lc.contains('goa') || lc == 'bpgc') return 'Goa Campus';
-    return 'Pilani Campus';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final campus = _formatCampus(user.college);
-    final initial = user.name.isNotEmpty ? user.name[0].toUpperCase() : 'S';
-
-    return Material(
-      color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTheme.md),
-        child: Row(
-          children: [
-            // Avatar circle matching DashboardHeader framing
-            Container(
-              width: 72,
-              height: 72,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppTheme.surfaceLight,
-                border: Border.all(
-                  color: AppTheme.accentPurple.withValues(alpha: 0.35),
-                  width: 1.5,
-                ),
-              ),
-              alignment: Alignment.center,
-              child:
-                  (user.avatarData != null &&
-                      user.avatarData!.trim().isNotEmpty)
-                  ? FramedAvatar(
-                      size: 72,
-                      backgroundColor: AppTheme.surfaceLight,
-                      svgString: user.avatarData!,
-                    )
-                  : Text(
-                      initial,
-                      style: const TextStyle(
-                        fontFamily: 'GoogleSans',
-                        color: AppTheme.accentPurple,
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-            ),
-            const SizedBox(width: 18),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          user.name,
-                          style: const TextStyle(
-                            fontFamily: 'GoogleSans',
-                            color: AppTheme.textPrimary,
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.accent.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          user.plan.toUpperCase(),
-                          style: const TextStyle(
-                            fontFamily: 'GoogleSans',
-                            color: AppTheme.accent,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (user.rollNumber.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      user.rollNumber,
-                      style: const TextStyle(
-                        fontFamily: 'GoogleSans',
-                        color: AppTheme.textSecondary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.location_on_rounded,
-                        color: AppTheme.accentPurple,
-                        size: 14,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        campus,
-                        style: const TextStyle(
-                          fontFamily: 'GoogleSans',
-                          color: AppTheme.textMuted,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -763,9 +990,9 @@ class _AccountActionsCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
 
-            // Edit / Re-run Onboarding button (mirrors Dashboard's outline button)
+            // Edit / Re-run Onboarding button
             Material(
-              color: AppTheme.surface.withValues(alpha: 0.6),
+              color: AppTheme.white.withValues(alpha: 0.05),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: BorderSide(color: AppTheme.white.withValues(alpha: 0.12)),
@@ -801,13 +1028,13 @@ class _AccountActionsCard extends StatelessWidget {
 
             const SizedBox(height: 12),
 
-            // Sign Out button
+            // Softened destructive Sign Out button for dark mode readability
             Material(
-              color: AppTheme.wishlist.withValues(alpha: 0.12),
+              color: AppTheme.alertRed.withValues(alpha: 0.12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: BorderSide(
-                  color: AppTheme.wishlist.withValues(alpha: 0.30),
+                  color: AppTheme.alertRed.withValues(alpha: 0.28),
                 ),
               ),
               clipBehavior: Clip.antiAlias,
@@ -820,7 +1047,7 @@ class _AccountActionsCard extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.logout_rounded,
-                        color: AppTheme.wishlist,
+                        color: AppTheme.alertRed,
                         size: 18,
                       ),
                       SizedBox(width: 8),
@@ -828,7 +1055,7 @@ class _AccountActionsCard extends StatelessWidget {
                         'Sign Out',
                         style: TextStyle(
                           fontFamily: 'GoogleSans',
-                          color: AppTheme.wishlist,
+                          color: AppTheme.alertRed,
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
                         ),

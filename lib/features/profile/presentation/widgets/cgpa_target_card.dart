@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/app_loader.dart';
+import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/past_semesters_section.dart'
     show showAddResultDialog;
@@ -19,48 +20,51 @@ class CgpaTargetCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(cgpaCardProvider);
-    return Material(
-      color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTheme.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.flag_outlined,
-                  color: AppTheme.accentPurple,
-                  size: 20,
-                ),
-                SizedBox(width: AppTheme.sm),
-                Text(
-                  'CGPA target',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+    return GlassCard(
+      borderRadius: 24,
+      enableBlur: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.all(AppTheme.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(
+                    Icons.flag_outlined,
+                    color: AppTheme.accentPurple,
+                    size: 20,
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            async.when(
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Center(child: AppLoader(size: 24)),
-              ),
-              error: (_, _) => _Body(
-                message: 'Could not load your CGPA target.',
-                actions: [
-                  _Action('Retry', () => ref.invalidate(cgpaCardProvider)),
+                  SizedBox(width: AppTheme.sm),
+                  Text(
+                    'CGPA target',
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ],
               ),
-              data: (data) => _content(context, ref, data),
-            ),
-          ],
+              const SizedBox(height: 14),
+              async.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Center(child: AppLoader(size: 24)),
+                ),
+                error: (_, _) => _Body(
+                  message: 'Could not load your CGPA target.',
+                  actions: [
+                    _Action('Retry', () => ref.invalidate(cgpaCardProvider)),
+                  ],
+                ),
+                data: (data) => _content(context, ref, data),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -143,6 +147,7 @@ class CgpaTargetCard extends ConsumerWidget {
   ) async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CgpaTargetSheet(
@@ -159,6 +164,7 @@ class CgpaTargetCard extends ConsumerWidget {
     final messenger = ScaffoldMessenger.maybeOf(context);
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CreditTargetSheet(

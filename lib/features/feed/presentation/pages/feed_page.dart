@@ -24,7 +24,9 @@ class FeedPage extends ConsumerWidget {
     }
 
     return Scaffold(
-      backgroundColor: AppTheme.pureBlack,
+      // Transparent so AppShell's shared Profile top gradient persists smoothly
+      // across both pages during a horizontal swipe.
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: RefreshIndicator(
