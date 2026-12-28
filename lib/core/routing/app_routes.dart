@@ -31,6 +31,7 @@ import 'package:Skolar/features/analytics/presentation/pages/analytics_pages.dar
 import 'package:Skolar/features/splash%20screen/splash_screen.dart';
 
 import 'package:Skolar/features/profile/presentation/pages/profile_page.dart';
+import 'package:Skolar/features/profile/presentation/pages/settings_page.dart';
 import 'package:Skolar/features/nova_chat/presentation/pages/nova_chat_page.dart';
 
 import 'dart:async';
@@ -84,6 +85,7 @@ class AppRoutes {
   static const String focusSession = '/focus-session';
   static const String examPrediction = '/exam-prediction';
   static const String profile = '/profile';
+  static const String settings = '/settings';
   static const String pyqUpload = '/pyq-upload';
   static const String colleges = '/colleges';
   static const String analytics = '/analytics';
@@ -256,6 +258,7 @@ final goRouterProvider = GoRouter(
       pageBuilder: (_, state) =>
           NoTransitionPage(key: state.pageKey, child: const RoadAheadPage()),
     ),
+    GoRoute(path: AppRoutes.settings, builder: (_, _) => const SettingsPage()),
     GoRoute(
       path: AppRoutes.supportUs,
       builder: (_, _) => const SupportUsPage(),
@@ -353,6 +356,7 @@ class _DevMenu extends StatelessWidget {
     ('Exam Prediction', AppRoutes.examPrediction),
     ('Mock Tests', AppRoutes.mockTests),
     ('Profile', AppRoutes.profile),
+    ('Settings', AppRoutes.settings),
     ('PYQ Upload', AppRoutes.pyqUpload),
     ('Subjects', AppRoutes.subjects),
     ('Syllabus', AppRoutes.syllabus),

@@ -20,6 +20,9 @@ final overlayHidesDockProvider = StateProvider<bool>((ref) => false);
 const double _dockHeight = 64;
 const double _dockBottomGap = 12;
 
+/// Index of the Profile tab in the nav.
+const int _profileTabIndex = 4;
+
 /// Height the floating navigation dock covers at the bottom of the screen, not
 /// counting the system's own bottom inset.
 const double kDockInset = _dockHeight + _dockBottomGap;
@@ -170,7 +173,6 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
       _controller.jumpToPage(_index);
       _jumping = false;
     }
-    _swipeBackdrop?.jumpTo(_index.toDouble());
     // The jump's own scroll notifications were ignored, its end among them.
     if (_scrolling) setState(() => _scrolling = false);
     _shownTab?.value = _index;
@@ -180,20 +182,9 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
   ValueNotifier<int>? get _shownTab =>
       context.getInheritedWidgetOfExactType<_ShownTab>()?.notifier;
 
-  /// The shared backdrop state for cross-tab transitions, if [AppShell] is above.
-  _SwipeBackdropController? get _swipeBackdrop =>
-      context.getInheritedWidgetOfExactType<_SwipeBackdropScope>()?.controller;
-
-  void _syncBackdrop() {
-    if (_jumping || !_controller.hasClients) return;
-    final page = _controller.page;
-    if (page != null) _swipeBackdrop?.setSwipePage(page);
-  }
-
   @override
   void initState() {
     super.initState();
-    _controller.addListener(_syncBackdrop);
   }
 
   bool _onScroll(ScrollNotification notification) {
@@ -274,7 +265,6 @@ class _SwipeTabsState extends ConsumerState<SwipeTabs> {
 
   @override
   void dispose() {
-    _controller.removeListener(_syncBackdrop);
     _controller.dispose();
     super.dispose();
   }
@@ -333,171 +323,6 @@ class _ShownTab extends InheritedWidget {
       notifier != oldWidget.notifier;
 }
 
-/// Coordinates the persistent top gradient backdrop shown behind the Feed (3)
-/// and Profile (4) tabs in [AppShell].
-///
-/// Swiping between tab 3 and tab 4 drives [page] directly so the gradient
-/// smoothly sweeps down from the top (or recedes back up) across both pages.
-/// Direct tab jumps animate smoothly instead of snapping.
-class _SwipeBackdropController {
-  _SwipeBackdropController(double initialPage)
-    : page = ValueNotifier(initialPage),
-      isJump = ValueNotifier(false);
-
-  final ValueNotifier<double> page;
-  final ValueNotifier<bool> isJump;
-  final ValueNotifier<double> profileScrollOffset = ValueNotifier(0.0);
-
-  void setSwipePage(double value) {
-    isJump.value = false;
-    if (page.value != value) page.value = value;
-  }
-
-  void jumpTo(double value) {
-    isJump.value = true;
-    page.value = value;
-  }
-
-  void dispose() {
-    page.dispose();
-    isJump.dispose();
-    profileScrollOffset.dispose();
-  }
-}
-
-class _SwipeBackdropScope extends InheritedWidget {
-  const _SwipeBackdropScope({required this.controller, required super.child});
-
-  final _SwipeBackdropController controller;
-
-  @override
-  bool updateShouldNotify(_SwipeBackdropScope oldWidget) =>
-      controller != oldWidget.controller;
-}
-
-/// Renders the Profile purple top gradient behind [SwipeTabs]'s [PageView] so
-/// it persists seamlessly while swiping between Community Feed and Profile.
-class _ProfileBackdropGradient extends StatefulWidget {
-  const _ProfileBackdropGradient({
-    required this.controller,
-    required this.topInset,
-  });
-
-  final _SwipeBackdropController controller;
-  final double topInset;
-
-  @override
-  State<_ProfileBackdropGradient> createState() =>
-      _ProfileBackdropGradientState();
-}
-
-class _ProfileBackdropGradientState extends State<_ProfileBackdropGradient>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _anim;
-
-  double _targetForPage(double page) => (page - 3.0).clamp(0.0, 1.0);
-
-  @override
-  void initState() {
-    super.initState();
-    _anim = AnimationController(
-      vsync: this,
-      value: _targetForPage(widget.controller.page.value),
-    );
-    widget.controller.page.addListener(_onPageChanged);
-  }
-
-  @override
-  void didUpdateWidget(covariant _ProfileBackdropGradient oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.page.removeListener(_onPageChanged);
-      widget.controller.page.addListener(_onPageChanged);
-      _anim.value = _targetForPage(widget.controller.page.value);
-    }
-  }
-
-  void _onPageChanged() {
-    final target = _targetForPage(widget.controller.page.value);
-    if (widget.controller.isJump.value) {
-      if (_anim.value == target && !_anim.isAnimating) return;
-      _anim.animateTo(
-        target,
-        duration: target > _anim.value
-            ? const Duration(milliseconds: 650)
-            : const Duration(milliseconds: 280),
-        curve: target > _anim.value ? Curves.easeOutCubic : Curves.easeOut,
-      );
-    } else {
-      if (_anim.isAnimating) _anim.stop();
-      _anim.value = target;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.page.removeListener(_onPageChanged);
-    _anim.dispose();
-    super.dispose();
-  }
-
-  static const _gradientBox = RepaintBoundary(
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF4A148C),
-            Color(0xFF360F6B),
-            Color(0xFF230B47),
-            Color(0xFF100422),
-            AppTheme.pureBlack,
-          ],
-          stops: [0.0, 0.28, 0.56, 0.80, 1.0],
-        ),
-      ),
-    ),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final heroHeight = widget.topInset + 390;
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      height: heroHeight,
-      child: IgnorePointer(
-        child: ClipRect(
-          child: FadeTransition(
-            opacity: _anim,
-            child: ListenableBuilder(
-              listenable: Listenable.merge([
-                _anim,
-                widget.controller.profileScrollOffset,
-              ]),
-              builder: (_, child) {
-                final t = _anim.value;
-                final scrollOffset =
-                    widget.controller.profileScrollOffset.value;
-                // Slide gently down from the top as t goes 0 -> 1, and move up
-                // with Profile's vertical scroll offset when scrolling down.
-                final slideY = -heroHeight * 0.35 * (1.0 - t) - scrollOffset;
-                return Transform.translate(
-                  offset: Offset(0, slideY),
-                  child: child,
-                );
-              },
-              child: _gradientBox,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// The match for [route] among [matches], at any depth.
 ShellRouteMatch? _shellMatch(List<RouteMatchBase> matches, RouteBase route) {
   for (final m in matches) {
@@ -540,15 +365,6 @@ class AppShell extends ConsumerStatefulWidget {
 
   const AppShell({super.key, required this.navigationShell});
 
-  /// Notifier carrying Profile's vertical scroll offset (clamped >= 0) so the
-  /// shared backdrop gradient moves up with the hero while keeping overscroll
-  /// tinted purple during pull-to-refresh.
-  static ValueNotifier<double>? profileScrollOffsetOf(BuildContext context) =>
-      context
-          .getInheritedWidgetOfExactType<_SwipeBackdropScope>()
-          ?.controller
-          .profileScrollOffset;
-
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
 }
@@ -562,15 +378,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     widget.navigationShell.currentIndex,
   );
 
-  /// Drives the persistent top purple gradient shared across Feed <-> Profile.
-  late final _SwipeBackdropController _swipeBackdrop = _SwipeBackdropController(
-    widget.navigationShell.currentIndex.toDouble(),
-  );
-
   @override
   void dispose() {
     _shownTab.dispose();
-    _swipeBackdrop.dispose();
     super.dispose();
   }
 
@@ -599,10 +409,6 @@ class _AppShellState extends ConsumerState<AppShell> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          _ProfileBackdropGradient(
-            controller: _swipeBackdrop,
-            topInset: MediaQuery.paddingOf(context).top,
-          ),
           NotificationListener<ScrollNotification>(
             onNotification: (notification) {
               // Do not scroll-hide in chat tab where input dock is docked
@@ -645,10 +451,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             },
             child: _ShownTab(
               notifier: _shownTab,
-              child: _SwipeBackdropScope(
-                controller: _swipeBackdrop,
-                child: widget.navigationShell,
-              ),
+              child: widget.navigationShell,
             ),
           ),
           Positioned(
@@ -657,9 +460,15 @@ class _AppShellState extends ConsumerState<AppShell> {
             bottom: 0,
             height: kDockInset + MediaQuery.paddingOf(context).bottom + 36,
             child: IgnorePointer(
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 200),
-                opacity: showBar ? 1.0 : 0.0,
+              // Profile has a light page, where the black fade would show as
+              // a dark band, so it's turned off there.
+              child: ValueListenableBuilder<int>(
+                valueListenable: _shownTab,
+                builder: (_, shownTab, child) => AnimatedOpacity(
+                  duration: const Duration(milliseconds: 200),
+                  opacity: showBar && shownTab != _profileTabIndex ? 1.0 : 0.0,
+                  child: child,
+                ),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
