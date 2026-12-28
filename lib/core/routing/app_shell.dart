@@ -441,6 +441,25 @@ class _ProfileBackdropGradientState extends State<_ProfileBackdropGradient>
     super.dispose();
   }
 
+  static const _gradientBox = RepaintBoundary(
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFF4A148C),
+            Color(0xFF360F6B),
+            Color(0xFF230B47),
+            Color(0xFF100422),
+            AppTheme.pureBlack,
+          ],
+          stops: [0.0, 0.28, 0.56, 0.80, 1.0],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final heroHeight = widget.topInset + 390;
@@ -450,53 +469,28 @@ class _ProfileBackdropGradientState extends State<_ProfileBackdropGradient>
       right: 0,
       height: heroHeight,
       child: IgnorePointer(
-        child: RepaintBoundary(
-          child: ListenableBuilder(
-            listenable: Listenable.merge([
-              _anim,
-              widget.controller.profileScrollOffset,
-            ]),
-            builder: (_, _) {
-              final t = _anim.value;
-              if (t <= 0.001) return const SizedBox.shrink();
-              final scrollOffset = widget.controller.profileScrollOffset.value;
-              if (scrollOffset >= heroHeight) return const SizedBox.shrink();
-              return Transform.translate(
-                offset: Offset(0, -scrollOffset),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color.lerp(
-                          AppTheme.pureBlack,
-                          const Color(0xFF4A148C),
-                          t,
-                        )!,
-                        Color.lerp(
-                          AppTheme.pureBlack,
-                          const Color(0xFF360F6B),
-                          t,
-                        )!,
-                        Color.lerp(
-                          AppTheme.pureBlack,
-                          const Color(0xFF230B47),
-                          t,
-                        )!,
-                        Color.lerp(
-                          AppTheme.pureBlack,
-                          const Color(0xFF100422),
-                          t,
-                        )!,
-                        AppTheme.pureBlack,
-                      ],
-                      stops: [0.0, 0.28 * t, 0.56 * t, 0.80 * t, t],
-                    ),
-                  ),
-                ),
-              );
-            },
+        child: ClipRect(
+          child: FadeTransition(
+            opacity: _anim,
+            child: ListenableBuilder(
+              listenable: Listenable.merge([
+                _anim,
+                widget.controller.profileScrollOffset,
+              ]),
+              builder: (_, child) {
+                final t = _anim.value;
+                final scrollOffset =
+                    widget.controller.profileScrollOffset.value;
+                // Slide gently down from the top as t goes 0 -> 1, and move up
+                // with Profile's vertical scroll offset when scrolling down.
+                final slideY = -heroHeight * 0.35 * (1.0 - t) - scrollOffset;
+                return Transform.translate(
+                  offset: Offset(0, slideY),
+                  child: child,
+                );
+              },
+              child: _gradientBox,
+            ),
           ),
         ),
       ),

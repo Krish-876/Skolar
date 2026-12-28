@@ -30,6 +30,87 @@ const _muted = TextStyle(
   height: 1.35,
 );
 
+/// Opens the dialog to set up a student's first semester.
+Future<void> showFirstSemesterDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (_) => const _FirstSemesterDialog(),
+  );
+  if (saved == true) await refreshAfterSemesterChange(ref);
+}
+
+/// Opens the dialog to edit the open semester's start and end dates.
+Future<void> showEditSemesterDatesDialog(
+  BuildContext context,
+  WidgetRef ref,
+  StudentSemester open,
+) async {
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (_) => _EditDatesDialog(open: open),
+  );
+  if (saved == true) await refreshAfterSemesterChange(ref);
+}
+
+/// Confirms and reopens [last] semester while [open] has no subjects.
+Future<void> showReopenSemesterDialog(
+  BuildContext context,
+  WidgetRef ref,
+  StudentSemester open,
+  StudentSemester last,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      backgroundColor: AppTheme.surface,
+      title: Text('Reopen ${last.name}?', style: _title),
+      content: Text(
+        '${open.name} is removed and ${last.name} becomes your current semester again. '
+        'This only works while ${open.name} has no subjects.',
+        style: _body,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('Reopen'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  try {
+    await ref.read(semesterRepositoryProvider).reopenLastSemester();
+    await refreshAfterSemesterChange(ref);
+    messenger.showSnackBar(
+      SnackBar(content: Text('${last.name} is your current semester again.')),
+    );
+  } on SemesterException catch (e) {
+    messenger.showSnackBar(
+      SnackBar(
+        key: const Key('reopen-refused'),
+        content: Text(
+          e.code == 'SM003'
+              ? 'You have added subjects to ${open.name}. Remove them on the Subjects page first, '
+                    'then reopen ${last.name}.'
+              : e.message,
+        ),
+      ),
+    );
+  } catch (_) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Could not reopen. Check your connection.')),
+    );
+  }
+}
+
 /// The Profile page's "Semester" card: the open semester and its dates, with
 /// "Edit dates", "End 3-1" (available at any time) and "Reopen 3-0".
 class SemesterProfileCard extends ConsumerWidget {
@@ -81,13 +162,7 @@ class SemesterProfileCard extends ConsumerWidget {
                     style: TextButton.styleFrom(
                       foregroundColor: AppTheme.accent,
                     ),
-                    onPressed: () async {
-                      final saved = await showDialog<bool>(
-                        context: context,
-                        builder: (_) => const _FirstSemesterDialog(),
-                      );
-                      if (saved == true) await refreshAfterSemesterChange(ref);
-                    },
+                    onPressed: () => showFirstSemesterDialog(context, ref),
                     child: const Text(
                       'Set up semester',
                       style: TextStyle(fontFamily: 'GoogleSans'),
@@ -162,69 +237,13 @@ class SemesterProfileCard extends ConsumerWidget {
     WidgetRef ref,
     StudentSemester open,
     StudentSemester last,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        backgroundColor: AppTheme.surface,
-        title: Text('Reopen ${last.name}?', style: _title),
-        content: Text(
-          '${open.name} is removed and ${last.name} becomes your current semester again. '
-          'This only works while ${open.name} has no subjects.',
-          style: _body,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Reopen'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await ref.read(semesterRepositoryProvider).reopenLastSemester();
-      await refreshAfterSemesterChange(ref);
-      messenger.showSnackBar(
-        SnackBar(content: Text('${last.name} is your current semester again.')),
-      );
-    } on SemesterException catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          key: const Key('reopen-refused'),
-          content: Text(
-            e.code == 'SM003'
-                ? 'You have added subjects to ${open.name}. Remove them on the Subjects page first, '
-                      'then reopen ${last.name}.'
-                : e.message,
-          ),
-        ),
-      );
-    } catch (_) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Could not reopen. Check your connection.'),
-        ),
-      );
-    }
-  }
+  ) => showReopenSemesterDialog(context, ref, open, last);
 
   Future<void> _editDates(
     BuildContext context,
     WidgetRef ref,
     StudentSemester open,
-  ) async {
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (_) => _EditDatesDialog(open: open),
-    );
-    if (saved == true) await refreshAfterSemesterChange(ref);
-  }
+  ) => showEditSemesterDatesDialog(context, ref, open);
 }
 
 class _EditDatesDialog extends ConsumerStatefulWidget {

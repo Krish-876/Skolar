@@ -355,6 +355,65 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
     }
   }
 
+  Future<void> _remove() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: AppTheme.white.withValues(alpha: 0.08)),
+        ),
+        title: const Text(
+          'Remove CGPA target?',
+          style: TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: const Text(
+          'Your target, current CGPA and credits completed are deleted.',
+          style: TextStyle(fontFamily: 'GoogleSans', color: AppTheme.textMuted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.textMuted),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontFamily: 'GoogleSans'),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.alertRed),
+            child: const Text(
+              'Remove',
+              style: TextStyle(fontFamily: 'GoogleSans'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _failure = null;
+    });
+    try {
+      await widget.repository.deleteTarget();
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _failure = 'Could not remove your target.';
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -422,6 +481,23 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
                   style: const TextStyle(fontFamily: 'GoogleSans'),
                 ),
               ),
+              if (widget.initial != null) ...[
+                const SizedBox(height: 6),
+                TextButton(
+                  key: const Key('cgpa-sheet-remove'),
+                  onPressed: _saving ? null : _remove,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppTheme.alertRed,
+                  ),
+                  child: const Text(
+                    'Remove target',
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

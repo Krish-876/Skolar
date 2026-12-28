@@ -8,7 +8,10 @@ import 'package:Skolar/features/profile/domain/cgpa_target.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/providers/profile_provider.dart';
 import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_card.dart';
+import 'package:Skolar/features/semesters/domain/student_semester.dart';
 import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/close_semester_sheet.dart';
+import 'package:Skolar/features/semesters/presentation/widgets/semester_dates_field.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/semester_profile_card.dart';
 import 'package:Skolar/shared/components/framed_avatar.dart';
 import 'package:Skolar/shared/models/user_model.dart';
@@ -92,40 +95,74 @@ class ProfilePage extends ConsumerWidget {
 
     final topInset = MediaQuery.paddingOf(context).top;
     final sections = <Widget>[
-      // Zone 2: Highlighted live status (translucent GlassCard).
-      const _ProfileSectionAnim(index: 1, child: SemesterProfileCard()),
-
-      // Zone 3: Grouped details & prep (solid borderless AppTheme.surface).
-      const _SectionHeading('ACADEMICS & PREP'),
-      _ProfileSectionAnim(index: 3, child: _AcademicCard(user: user)),
+      // Zone 2: Read-only academic & study profile summary (first!).
+      const _SectionHeading('ABOUT YOU'),
       _ProfileSectionAnim(
-        index: 3,
+        index: 1,
         child: detailsAsync.when(
-          data: (details) => _StrategyCard(
+          data: (details) => _AboutYouCard(
             user: user,
             endgame: details.endgame,
             prepStyle: details.prepStyle,
+            interests: details.careerInterests,
           ),
-          loading: () => const _LoadingCard(height: 160),
-          error: (_, _) => _StrategyCard(user: user),
-        ),
-      ),
-      _ProfileSectionAnim(
-        index: 4,
-        child: detailsAsync.when(
-          data: (details) => _InterestsCard(interests: details.careerInterests),
-          loading: () => const _LoadingCard(height: 120),
-          error: (_, _) => const _InterestsCard(interests: []),
+          loading: () => const _LoadingCard(height: 180),
+          error: (_, _) => _AboutYouCard(user: user),
         ),
       ),
 
-      // Zone 4: Account & settings (solid borderless AppTheme.surface).
+      // Zone 3: Actionable study setup links, including the active semester.
+      const _SectionHeading('STUDY SETUP'),
+      _ProfileSectionAnim(
+        index: 2,
+        child: _ProfileGroupCard(
+          children: [
+            const _SemesterRow(),
+            _ProfileRow(
+              icon: Icons.schedule_rounded,
+              label: 'Weekly study hours',
+              onTap: () => context.push(AppRoutes.studyHours),
+            ),
+            _ProfileRow(
+              icon: Icons.event_outlined,
+              label: 'Subjects & exam dates',
+              onTap: () => context.push(AppRoutes.subjects),
+            ),
+            _ProfileRow(
+              icon: Icons.tune_rounded,
+              label: 'Update preferences',
+              onTap: () => context.go(AppRoutes.onboardingProfile),
+            ),
+          ],
+        ),
+      ),
+
+      // Zone 4: Account info & support.
       const _SectionHeading('ACCOUNT'),
       _ProfileSectionAnim(
+        index: 3,
+        child: _ProfileGroupCard(
+          children: [
+            _ProfileRow(
+              icon: Icons.mail_outline_rounded,
+              label: 'Email',
+              value: user.email.isNotEmpty ? user.email : 'Not set',
+            ),
+            _ProfileRow(
+              icon: Icons.favorite_outline_rounded,
+              label: 'Support us',
+              onTap: () => context.push(AppRoutes.supportUs),
+            ),
+          ],
+        ),
+      ),
+
+      // Isolated destructive action at the bottom.
+      _ProfileSectionAnim(
         index: 4,
-        child: _AccountActionsCard(
-          user: user,
-          onSignOut: () => _showSignOutDialog(context),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: _SignOutButton(onTap: () => _showSignOutDialog(context)),
         ),
       ),
     ];
@@ -166,7 +203,6 @@ class ProfilePage extends ConsumerWidget {
                     _ProfileHero(
                       user: user,
                       topInset: topInset,
-                      onSignOut: () => _showSignOutDialog(context),
                       onEdit: () => context.go(AppRoutes.onboardingProfile),
                     ),
                     const _ProfileSectionAnim(
@@ -199,13 +235,11 @@ class ProfilePage extends ConsumerWidget {
 class _ProfileHero extends StatelessWidget {
   final UserModel user;
   final double topInset;
-  final VoidCallback onSignOut;
   final VoidCallback onEdit;
 
   const _ProfileHero({
     required this.user,
     required this.topInset,
-    required this.onSignOut,
     required this.onEdit,
   });
 
@@ -229,43 +263,19 @@ class _ProfileHero extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(20, topInset + 14, 20, 20),
       child: Column(
         children: [
-          // Top row: centered "Profile" title + subtle sign-out action
-          SizedBox(
+          // Top row: centered "Profile" title
+          const SizedBox(
             height: 40,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const Text(
-                  'Profile',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                  ),
+            child: Center(
+              child: Text(
+                'Profile',
+                style: TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
                 ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: AppTheme.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                    ),
-                    child: IconButton(
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(
-                        Icons.logout_rounded,
-                        color: AppTheme.textPrimary,
-                        size: 18,
-                      ),
-                      tooltip: 'Sign Out',
-                      onPressed: onSignOut,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
           const SizedBox(height: 22),
@@ -640,87 +650,327 @@ class _LoadingCard extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. Academic Card
+// Grouped Profile List Primitives (iOS / Spotify / Discord inset-grouped style)
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _AcademicCard extends StatelessWidget {
-  final UserModel user;
+class _ProfileGroupCard extends StatelessWidget {
+  final List<Widget> children;
 
-  const _AcademicCard({required this.user});
+  const _ProfileGroupCard({required this.children});
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: AppTheme.surface,
       borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTheme.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.school_rounded,
-                  color: AppTheme.accentPurple,
-                  size: 20,
-                ),
-                SizedBox(width: AppTheme.sm),
-                Text(
-                  'Academic Details',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _InfoRow(
-              icon: Icons.account_balance_rounded,
-              label: 'Branch',
-              value: user.branch ?? 'Not specified',
-            ),
-            if (user.dualBranch != null && user.dualBranch!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _InfoRow(
-                icon: Icons.menu_book_rounded,
-                label: 'MSc Dual Branch',
-                value: user.dualBranch!,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 58,
+                endIndent: 16,
+                color: AppTheme.white.withValues(alpha: 0.06),
               ),
-            ],
-            // Year and semester come from the open semester (see the Semester
-            // card); the users columns are only kept in step for older readers.
+            children[i],
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
+class _ProfileRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String? subtitle;
+  final String? value;
+  final VoidCallback? onTap;
+
+  const _ProfileRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.subtitle,
+    this.value,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final labelWidget = subtitle == null
+        ? Text(
+            label,
+            style: const TextStyle(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.textPrimary,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textMuted,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            ],
+          );
+
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 54),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: AppTheme.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, color: AppTheme.textSecondary, size: 17),
+            ),
+            const SizedBox(width: 12),
+            if (value != null) ...[
+              labelWidget,
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  value!,
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.textMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ] else
+              Expanded(child: labelWidget),
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppTheme.textMuted,
+                size: 20,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    if (onTap == null) return content;
+    return InkWell(onTap: onTap, child: content);
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. Strategy & Pace Card
+// Integrated Semester Row (opens root-navigator action sheet)
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _StrategyCard extends StatelessWidget {
+class _SemesterRow extends ConsumerWidget {
+  const _SemesterRow();
+
+  void _openSheet(
+    BuildContext context,
+    WidgetRef ref,
+    StudentSemester open,
+    List<StudentSemester> past,
+    String statusText,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Container(
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(
+            top: BorderSide(color: AppTheme.white.withValues(alpha: 0.08)),
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppTheme.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Semester ${open.name}',
+                style: const TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textPrimary,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${formatSemesterRange(open.startsOn, open.endsOn)} · $statusText',
+                style: const TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textMuted,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 16),
+              _ProfileGroupCard(
+                children: [
+                  _ProfileRow(
+                    key: const Key('profile-edit-dates'),
+                    icon: Icons.date_range_rounded,
+                    label: 'Edit dates',
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      showEditSemesterDatesDialog(context, ref, open);
+                    },
+                  ),
+                  _ProfileRow(
+                    key: const Key('profile-end-semester'),
+                    icon: Icons.check_circle_outline_rounded,
+                    label: 'End ${open.name}',
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      endSemesterFlow(context, ref, open);
+                    },
+                  ),
+                  if (past.isNotEmpty)
+                    _ProfileRow(
+                      key: const Key('profile-reopen'),
+                      icon: Icons.restore_rounded,
+                      label: 'Reopen ${past.first.name}',
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        showReopenSemesterDialog(
+                          context,
+                          ref,
+                          open,
+                          past.first,
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final all = ref.watch(semestersProvider);
+    final open = ref.watch(openSemesterProvider).valueOrNull;
+    final past = ref.watch(pastSemestersProvider).valueOrNull ?? const [];
+    final today = dateOnly(ref.watch(semesterClockProvider)());
+
+    if (all.isLoading && open == null) {
+      return const _ProfileRow(
+        icon: Icons.timeline_rounded,
+        label: 'Semester',
+        value: 'Loading…',
+      );
+    }
+
+    if (open == null) {
+      return _ProfileRow(
+        key: const Key('profile-first-semester'),
+        icon: Icons.timeline_rounded,
+        label: 'Current semester',
+        subtitle: 'Tap to set up',
+        onTap: () => showFirstSemesterDialog(context, ref),
+      );
+    }
+
+    final range = formatSemesterRange(open.startsOn, open.endsOn);
+    final ended = open.hasEnded(today);
+    final onBreak = open.isOnBreak(today);
+    final statusText = onBreak
+        ? 'On break'
+        : ended
+        ? 'End date passed'
+        : 'In progress';
+
+    return _ProfileRow(
+      key: const Key('profile-semester-dates'),
+      icon: Icons.timeline_rounded,
+      label: 'Semester ${open.name}',
+      subtitle: '$range · $statusText',
+      onTap: () => _openSheet(context, ref, open, past, statusText),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// About You (combined academic, study pace, and career interests card)
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _AboutYouCard extends StatelessWidget {
   final UserModel user;
   final String? endgame;
   final String? prepStyle;
+  final List<String> interests;
 
-  const _StrategyCard({required this.user, this.endgame, this.prepStyle});
+  const _AboutYouCard({
+    required this.user,
+    this.endgame,
+    this.prepStyle,
+    this.interests = const [],
+  });
 
   String _hoursForPace(String? pace) {
     switch (pace) {
       case 'Light':
-        return '5 – 10 hrs / week';
+        return '5–10 h/wk';
       case 'Normal':
-        return '15 – 25 hrs / week';
+        return '15–25 h/wk';
       case 'Packed':
-        return '30+ hrs / week';
+        return '30+ h/wk';
       default:
-        return '15 – 25 hrs / week';
+        return '15–25 h/wk';
     }
   }
 
@@ -729,390 +979,159 @@ class _StrategyCard extends StatelessWidget {
     final capacity = user.studyCapacity ?? 'Normal';
     final hours = _hoursForPace(capacity);
 
-    return Material(
-      color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTheme.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.bolt_outlined,
-                  color: AppTheme.accentPurple,
-                  size: 20,
-                ),
-                SizedBox(width: AppTheme.sm),
-                Text(
-                  'Study Strategy',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                const Icon(
-                  Icons.speed_rounded,
-                  color: AppTheme.textMuted,
-                  size: 16,
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Study Pace',
-                    style: TextStyle(
-                      fontFamily: 'GoogleSans',
-                      color: AppTheme.textMuted,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '$capacity Pace ($hours)',
-                    style: const TextStyle(
-                      fontFamily: 'GoogleSans',
-                      color: AppTheme.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if (endgame != null && endgame!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _InfoRow(
-                icon: Icons.track_changes_rounded,
-                label: 'Endgame Goal',
-                value: endgame!,
-              ),
-            ],
-            if (prepStyle != null && prepStyle!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              _InfoRow(
-                icon: Icons.psychology_rounded,
-                label: 'Exam Prep Style',
-                value: prepStyle!,
-              ),
-            ],
-          ],
+    return _ProfileGroupCard(
+      children: [
+        _ProfileRow(
+          icon: Icons.account_balance_rounded,
+          label: 'Branch',
+          value: user.branch ?? 'Not specified',
         ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 4. Career Interests Card
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _InterestsCard extends StatelessWidget {
-  final List<String> interests;
-
-  const _InterestsCard({required this.interests});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTheme.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.work_outline_rounded,
-                  color: AppTheme.accentPurple,
-                  size: 20,
-                ),
-                SizedBox(width: AppTheme.sm),
-                Text(
-                  'Career Interests',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
+        if (user.dualBranch != null && user.dualBranch!.isNotEmpty)
+          _ProfileRow(
+            icon: Icons.menu_book_rounded,
+            label: 'MSc Dual Branch',
+            value: user.dualBranch!,
+          ),
+        _ProfileRow(
+          icon: Icons.speed_rounded,
+          label: 'Study pace',
+          value: '$capacity · $hours',
+        ),
+        if (endgame != null && endgame!.isNotEmpty)
+          _ProfileRow(
+            icon: Icons.track_changes_rounded,
+            label: 'Endgame goal',
+            value: endgame!,
+          ),
+        if (prepStyle != null && prepStyle!.isNotEmpty)
+          _ProfileRow(
+            icon: Icons.psychology_rounded,
+            label: 'Exam prep style',
+            value: prepStyle!,
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: AppTheme.white.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: const Icon(
+                      Icons.work_outline_rounded,
+                      color: AppTheme.textSecondary,
+                      size: 17,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            interests.isEmpty
-                ? const Text(
-                    'No career interests selected yet.',
+                  const SizedBox(width: 12),
+                  const Text(
+                    'Career interests',
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (interests.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(left: 42),
+                  child: Text(
+                    'Not selected yet.',
                     style: TextStyle(
                       fontFamily: 'GoogleSans',
                       color: AppTheme.textMuted,
                       fontSize: 13,
                     ),
-                  )
-                : Wrap(
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(left: 42),
+                  child: Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: interests.map((interest) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.accent.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          interest,
-                          style: const TextStyle(
-                            fontFamily: 'GoogleSans',
-                            color: AppTheme.accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                    children: [
+                      for (final interest in interests)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.white.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Text(
+                            interest,
+                            style: const TextStyle(
+                              fontFamily: 'GoogleSans',
+                              color: AppTheme.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                      );
-                    }).toList(),
-                  ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 5. Account & Actions Card
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _AccountActionsCard extends StatelessWidget {
-  final UserModel user;
-  final VoidCallback onSignOut;
-
-  const _AccountActionsCard({required this.user, required this.onSignOut});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppTheme.surface,
-      borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTheme.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(
-                  Icons.settings_outlined,
-                  color: AppTheme.accentPurple,
-                  size: 20,
-                ),
-                SizedBox(width: AppTheme.sm),
-                Text(
-                  'Account Settings',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _InfoRow(
-              icon: Icons.mail_outline_rounded,
-              label: 'Email',
-              value: user.email.isNotEmpty ? user.email : 'Not set',
-            ),
-            const SizedBox(height: 18),
-            Divider(color: AppTheme.white.withValues(alpha: 0.08), height: 1),
-            const SizedBox(height: 6),
-
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(
-                Icons.schedule_rounded,
-                color: AppTheme.textMuted,
-              ),
-              title: const Text(
-                'Weekly study hours',
-                style: TextStyle(
-                  fontFamily: 'GoogleSans',
-                  color: AppTheme.textPrimary,
-                  fontSize: 14,
-                ),
-              ),
-              trailing: const Icon(
-                Icons.chevron_right_rounded,
-                color: AppTheme.textMuted,
-              ),
-              onTap: () => context.push(AppRoutes.studyHours),
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(
-                Icons.event_outlined,
-                color: AppTheme.textMuted,
-              ),
-              title: const Text(
-                'Subjects & exam dates',
-                style: TextStyle(
-                  fontFamily: 'GoogleSans',
-                  color: AppTheme.textPrimary,
-                  fontSize: 14,
-                ),
-              ),
-              trailing: const Icon(
-                Icons.chevron_right_rounded,
-                color: AppTheme.textMuted,
-              ),
-              onTap: () => context.push(AppRoutes.subjects),
-            ),
-            const SizedBox(height: 10),
-
-            // Edit / Re-run Onboarding button
-            Material(
-              color: AppTheme.white.withValues(alpha: 0.05),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: AppTheme.white.withValues(alpha: 0.12)),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => context.go(AppRoutes.onboardingProfile),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.edit_note_rounded,
-                        color: AppTheme.textPrimary,
-                        size: 18,
-                      ),
-                      SizedBox(width: 8),
-                      Text(
-                        'Update Profile & Preferences',
-                        style: TextStyle(
-                          fontFamily: 'GoogleSans',
-                          color: AppTheme.textPrimary,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
                     ],
                   ),
                 ),
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            // Softened destructive Sign Out button for dark mode readability
-            Material(
-              color: AppTheme.alertRed.withValues(alpha: 0.12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(
-                  color: AppTheme.alertRed.withValues(alpha: 0.28),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onSignOut,
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.logout_rounded,
-                        color: AppTheme.alertRed,
-                        size: 18,
-                      ),
-                      SizedBox(width: 8),
-                      Text(
-                        'Sign Out',
-                        style: TextStyle(
-                          fontFamily: 'GoogleSans',
-                          color: AppTheme.alertRed,
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Shared Info Row Helper
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _InfoRow extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-
-  const _InfoRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Icon(icon, color: AppTheme.textMuted, size: 16),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontFamily: 'GoogleSans',
-              color: AppTheme.textMuted,
-              fontSize: 13,
-            ),
-          ),
-        ),
-        Text(
-          value,
-          style: const TextStyle(
-            fontFamily: 'GoogleSans',
-            color: AppTheme.textPrimary,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Isolated Destructive Sign Out Action
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _SignOutButton extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _SignOutButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppTheme.alertRed.withValues(alpha: 0.10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusXl),
+        side: BorderSide(color: AppTheme.alertRed.withValues(alpha: 0.22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: const SizedBox(
+          height: 52,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.logout_rounded, color: AppTheme.alertRed, size: 18),
+              SizedBox(width: 8),
+              Text(
+                'Sign Out',
+                style: TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.alertRed,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
