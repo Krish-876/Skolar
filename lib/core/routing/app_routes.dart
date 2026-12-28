@@ -10,6 +10,7 @@ import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart'
 import 'package:Skolar/model_viewer.dart';
 // import 'package:Skolar/place_holder.dart';
 import 'package:Skolar/features/dev_tools/presentation/not_found_animation_page.dart';
+import 'package:Skolar/features/dev_tools/presentation/rive_preview_page.dart';
 import 'package:Skolar/features/dev_tools/presentation/streak_animation_page.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -109,6 +110,9 @@ class AppRoutes {
 
   /// Debug-only, like [animationPlayground].
   static const String notFoundAnimation = '/dev/404-animation';
+
+  /// Debug-only preview of uploaded Rive animations.
+  static const String rivePreview = '/dev/rive-preview';
 }
 
 final goRouterProvider = GoRouter(
@@ -317,6 +321,10 @@ final goRouterProvider = GoRouter(
       GoRoute(
         path: AppRoutes.notFoundAnimation,
         builder: (_, _) => const NotFoundAnimationPage(),
+      ),
+      GoRoute(
+        path: AppRoutes.rivePreview,
+        builder: (_, _) => const RivePreviewPage(),
       ),
     ],
 

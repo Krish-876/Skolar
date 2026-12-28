@@ -111,6 +111,13 @@ class DashboardQuickActions extends StatelessWidget {
                   icon: Icons.error_outline,
                   route: AppRoutes.notFoundAnimation,
                 ),
+                const SizedBox(width: 10),
+                const _ActionCard(
+                  title: 'Rive preview',
+                  subtitle: 'Blur & toggle',
+                  icon: Icons.auto_awesome_outlined,
+                  route: AppRoutes.rivePreview,
+                ),
               ],
             ],
           ),
