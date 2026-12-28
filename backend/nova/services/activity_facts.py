@@ -7,6 +7,7 @@ numeric/label facts without exposing raw IDs or free text from other users.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any, cast
 
@@ -38,6 +39,24 @@ def _parse_date(value: Any) -> date | None:
     return None
 
 
+def _holiday_ranges(rows: Iterable[Mapping[str, Any]]) -> list[tuple[date, date | None]]:
+    """``student_holidays`` rows as (first day, day turned off or None while on). Unreadable rows
+    are left out."""
+    ranges: list[tuple[date, date | None]] = []
+    for row in rows:
+        started = _parse_date(row.get("started_on"))
+        if started is None:
+            continue
+        ranges.append((started, _parse_date(row.get("ended_on"))))
+    return ranges
+
+
+def _on_holiday(day: date, ranges: Iterable[tuple[date, date | None]]) -> bool:
+    """A holiday covers its first day up to the day before it was turned off: that day is a
+    normal day again."""
+    return any(started <= day and (ended is None or day < ended) for started, ended in ranges)
+
+
 def _is_in_this_week(row: dict[str, Any], this_week_start: date, this_week_end: date) -> bool:
     task_week_start = _parse_date(row.get("week_start"))
     if task_week_start is not None:
@@ -53,8 +72,12 @@ def build_activity_facts(
     activity_rows: list[dict[str, Any]],
     today: date,
     week_start_day: int,
+    holiday_rows: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    """Build derived activity facts from raw ``tasks`` and ``activity_log`` rows."""
+    """Build derived activity facts from raw ``tasks`` and ``activity_log`` rows.
+
+    ``holiday_rows`` (``student_holidays``, past ones too): their days neither grow nor break
+    the streak."""
     this_week_start = week_start_for(today, week_start_day)
     this_week_end = this_week_start + timedelta(days=6)
     last_week_start = this_week_start - timedelta(days=7)
@@ -109,10 +132,14 @@ def build_activity_facts(
         if window_start <= completed_on <= today:
             active_dates.add(completed_on)
 
+    holidays = _holiday_ranges(holiday_rows)
     current_streak_days = 0
     cursor = today
-    while cursor >= window_start and cursor in active_dates:
-        current_streak_days += 1
+    while cursor >= window_start:
+        if not _on_holiday(cursor, holidays):
+            if cursor not in active_dates:
+                break
+            current_streak_days += 1
         cursor -= timedelta(days=1)
 
     longest_gap_days_last_30 = 0
@@ -152,8 +179,9 @@ def fetch_activity_rows(
     supabase: Client,
     user_id: str,
     today: date,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch ``tasks`` and ``activity_log`` rows for *user_id* over the last 30 days."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Fetch ``tasks`` and ``activity_log`` rows for *user_id* over the last 30 days, and the
+    ``student_holidays`` that cover any of those days (for the streak)."""
     since = (today - timedelta(days=_LOOKBACK_DAYS)).isoformat()
 
     try:
@@ -190,4 +218,22 @@ def fetch_activity_rows(
         logger.warning("Could not fetch activity_log for activity facts.", exc_info=True)
         activity_rows = []
 
-    return tasks_rows, activity_rows
+    try:
+        # A holiday covers up to the day before ended_on; ``since`` is a date, never free text.
+        holiday_rows = cast(
+            list[dict[str, Any]],
+            (
+                supabase.table("student_holidays")
+                .select("started_on, ended_on")
+                .eq("user_id", user_id)
+                .or_(f"ended_on.is.null,ended_on.gt.{since}")
+                .execute()
+                .data
+            )
+            or [],
+        )
+    except Exception:
+        logger.warning("Could not fetch student_holidays for activity facts.", exc_info=True)
+        holiday_rows = []
+
+    return tasks_rows, activity_rows, holiday_rows

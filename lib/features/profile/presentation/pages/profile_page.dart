@@ -2,7 +2,8 @@ import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
-import 'package:Skolar/features/holiday/presentation/widgets/holiday_mode_preview_card.dart';
+import 'package:Skolar/features/holiday/presentation/providers/holiday_providers.dart';
+import 'package:Skolar/features/holiday/presentation/widgets/holiday_mode_card.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/providers/profile_provider.dart';
 import 'package:Skolar/features/profile/presentation/widgets/about_you_card.dart';
@@ -64,11 +65,8 @@ class ProfilePage extends ConsumerWidget {
           onTap: () => context.push(AppRoutes.settings),
         ),
       ),
-      // Debug builds only until holiday mode is connected to the backend.
-      if (kDebugMode) ...[
-        const SizedBox(height: 12),
-        const HolidayModePreviewCard(),
-      ],
+      // Debug builds only until holiday mode has been tried on a phone.
+      if (kDebugMode) ...[const SizedBox(height: 12), const HolidayModeCard()],
       const ProfileSectionHeading('About you'),
       detailsAsync.when(
         data: (details) => AboutYouCard(
@@ -100,6 +98,7 @@ class ProfilePage extends ConsumerWidget {
             await ref.read(userProvider.notifier).refresh();
             ref.invalidate(progressStatsProvider);
             ref.invalidate(profileDetailsProvider);
+            ref.invalidate(currentHolidayProvider);
             ref.invalidate(cgpaCardProvider);
           },
           child: ListView(

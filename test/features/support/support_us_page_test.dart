@@ -148,6 +148,10 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    // scrollUntilVisible stops once the card is built, which the list does
+    // just past the screen's edge: bring it fully on screen before tapping.
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
     await tester.tap(card);
     await tester.pumpAndSettle();
     expect(find.byType(SupportUsPage), findsOneWidget);

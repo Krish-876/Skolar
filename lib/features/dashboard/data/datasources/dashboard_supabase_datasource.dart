@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/utils/week_utils.dart';
+import '../../../holiday/data/holiday_repository.dart';
+import '../../../holiday/domain/holiday.dart';
 import '../../../study_setup/data/datasources/study_setup_datasource.dart';
 import '../../../study_setup/domain/entities/study_setup.dart';
 import '../dtos/dashboard_dto.dart';
@@ -64,6 +67,18 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   DashboardSupabaseDataSource(this._client, {DateTime Function()? now})
     : _now = now ?? DateTime.now;
+
+  /// Every holiday that covers a day on or after [from], past ones included:
+  /// their days neither grow nor break the streak. Empty when not loadable,
+  /// so the streak is then counted as before holiday mode.
+  Future<List<Holiday>> _holidaysSince(DateTime from) async {
+    try {
+      return await HolidaySupabaseRepository(_client).since(from);
+    } catch (e) {
+      debugPrint('Holidays for the streak failed to load: $e');
+      return const [];
+    }
+  }
 
   /// Null when never set or not loadable: the streak then has no rest days.
   Future<WeekMinutes?> _studyMinutes() async {
@@ -220,6 +235,7 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       today: todayLocal,
       from: queryStart,
       weekMinutes: await _studyMinutes(),
+      holidays: await _holidaysSince(queryStart),
     );
 
     return ProgressStatsDto(

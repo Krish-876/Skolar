@@ -223,7 +223,8 @@ def test_student_tables_have_row_level_security_on_their_own_rows():
 def test_migration_comes_after_the_seed_it_needs_and_is_the_newest():
     names = sorted(p.name for p in (ROOT / "supabase" / "migrations").glob("*.sql"))
     assert MIGRATION.name == "20270103090000_level_check.sql"
-    assert names[-1] == MIGRATION.name
+    # Only these later migrations, none of which touch the level check, come after it.
+    assert names[names.index(MIGRATION.name) + 1:] == ["20270104090000_student_holidays.sql"]
     assert names.index("20270101090000_programming_dsa_tracks.sql") < names.index(MIGRATION.name)
 
 

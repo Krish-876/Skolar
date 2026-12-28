@@ -318,11 +318,16 @@ def test_migration_is_additive_safe_to_run_twice_and_touches_no_student_rows():
 
 
 def test_migration_is_newer_than_every_other_one():
-    # Only migrations that build on this seed come after it (the level check needs its topics).
+    # Nothing comes before it unseen: later are only those building on it (the level check needs its
+    # topics) and the ones named below.
     builds_on_it = {"20270103090000_level_check.sql"}
+    # Later migrations that neither touch the curriculum nor build on it, named so none slips in unseen.
+    unrelated_later = {"20270104090000_student_holidays.sql"}
+    later = builds_on_it | unrelated_later
     others = [p.name for p in (ROOT / "supabase" / "migrations").glob("*.sql") if p != SEED]
-    assert SEED.name > max(n for n in others if n not in builds_on_it)
-    assert all(n > SEED.name for n in builds_on_it)
+    assert later <= set(others)
+    assert SEED.name > max(n for n in others if n not in later)
+    assert all(n > SEED.name for n in later)
 
 
 # --------------------------------------------------------------------------- track names

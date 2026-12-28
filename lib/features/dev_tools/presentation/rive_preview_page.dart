@@ -227,14 +227,19 @@ String _describe(rive.File file) {
       // Inputs are deprecated in favour of data binding, but older files still use them.
       // ignore: deprecated_member_use
       final inputs = sm.inputs
-          .map((input) => '${input.name} (${switch (input) {
-                rive.BooleanInput() => 'boolean',
-                rive.NumberInput() => 'number',
-                rive.TriggerInput() => 'trigger',
-                _ => 'other',
-              }})')
+          .map(
+            (input) =>
+                '${input.name} (${switch (input) {
+                  rive.BooleanInput() => 'boolean',
+                  rive.NumberInput() => 'number',
+                  rive.TriggerInput() => 'trigger',
+                  _ => 'other',
+                }})',
+          )
           .join(', ');
-      lines.add('  State machine "${sm.name}": ${inputs.isEmpty ? 'no inputs' : inputs}');
+      lines.add(
+        '  State machine "${sm.name}": ${inputs.isEmpty ? 'no inputs' : inputs}',
+      );
       sm.dispose();
     }
     artboard.dispose();
@@ -242,8 +247,12 @@ String _describe(rive.File file) {
   for (var i = 0; i < file.viewModelCount; i++) {
     final vm = file.viewModelByIndex(i);
     if (vm == null) continue;
-    final props = vm.properties.map((p) => '${p.name} (${p.type.name})').join(', ');
-    lines.add('View model "${vm.name}": ${props.isEmpty ? 'no properties' : props}');
+    final props = vm.properties
+        .map((p) => '${p.name} (${p.type.name})')
+        .join(', ');
+    lines.add(
+      'View model "${vm.name}": ${props.isEmpty ? 'no properties' : props}',
+    );
   }
   return lines.isEmpty ? 'No artboards' : lines.join('\n');
 }

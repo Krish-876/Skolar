@@ -1,3 +1,4 @@
+import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
@@ -34,52 +35,76 @@ const _stats = ProgressStats(
   currentStreak: 4,
 );
 
+Future<void> _pump(
+  WidgetTester tester, {
+  Future<ProfileDetails> Function()? loadDetails,
+}) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        userProvider.overrideWith(
+          (ref) => _FakeUserNotifier(
+            const UserModel(
+              id: 'u1',
+              name: 'Asha Rao',
+              email: 'a@example.com',
+              college: 'BPHC',
+              rollNumber: '2024A7PS0001H',
+              academicYear: 2,
+              branch: 'Computer Science',
+              studyCapacity: 'Normal',
+            ),
+          ),
+        ),
+        profileDetailsProvider.overrideWith(
+          (ref) =>
+              loadDetails?.call() ??
+              Future.value(
+                const ProfileDetails(
+                  endgame: 'Placement',
+                  prepStyle: 'Steady',
+                  careerInterests: ['Software'],
+                ),
+              ),
+        ),
+        progressStatsProvider.overrideWith((ref) async => _stats),
+        cgpaCardProvider.overrideWith((ref) async => const CgpaCardData()),
+        semestersProvider.overrideWith((ref) async => const []),
+        streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+      ],
+      child: MaterialApp.router(
+        routerConfig: GoRouter(
+          routes: [
+            GoRoute(path: '/', builder: (_, _) => const SettingsPage()),
+            GoRoute(
+              path: AppRoutes.supportUs,
+              builder: (_, _) => const Scaffold(body: Text('support us page')),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('details that fail to load show Retry in About you', (
     tester,
   ) async {
     var calls = 0;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          userProvider.overrideWith(
-            (ref) => _FakeUserNotifier(
-              const UserModel(
-                id: 'u1',
-                name: 'Asha Rao',
-                email: 'a@example.com',
-                college: 'BPHC',
-                rollNumber: '2024A7PS0001H',
-                academicYear: 2,
-                branch: 'Computer Science',
-                studyCapacity: 'Normal',
-              ),
-            ),
-          ),
-          profileDetailsProvider.overrideWith((ref) async {
-            calls++;
-            if (calls == 1) throw Exception('offline');
-            return const ProfileDetails(
-              endgame: 'Placement',
-              prepStyle: 'Steady',
-              careerInterests: ['Software'],
-            );
-          }),
-          progressStatsProvider.overrideWith((ref) async => _stats),
-          cgpaCardProvider.overrideWith((ref) async => const CgpaCardData()),
-          semestersProvider.overrideWith((ref) async => const []),
-          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
-        ],
-        child: MaterialApp.router(
-          routerConfig: GoRouter(
-            routes: [
-              GoRoute(path: '/', builder: (_, _) => const SettingsPage()),
-            ],
-          ),
-        ),
-      ),
+    await _pump(
+      tester,
+      loadDetails: () async {
+        calls++;
+        if (calls == 1) throw Exception('offline');
+        return const ProfileDetails(
+          endgame: 'Placement',
+          prepStyle: 'Steady',
+          careerInterests: ['Software'],
+        );
+      },
     );
-    await tester.pumpAndSettle();
 
     final error = find.byKey(const Key('settings-details-error'));
     await tester.scrollUntilVisible(error, 200);

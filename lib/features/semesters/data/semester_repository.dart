@@ -196,7 +196,7 @@ class SemesterSupabaseRepository implements SemesterRepository {
     final rows = await _client
         .from('user_subject_exams')
         .select(
-          'exam_type, exam_date, '
+          'id, exam_type, exam_date, '
           'user_subjects!inner(semester, subjects(name, short_name), custom_subjects(name, course_code))',
         )
         .eq('user_subjects.semester', label)
@@ -208,6 +208,7 @@ class SemesterSupabaseRepository implements SemesterRepository {
           _subjectName(r['user_subjects']),
           r['exam_type'] as String,
           DateTime.parse(r['exam_date'] as String),
+          id: r['id'] as String?,
         ),
     ];
   }

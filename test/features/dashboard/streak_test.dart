@@ -20,6 +20,9 @@ Future<ProgressStatsDto> _stats(
   bool hoursFail = false,
   List<Map<String, dynamic>>? rpcCalls,
   Map<String, dynamic>? openSemester,
+  List<Map<String, dynamic>> holidays = const [],
+  bool holidaysFail = false,
+  List<Uri>? holidayRequests,
 }) async {
   final today = now ?? _now;
   final client = SupabaseClient(
@@ -40,6 +43,14 @@ Future<ProgressStatsDto> _stats(
                     day.compareTo(range['p_to'] as String) <= 0)
               {'day': day, 'sessions': 1, 'counted_focus_seconds': 1500},
         ];
+      } else if (r.url.path.endsWith('/student_holidays')) {
+        holidayRequests?.add(r.url);
+        if (holidaysFail) {
+          status = 400;
+          body = {'code': 'XX000', 'message': 'boom'};
+        } else {
+          body = holidays;
+        }
       } else if (r.url.path.endsWith('/student_semesters')) {
         body = openSemester == null ? <Object>[] : [openSemester];
       } else if (r.url.query.contains('capacity_hour_mapping')) {
@@ -86,11 +97,28 @@ Future<int> _streak(
   Iterable<int> activeDaysAgo, {
   WeekMinutes? week,
   bool hoursFail = false,
+  List<Map<String, dynamic>> holidays = const [],
+  bool holidaysFail = false,
 }) async => (await _stats(
   activeDaysAgo,
   week: week,
   hoursFail: hoursFail,
+  holidays: holidays,
+  holidaysFail: holidaysFail,
 )).currentStreak;
+
+String _ago(int days) =>
+    plainDate(DateTime(_now.year, _now.month, _now.day - days));
+
+/// A `student_holidays` row from [startedAgo] days ago; [endedAgo] null while
+/// it is on.
+Map<String, dynamic> _holiday(int startedAgo, [int? endedAgo]) => {
+  'id': 'h-$startedAgo',
+  'started_on': _ago(startedAgo),
+  'ended_on': endedAgo == null ? null : _ago(endedAgo),
+  'keep_prep': false,
+  'prep_minutes_per_week': null,
+};
 
 /// Every day is 60 minutes except Sundays and Saturdays, which are rest days.
 final WeekMinutes _weekendsOff = {
@@ -115,6 +143,49 @@ void main() {
     expect(await _streak([1, 2, 3, 4, 5], week: _weekendsOff), 3);
     // A missed working day still ends it.
     expect(await _streak([1, 5], week: _weekendsOff), 1);
+  });
+
+  group('holiday days', () {
+    test('neither break nor add, past holidays included', () async {
+      // On holiday 5 to 3 days ago (turned off 2 days ago).
+      final past = [_holiday(5, 2)];
+      expect(await _streak([1, 2, 6, 7], holidays: past), 4);
+      expect(await _streak([1, 2, 6, 7]), 2);
+      // Study on a holiday day does not add.
+      expect(await _streak([1, 2, 4, 6, 7], holidays: past), 4);
+    });
+
+    test('the day it was turned off is a normal day', () async {
+      // On holiday 4 to 2 days ago, turned off yesterday.
+      final ended = [_holiday(4, 1)];
+      expect(await _streak([5, 6], holidays: ended), 0);
+      expect(await _streak([1, 5, 6], holidays: ended), 3);
+    });
+
+    test('an open holiday keeps the streak from before it', () async {
+      final on = [_holiday(2)];
+      expect(await _streak([3, 4], holidays: on), 2);
+      expect(await _streak([3, 4]), 0);
+    });
+
+    test('holidays that fail to load count as none', () async {
+      expect(
+        await _streak([3, 4], holidays: [_holiday(2)], holidaysFail: true),
+        0,
+      );
+    });
+
+    test('reads every holiday that covers a loaded day', () async {
+      final requests = <Uri>[];
+      await _stats([1], holidayRequests: requests);
+      expect(requests, hasLength(1));
+      final from = plainDate(DateTime(_now.year, _now.month, _now.day - 364));
+      expect(
+        requests.single.queryParameters['or'],
+        '(ended_on.is.null,ended_on.gt.$from)',
+      );
+      expect(requests.single.queryParameters['user_id'], 'eq.user-1');
+    });
   });
 
   test('all rest days: nothing to count', () async {

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../holiday/presentation/providers/holiday_providers.dart';
 import '../../../study_setup/domain/entities/study_setup.dart';
 import '../../../study_setup/presentation/providers/study_setup_provider.dart';
 import '../../domain/entities/dashboard_entity.dart';
@@ -43,10 +44,21 @@ bool isFirstTaskOfDay(List<DashboardTask>? tasksBefore, String finishedTaskId) {
 bool isRestDay(WeekMinutes? minutes, DateTime day) =>
     minutes?[day.weekday] == 0;
 
+/// Holiday days do not grow the streak either (see `currentStreak`). Unknown
+/// (not loadable) counts as no holiday.
+Future<bool> _isHolidayDay(Ref ref, DateTime day) async {
+  try {
+    final holiday = await ref.read(currentHolidayProvider.future);
+    return holiday?.covers(day) ?? false;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Decides whether finishing a task should open the streak page: only for the
 /// first task completed on [day] (`yyyy-MM-dd`), only on a day that is not a
-/// rest day, and only once that day. Records the showing when it says yes.
-/// Never throws: a failed check just skips the page.
+/// rest day or a holiday day, and only once that day. Records the showing
+/// when it says yes. Never throws: a failed check just skips the page.
 Future<bool> claimStreakCelebration(
   Ref ref, {
   required String day,
@@ -72,6 +84,10 @@ Future<bool> claimStreakCelebration(
         );
     if (isRestDay(minutes, DateTime.parse(day))) {
       skip('$day is a rest day');
+      return false;
+    }
+    if (await _isHolidayDay(ref, DateTime.parse(day))) {
+      skip('$day is a holiday day');
       return false;
     }
 

@@ -16,6 +16,7 @@ import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
+import 'package:Skolar/features/holiday/presentation/widgets/holiday_badge.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/donut_progress_chart.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
@@ -1292,13 +1293,23 @@ class _ExpandedContentState extends State<_ExpandedContent> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                "Today's Tasks",
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(
-                                      fontFamily: 'GoogleSans',
-                                      color: AppTheme.textPrimary,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      "Today's Tasks",
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontFamily: 'GoogleSans',
+                                            color: AppTheme.textPrimary,
+                                          ),
                                     ),
+                                  ),
+                                  // Own tasks stay listed below as usual.
+                                  const HolidayBadge(),
+                                ],
                               ),
                               const SizedBox(height: 12),
                               _TodaysTasks(

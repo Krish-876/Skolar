@@ -2,6 +2,7 @@ import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
+import 'package:Skolar/features/holiday/presentation/providers/holiday_providers.dart';
 import 'package:Skolar/features/profile/presentation/pages/profile_page.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/providers/profile_provider.dart';
@@ -14,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lottie/lottie.dart';
+
+import '../holiday/fake_holiday_repository.dart';
 
 /// Holds a fixed user; never reads Supabase.
 class _FakeUserNotifier extends StateNotifier<UserModel>
@@ -94,6 +97,9 @@ Future<void> _pump(
         cgpaCardProvider.overrideWith((ref) async => const CgpaCardData()),
         streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
         profileClockAssetProvider.overrideWithValue('no_clock_in_tests'),
+        holidayRepositoryProvider.overrideWithValue(
+          InMemoryHolidayRepository(),
+        ),
       ],
       child: MaterialApp.router(routerConfig: router),
     ),
@@ -217,16 +223,17 @@ void main() {
   });
 
   testWidgets(
-    'debug builds show the Holiday mode preview after Settings, before About you',
+    'debug builds show the Holiday mode switch after Settings, before About you',
     (tester) async {
       await _pump(tester);
-      final card = find.byKey(const Key('holiday-mode-preview-card'));
+      final card = find.byKey(const Key('holiday-mode-card'));
       await tester.scrollUntilVisible(card, 200);
-      // No heading above the card.
-      expect(find.text('Holiday mode'), findsNothing);
-      expect(find.text('PREVIEW'), findsNothing);
-      // Rive is off in tests: the card says so instead of showing the switches.
-      expect(find.text('Switch animation unavailable'), findsOneWidget);
+      // Only the switch: no heading, no other rows. Rive is off in tests, so
+      // it is the plain switch.
+      expect(find.text('Holiday mode'), findsOneWidget);
+      expect(find.text('I want to receive newsletters'), findsNothing);
+      expect(find.text('Show me on leaderboards'), findsNothing);
+      expect(find.byKey(const Key('holiday-switch')), findsOneWidget);
       final cardTop = tester.getTopLeft(card).dy;
       expect(tester.getTopLeft(find.text('Your path')).dy, lessThan(cardTop));
       expect(
