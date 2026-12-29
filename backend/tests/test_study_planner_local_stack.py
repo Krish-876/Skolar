@@ -176,7 +176,7 @@ def test_plan_complete_and_replan(stack):
 
     counting = _Counting(svc)
     first = plan_week(counting, uid, now, str(uuid.uuid4()), dry_run=False)
-    assert counting.reads == 5, counting.reads  # users, nova_config, study_topics, tasks, activity_log
+    assert counting.reads == 5, counting.reads  # users, nova_config, study_topics, tasks, focus_blocks
     assert counting.writes == [("nova_why_log", "insert"), ("apply_study_plan", "rpc")]
     assert first["status"] in ("on_track", "at_risk"), first
     assert first["saved"]

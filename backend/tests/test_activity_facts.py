@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from nova.services.activity_facts import build_activity_facts, fetch_activity_rows
+from nova.services.activity_facts import build_activity_facts, current_streak, fetch_activity_rows
 
 
 class _FakeResult:
@@ -43,12 +43,33 @@ class _FakeQuery:
         return _FakeResult(out)
 
 
+class _FakeRpc:
+    """``activity_daily``: the rows of ``p_user_id`` in p_from .. p_to."""
+
+    def __init__(self, rows: list[dict[str, Any]], params: dict[str, Any]) -> None:
+        self._rows = rows
+        self._params = params
+
+    def execute(self) -> _FakeResult:
+        p = self._params
+        return _FakeResult([
+            {k: v for k, v in r.items() if k != "user_id"}
+            for r in self._rows
+            if r["user_id"] == p["p_user_id"] and p["p_from"] <= r["day"] <= p["p_to"]
+        ])
+
+
 class _FakeSupabase:
     def __init__(self, tables: dict[str, list[dict[str, Any]]]) -> None:
         self._tables = tables
+        self.rpc_calls: list[tuple[str, dict]] = []
 
     def table(self, name: str) -> _FakeQuery:
         return _FakeQuery(self._tables.get(name, []))
+
+    def rpc(self, name: str, params: dict[str, Any]) -> _FakeRpc:
+        self.rpc_calls.append((name, params))
+        return _FakeRpc(self._tables.get(name, []), params)
 
 
 def test_empty_data() -> None:
@@ -81,14 +102,14 @@ def test_full_week_on_track() -> None:
         {"week_start": "2026-10-04", "planned_for": "2026-10-06", "topic": "Trees", "status": "done", "reschedule_count": 1},
         {"week_start": "2026-10-04", "planned_for": "2026-10-08", "topic": "OS", "status": "pending", "reschedule_count": 0},
     ]
-    activity_rows = [
-        {"completed_on": (week_start + timedelta(days=i)).isoformat(), "duration_seconds": 1800}
+    daily_rows = [
+        {"day": (week_start + timedelta(days=i)).isoformat(), "counted_focus_seconds": 1800}
         for i in range(7)
     ] + [
-        {"completed_on": "2026-09-30", "duration_seconds": 3600},  # last week
+        {"day": "2026-09-30", "counted_focus_seconds": 3600},  # last week
     ]
 
-    facts = build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=7)
+    facts = build_activity_facts(tasks_rows, daily_rows, today=today, week_start_day=7)
 
     assert facts["tasks_planned_this_week"] == 4
     assert facts["tasks_done_this_week"] == 3
@@ -105,14 +126,14 @@ def test_full_week_on_track() -> None:
 def test_streak_that_breaks() -> None:
     today = date(2026, 10, 10)
     # Active today and yesterday (2-day streak), gap on Oct 8, active Oct 5-7 (3 days)
-    activity_rows = [
-        {"completed_on": "2026-10-10", "duration_seconds": 600},
-        {"completed_on": "2026-10-09", "duration_seconds": 600},
-        {"completed_on": "2026-10-07", "duration_seconds": 600},
-        {"completed_on": "2026-10-06", "duration_seconds": 600},
-        {"completed_on": "2026-10-05", "duration_seconds": 600},
+    daily_rows = [
+        {"day": "2026-10-10", "counted_focus_seconds": 600},
+        {"day": "2026-10-09", "counted_focus_seconds": 600},
+        {"day": "2026-10-07", "counted_focus_seconds": 600},
+        {"day": "2026-10-06", "counted_focus_seconds": 600},
+        {"day": "2026-10-05", "counted_focus_seconds": 600},
     ]
-    facts = build_activity_facts([], activity_rows, today=today, week_start_day=7)
+    facts = build_activity_facts([], daily_rows, today=today, week_start_day=7)
 
     assert facts["current_streak_days"] == 2
     assert facts["active_days_last_30"] == 5
@@ -128,12 +149,12 @@ def test_week_boundary_sunday() -> None:
         {"week_start": "2026-09-27", "planned_for": "2026-10-03", "topic": "LastWeek", "status": "done", "reschedule_count": 0},
         {"week_start": "2026-10-04", "planned_for": "2026-10-04", "topic": "ThisWeek", "status": "done", "reschedule_count": 0},
     ]
-    activity_rows = [
-        {"completed_on": "2026-10-03", "duration_seconds": 2400},
-        {"completed_on": "2026-10-04", "duration_seconds": 1200},
+    daily_rows = [
+        {"day": "2026-10-03", "counted_focus_seconds": 2400},
+        {"day": "2026-10-04", "counted_focus_seconds": 1200},
     ]
 
-    facts = build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=7)
+    facts = build_activity_facts(tasks_rows, daily_rows, today=today, week_start_day=7)
 
     assert facts["tasks_planned_this_week"] == 1
     assert facts["tasks_done_this_week"] == 1
@@ -193,11 +214,11 @@ def test_rows_from_different_week_ignored() -> None:
         {"week_start": "2026-09-20", "planned_for": "2026-09-21", "topic": "Old", "status": "done", "reschedule_count": 1},
         {"week_start": "2026-10-11", "planned_for": "2026-10-12", "topic": "Next", "status": "pending", "reschedule_count": 0},
     ]
-    activity_rows = [
-        {"completed_on": "2026-09-21", "duration_seconds": 3600},
+    daily_rows = [
+        {"day": "2026-09-21", "counted_focus_seconds": 3600},
     ]
 
-    facts = build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=7)
+    facts = build_activity_facts(tasks_rows, daily_rows, today=today, week_start_day=7)
 
     assert facts["tasks_planned_this_week"] == 0
     assert facts["tasks_done_this_week"] == 0
@@ -238,17 +259,90 @@ def test_fetch_activity_rows_uses_fake_supabase() -> None:
                     "reschedule_count": 0,
                 },
             ],
-            "activity_log": [
-                {"user_id": "u1", "completed_on": "2026-10-09", "duration_seconds": 1500},
-                {"user_id": "u2", "completed_on": "2026-10-09", "duration_seconds": 900},
-                {"user_id": "u1", "completed_on": "2026-08-01", "duration_seconds": 1200},
+            "activity_daily": [
+                {"user_id": "u1", "day": "2026-10-09", "sessions": 1, "counted_focus_seconds": 1500},
+                {"user_id": "u2", "day": "2026-10-09", "sessions": 1, "counted_focus_seconds": 900},
+                {"user_id": "u1", "day": "2025-10-10", "sessions": 1, "counted_focus_seconds": 1200},
+                {"user_id": "u1", "day": "2025-10-11", "sessions": 0, "counted_focus_seconds": 600},
             ],
         }
     )
 
-    tasks_rows, activity_rows = fetch_activity_rows(fake, "u1", today)  # type: ignore[arg-type]
+    tasks_rows, daily_rows = fetch_activity_rows(fake, "u1", today)  # type: ignore[arg-type]
 
     assert len(tasks_rows) == 1
     assert tasks_rows[0]["topic"] == "DBMS"
-    assert len(activity_rows) == 1
-    assert activity_rows[0]["duration_seconds"] == 1500
+    # The year the app loads for the streak: 2025-10-11 .. 2026-10-10.
+    assert fake.rpc_calls == [
+        ("activity_daily", {"p_user_id": "u1", "p_from": "2025-10-11", "p_to": "2026-10-10"})
+    ]
+    assert [(r["day"], r["counted_focus_seconds"]) for r in daily_rows] == [("2026-10-09", 1500), ("2025-10-11", 600)]
+
+
+def test_fetch_failure_of_daily_rows_is_empty() -> None:
+    class _Down(_FakeSupabase):
+        def rpc(self, name: str, params: dict[str, Any]) -> _FakeRpc:
+            raise RuntimeError("down")
+
+    tasks_rows, daily_rows = fetch_activity_rows(_Down({}), "u1", date(2026, 10, 10))  # type: ignore[arg-type]
+    assert tasks_rows == [] and daily_rows == []
+
+
+# --------------------------------------------------------------------------- #
+# The streak and active days follow the app (streak.dart)
+# --------------------------------------------------------------------------- #
+
+
+def _days(*days: str, secs: int = 600) -> list[dict[str, Any]]:
+    return [{"day": d, "sessions": 0, "counted_focus_seconds": secs} for d in days]
+
+
+def test_streak_counts_from_yesterday_while_today_is_empty() -> None:
+    facts = build_activity_facts([], _days("2026-10-09", "2026-10-08"), today=date(2026, 10, 10), week_start_day=7)
+    assert facts["current_streak_days"] == 2
+
+
+def test_streak_ends_after_a_full_missed_day() -> None:
+    facts = build_activity_facts([], _days("2026-10-08", "2026-10-07"), today=date(2026, 10, 10), week_start_day=7)
+    assert facts["current_streak_days"] == 0
+
+
+def test_rest_days_neither_break_nor_extend_the_streak() -> None:
+    # 2026-10-10 is a Saturday; Friday is a rest day (0 minutes), and studying on it adds nothing.
+    minutes = {"mon": 60, "tue": 60, "wed": 60, "thu": 60, "fri": 0, "sat": 60, "sun": 60}
+    rows = _days("2026-10-10", "2026-10-08", "2026-10-07")
+    assert build_activity_facts([], rows, today=date(2026, 10, 10), week_start_day=7,
+                                weekday_minutes=minutes)["current_streak_days"] == 3
+    rows = _days("2026-10-10", "2026-10-09", "2026-10-08")
+    assert build_activity_facts([], rows, today=date(2026, 10, 10), week_start_day=7,
+                                weekday_minutes=minutes)["current_streak_days"] == 2
+    # With no study minutes set, every day is a normal day.
+    assert build_activity_facts([], _days("2026-10-10", "2026-10-08"), today=date(2026, 10, 10),
+                                week_start_day=7, weekday_minutes={})["current_streak_days"] == 1
+
+
+def test_streak_reaches_past_the_30_day_window() -> None:
+    today = date(2026, 10, 10)
+    rows = _days(*[(today - timedelta(days=i)).isoformat() for i in range(45)])
+    facts = build_activity_facts([], rows, today=today, week_start_day=7)
+    assert facts["current_streak_days"] == 45
+    assert facts["active_days_last_30"] == 30
+    assert facts["longest_gap_days_last_30"] == 0
+
+
+def test_a_day_with_sessions_but_no_counted_focus_is_not_active() -> None:
+    # A task completed today whose blocks were all done on earlier days.
+    rows = [{"day": "2026-10-10", "sessions": 1, "counted_focus_seconds": 0}, *_days("2026-10-09")]
+    facts = build_activity_facts([], rows, today=date(2026, 10, 10), week_start_day=7)
+    assert facts["active_days_last_30"] == 1
+    assert facts["current_streak_days"] == 1
+    assert facts["focus_minutes_this_week"] == 10
+
+
+def test_current_streak_matches_the_app_examples() -> None:
+    today = date(2026, 10, 10)
+    since = today - timedelta(days=364)
+    assert current_streak(set(), today, since) == 0
+    assert current_streak({today}, today, since) == 1
+    assert current_streak({today - timedelta(days=1)}, today, since) == 1
+    assert current_streak({today - timedelta(days=2)}, today, since) == 0

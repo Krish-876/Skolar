@@ -44,6 +44,8 @@ _TABLE_TO_FIELDS = {
     # Activity context: fetch_partial rebuilds all four fields together for one "today".
     "tasks": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "activity_log": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
+    # A timer block saved before its task is finished (log_task_block) touches only focus_blocks.
+    "focus_blocks": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "nova_config": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
     "student_knowledge": ["knowledge_levels"],
     "student_coding_language": ["coding_language", "level_check"],

@@ -411,7 +411,7 @@ def _rich_tables() -> dict[str, list[dict[str, Any]]]:
         "study_plans": [{"id": "p1", "user_id": ME, "is_active": True}, {"id": "p2", "user_id": ME, "is_active": False}],
         "nova_capacity_log": [{"user_id": ME, "logged_for_date": utc_today, "minutes": 90}],
         "tasks": [_task(TODAY, "Revise joins"), _task(TODAY + timedelta(days=2), "Paging drill")],
-        "activity_log": [{"user_id": ME, "completed_on": TODAY.isoformat(), "duration_seconds": 1500}],
+        "activity_daily": [{"user_id": ME, "day": TODAY.isoformat(), "sessions": 1, "counted_focus_seconds": 1500}],
         "nova_config": [_config("capacity_hour_mapping", _week(120)), _config("week_start_day", 1, user_id=None)],
         "student_knowledge": [{"user_id": ME, "track": "os", "level": "learning"}],
     })
@@ -446,7 +446,7 @@ def test_parallel_snapshot_reads_the_same_queries(monkeypatch):
     assert names == sorted([
         "users", "student_semesters", "user_subjects", "test_attempts", "question_results", "staleness_tracker",
         "user_topic_weights", "topics", "topics", "user_subject_exams", "nova_capacity_log", "standing_flags",
-        "situation_flags", "nova_history", "career_units", "study_plans", "nova_config", "tasks", "activity_log",
+        "situation_flags", "nova_history", "career_units", "study_plans", "nova_config", "tasks", "activity_daily",
         "tasks", "student_knowledge",
         # The level check: the student's language and results; nothing more without either.
         "student_coding_language", "student_problem_results",
@@ -478,7 +478,7 @@ def test_optional_reads_still_fail_to_empty(monkeypatch):
     monkeypatch.setattr(fs, "student_today", lambda: TODAY)
     optional = {"users", "test_attempts", "staleness_tracker", "user_topic_weights", "user_subject_exams",
                 "nova_capacity_log", "standing_flags", "situation_flags", "nova_history", "career_units",
-                "study_plans", "nova_config", "tasks", "activity_log", "student_knowledge"}
+                "study_plans", "nova_config", "tasks", "activity_daily", "student_knowledge"}
     snap = fs.get_facts_snapshot(_FakeSupabase(_rich_tables(), fail=optional), ME)
     assert snap.full_name is None and snap.standing_flags == [] and snap.open_tasks == []
     assert snap.activity == {} and snap.knowledge_levels == {} and snap.user_subject_exams == []

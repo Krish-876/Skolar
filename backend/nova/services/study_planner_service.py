@@ -4,7 +4,7 @@ No LLM: every decision below is a fixed rule. The module has three layers:
 
 * :func:`load_plan_data` -- the only reads. Five queries when every table fits in one page
   (users with embedded tracks / subjects / exams, nova_config, study_topics with embedded
-  prerequisites and progress, tasks, activity_log); a table above one page costs one more query
+  prerequisites and progress, tasks, focus_blocks); a table above one page costs one more query
   per page. Nothing is queried per topic.
 * :func:`build_week_plan` -- pure: raw rows in, plan out. No database, clock or network.
 * :func:`save_week_plan` -- the only writes: one ``nova_why_log`` row, then ``apply_study_plan``.
@@ -374,7 +374,15 @@ _TASK_SELECT = (
     "id, user_id, planned_for, status, origin, study_topic_id, user_subject_id, timer_seconds, "
     "title, topic, reason, priority"
 )
-_ACTIVITY_SELECT = "id, user_id, duration_seconds, completed_on, task_id, tasks(study_topic_id, origin, title)"
+# Focus time is read from focus_blocks: one row per timer block, on the day it was done (blocks of
+# unfinished tasks included), its credited seconds (capped at twice the task's timer). The aliases
+# give the rows the shape the pure code reads: ``completed_on`` is the block's day and
+# ``duration_seconds`` its credited seconds. So focused_today, the weekly goal minutes and the
+# focused time per topic count each block on its own day, as the app's daily totals do.
+_ACTIVITY_SELECT = (
+    "id, user_id, duration_seconds:credited_seconds, completed_on:day, task_id, "
+    "tasks(study_topic_id, origin, title)"
+)
 _PREREQ_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, stage, is_active, "
     "study_progress(user_id, status)"
@@ -478,12 +486,12 @@ def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
         .order("id")
     )
 
-    # Task-linked sessions of any date (focused time per topic) and every session of today.
+    # Task-linked blocks of any date (focused time per topic) and every block done today.
     activity = _fetch_all(
-        lambda: supabase.table("activity_log")
+        lambda: supabase.table("focus_blocks")
         .select(_ACTIVITY_SELECT, count="exact")
         .eq("user_id", uid)
-        .or_(f"task_id.not.is.null,completed_on.eq.{today.isoformat()}")
+        .or_(f"task_id.not.is.null,day.eq.{today.isoformat()}")
         .order("id")
     )
     raw = RawPlanData(profile, config, topics, tasks, activity)

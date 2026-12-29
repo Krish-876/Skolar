@@ -2,7 +2,8 @@
 
 * :func:`load_forecast_data` -- the only reads: users (with semester records), nova_config
   (stated hours), track study_topics (with prerequisites and this student's progress), tasks of
-  the history window and activity_log.  A table above one page costs one more query per page.
+  the history window and focus_blocks (focus time by the day each timer block was done).  A
+  table above one page costs one more query per page.
 * :func:`forecast_input` -- pure: rows in, :class:`placement_forecast.ForecastInput` out.  The
   backend reads with the service role, so every row is checked again for this student.
 * :func:`next_topic` -- pure: the one topic to study next (see its docstring).
@@ -76,7 +77,13 @@ _TOPIC_SELECT = (
     "study_progress(user_id, status, counter_done)"
 )
 _TASK_SELECT = "id, user_id, planned_for, status, timer_seconds"
-_ACTIVITY_SELECT = "id, user_id, duration_seconds, completed_on, task_id, tasks(study_topic_id)"
+# Focus time is read from focus_blocks: one row per timer block, on the day it was done (blocks of
+# unfinished tasks included), its credited seconds (capped at twice the task's timer). The aliases
+# give the rows the shape the pure code reads: ``completed_on`` is the block's day and
+# ``duration_seconds`` its credited seconds.
+_ACTIVITY_SELECT = (
+    "id, user_id, duration_seconds:credited_seconds, completed_on:day, task_id, tasks(study_topic_id)"
+)
 STATUSES = ("todo", "in_progress", "done", "skipped")
 
 
@@ -141,10 +148,10 @@ def load_forecast_data(supabase: Any, user_id: str, today: date) -> RawForecastD
         .order("id")
     )
     activity = _fetch_all(
-        lambda: supabase.table("activity_log")
+        lambda: supabase.table("focus_blocks")
         .select(_ACTIVITY_SELECT, count="exact")
         .eq("user_id", uid)
-        .or_(f"task_id.not.is.null,completed_on.gte.{since}")
+        .or_(f"task_id.not.is.null,day.gte.{since}")
         .order("id")
     )
     catalog = load_catalog(supabase) if needs_catalog(*student_from_profile(profile, uid)) else None

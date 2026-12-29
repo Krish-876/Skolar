@@ -1,12 +1,20 @@
 """Pure activity-summary builder and thin Supabase fetcher for Nova.
 
-Reads ``tasks`` and ``activity_log`` for the last 30 days and derives compact
-numeric/label facts without exposing raw IDs or free text from other users.
+Reads ``tasks`` for the last 30 days and the daily focus totals of the last year (the
+``activity_daily`` RPC, the same days the app shows), and derives compact numeric/label facts
+without exposing raw IDs or free text from other users.
+
+Focus time is counted on the day each timer block was done, not the day its task was completed,
+with the app's focus threshold (``focus_min_duration_seconds``). A day is active when it has
+counted focus time. The streak follows the app's rule (lib/features/dashboard/data/streak.dart):
+consecutive active days ending today, or yesterday while today has nothing yet, and a weekday with
+0 study minutes (``capacity_hour_mapping``) is a rest day that neither breaks nor extends it.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import Any, cast
 
@@ -18,6 +26,9 @@ logger = logging.getLogger(__name__)
 _MAX_TOPICS = 10
 _MAX_TOPIC_LEN = 60
 _LOOKBACK_DAYS = 30
+# Daily totals loaded for the streak, as the app loads them.
+_STREAK_DAYS = 365
+_WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")  # date.weekday() order
 
 
 def _parse_date(value: Any) -> date | None:
@@ -48,13 +59,37 @@ def _is_in_this_week(row: dict[str, Any], this_week_start: date, this_week_end: 
     return False
 
 
+def current_streak(
+    active_dates: set[date],
+    today: date,
+    since: date,
+    weekday_minutes: Mapping[str, int] | None = None,
+) -> int:
+    """Consecutive active days ending today, or yesterday while today has nothing yet, over
+    ``since`` .. ``today``. A weekday whose ``weekday_minutes`` entry is 0 is a rest day: it
+    neither breaks the streak nor adds to it. Mirrors the app's ``currentStreak``."""
+    streak = 0
+    day = today
+    while day >= since:
+        rest = weekday_minutes is not None and weekday_minutes.get(_WEEKDAY_KEYS[day.weekday()]) == 0
+        if not rest:
+            if day in active_dates:
+                streak += 1
+            elif day != today:
+                break
+        day -= timedelta(days=1)
+    return streak
+
+
 def build_activity_facts(
     tasks_rows: list[dict[str, Any]],
-    activity_rows: list[dict[str, Any]],
+    daily_rows: list[dict[str, Any]],
     today: date,
     week_start_day: int,
+    weekday_minutes: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
-    """Build derived activity facts from raw ``tasks`` and ``activity_log`` rows."""
+    """Build derived activity facts from raw ``tasks`` rows and ``activity_daily`` rows
+    (``day``, ``counted_focus_seconds``)."""
     this_week_start = week_start_for(today, week_start_day)
     this_week_end = this_week_start + timedelta(days=6)
     last_week_start = this_week_start - timedelta(days=7)
@@ -93,27 +128,25 @@ def build_activity_facts(
 
     focus_seconds_this_week = 0
     focus_seconds_last_week = 0
-    active_dates: set[date] = set()
+    active_dates: set[date] = set()  # every loaded day with counted focus time, up to today
 
-    for row in activity_rows:
-        completed_on = _parse_date(row.get("completed_on"))
-        duration_seconds = int(row.get("duration_seconds") or 0)
-        if completed_on is None or duration_seconds <= 0:
+    for row in daily_rows:
+        day = _parse_date(row.get("day"))
+        focus_seconds = int(row.get("counted_focus_seconds") or 0)
+        if day is None or focus_seconds <= 0 or day > today:
             continue
 
-        if this_week_start <= completed_on <= this_week_end and completed_on <= today:
-            focus_seconds_this_week += duration_seconds
-        elif last_week_start <= completed_on <= last_week_end:
-            focus_seconds_last_week += duration_seconds
+        if this_week_start <= day <= this_week_end:
+            focus_seconds_this_week += focus_seconds
+        elif last_week_start <= day <= last_week_end:
+            focus_seconds_last_week += focus_seconds
 
-        if window_start <= completed_on <= today:
-            active_dates.add(completed_on)
+        active_dates.add(day)
 
-    current_streak_days = 0
-    cursor = today
-    while cursor >= window_start and cursor in active_dates:
-        current_streak_days += 1
-        cursor -= timedelta(days=1)
+    current_streak_days = current_streak(
+        active_dates, today, today - timedelta(days=_STREAK_DAYS - 1), weekday_minutes
+    )
+    active_dates = {d for d in active_dates if d >= window_start}
 
     longest_gap_days_last_30 = 0
     current_gap = 0
@@ -153,7 +186,8 @@ def fetch_activity_rows(
     user_id: str,
     today: date,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Fetch ``tasks`` and ``activity_log`` rows for *user_id* over the last 30 days."""
+    """Fetch ``tasks`` rows of the last 30 days and the ``activity_daily`` rows of the last year
+    for *user_id*."""
     since = (today - timedelta(days=_LOOKBACK_DAYS)).isoformat()
 
     try:
@@ -173,21 +207,27 @@ def fetch_activity_rows(
         logger.warning("Could not fetch tasks for activity facts.", exc_info=True)
         tasks_rows = []
 
+    # Focus seconds by the day each block was done, with the app's threshold: the same days as the
+    # app's get_activity_daily, which is this function for the signed-in student.
     try:
-        activity_rows = cast(
+        daily_rows = cast(
             list[dict[str, Any]],
             (
-                supabase.table("activity_log")
-                .select("completed_on, duration_seconds")
-                .eq("user_id", user_id)
-                .gte("completed_on", since)
+                supabase.rpc(
+                    "activity_daily",
+                    {
+                        "p_user_id": user_id,
+                        "p_from": (today - timedelta(days=_STREAK_DAYS - 1)).isoformat(),
+                        "p_to": today.isoformat(),
+                    },
+                )
                 .execute()
                 .data
             )
             or [],
         )
     except Exception:
-        logger.warning("Could not fetch activity_log for activity facts.", exc_info=True)
-        activity_rows = []
+        logger.warning("Could not fetch activity_daily for activity facts.", exc_info=True)
+        daily_rows = []
 
-    return tasks_rows, activity_rows
+    return tasks_rows, daily_rows

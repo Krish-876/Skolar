@@ -901,7 +901,7 @@ def world(topics, tasks=(), activity=(), prof=None, config=None, max_rows=1000) 
             "nova_config": (config if config is not None else hours()) + hours(15, user=OTHER),
             "study_topics": list(topics) + other_rows,
             "tasks": list(tasks) + [task(day=TODAY + timedelta(days=1), user=OTHER, topic_id=other_rows[0]["id"])],
-            "activity_log": list(activity) + [{"id": uid(77), "user_id": OTHER, "duration_seconds": 99999,
+            "focus_blocks": list(activity) + [{"id": uid(77), "user_id": OTHER, "duration_seconds": 99999,
                                                "completed_on": TODAY.isoformat(), "task_id": None, "tasks": None}],
         },
         max_rows=max_rows,
@@ -1001,7 +1001,7 @@ def test_complete_then_replan():
     for row in db.tables["tasks"]:
         if row["id"] == tomorrow_id:
             row["status"] = "done"
-    db.tables["activity_log"].append({"id": uid(88), "user_id": ME, "duration_seconds": 3000,
+    db.tables["focus_blocks"].append({"id": uid(88), "user_id": ME, "duration_seconds": 3000,
                                       "completed_on": TODAY.isoformat(), "task_id": tomorrow_id,
                                       "tasks": {"study_topic_id": t["id"]}})
     second = call(db, req=str(uuid.uuid4()))

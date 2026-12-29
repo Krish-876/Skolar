@@ -499,23 +499,39 @@ def _fetch_activity_rows_safe(supabase: Client, user_id: str, today: date) -> _A
         return None
 
 
-def _activity_from_rows(rows: _ActivityRows | None, today: date, week_start_day: int) -> dict[str, Any]:
+def _activity_from_rows(
+    rows: _ActivityRows | None,
+    today: date,
+    week_start_day: int,
+    weekday_minutes: dict[str, int] | None = None,
+) -> dict[str, Any]:
     """build_activity_facts() over the activity rows; {} when there is no task or focus row at all,
-    so an empty history (or a failed fetch) reads as "no activity data", not as a week of zeros."""
+    so an empty history (or a failed fetch) reads as "no activity data", not as a week of zeros.
+    ``weekday_minutes`` (study_minutes_from_config) gives the streak its rest days."""
     if rows is None:
         return {}
-    tasks_rows, activity_rows = rows
-    if not tasks_rows and not activity_rows:
+    tasks_rows, daily_rows = rows
+    if not tasks_rows and not daily_rows:
         return {}
     try:
-        return build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=week_start_day)
+        return build_activity_facts(
+            tasks_rows, daily_rows, today=today, week_start_day=week_start_day, weekday_minutes=weekday_minutes
+        )
     except Exception:
         logger.warning("Could not build activity facts for Nova.", exc_info=True)
         return {}
 
 
-def _build_activity(supabase: Client, user_id: str, today: date, week_start_day: int) -> dict[str, Any]:
-    return _activity_from_rows(_fetch_activity_rows_safe(supabase, user_id, today), today, week_start_day)
+def _build_activity(
+    supabase: Client,
+    user_id: str,
+    today: date,
+    week_start_day: int,
+    weekday_minutes: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    return _activity_from_rows(
+        _fetch_activity_rows_safe(supabase, user_id, today), today, week_start_day, weekday_minutes
+    )
 
 
 def _activity_fields(supabase: Client, user_id: str, today: date | None = None) -> dict[str, Any]:
@@ -524,11 +540,14 @@ def _activity_fields(supabase: Client, user_id: str, today: date | None = None) 
     Every part fails on its own to an empty value, so chat keeps working."""
     day = today or student_today()
     config = _fetch_nova_config(supabase, user_id)
+    weekday_minutes = study_minutes_from_config(config, user_id)
     return {
         "today": day.isoformat(),
-        "activity": _build_activity(supabase, user_id, day, week_start_day_from_config(config, user_id)),
+        "activity": _build_activity(
+            supabase, user_id, day, week_start_day_from_config(config, user_id), weekday_minutes
+        ),
         "open_tasks": _fetch_open_tasks(supabase, user_id, day),
-        "study_minutes_by_weekday": study_minutes_from_config(config, user_id),
+        "study_minutes_by_weekday": weekday_minutes,
     }
 
 
@@ -701,11 +720,12 @@ def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str
     study_plans = plans_f.result()
     config = config_f.result()
     week_start_day = week_start_day_from_config(config, user_id)
+    weekday_minutes = study_minutes_from_config(config, user_id)
     activity = {
         "today": activity_day.isoformat(),
-        "activity": _activity_from_rows(activity_rows_f.result(), activity_day, week_start_day),
+        "activity": _activity_from_rows(activity_rows_f.result(), activity_day, week_start_day, weekday_minutes),
         "open_tasks": open_tasks_f.result(),
-        "study_minutes_by_weekday": study_minutes_from_config(config, user_id),
+        "study_minutes_by_weekday": weekday_minutes,
     }
     knowledge = knowledge_f.result()
     level_check = level_check_f.result()
@@ -804,10 +824,11 @@ def fetch_partial(
     if "study_plans" in dirty_tables:
         patch["study_plans"] = _fetch_study_plans(supabase, user_id)
 
-    # tasks feed activity and open_tasks, activity_log feeds activity, and nova_config feeds
-    # study_minutes_by_weekday and (through week_start_day) activity. All four are rebuilt
-    # together for one "today", so they never disagree about which day it is.
-    if dirty_tables & {"tasks", "activity_log", "nova_config"}:
+    # tasks feed activity and open_tasks, activity_log and focus_blocks feed activity, and
+    # nova_config feeds study_minutes_by_weekday and (through week_start_day and the rest days)
+    # activity. All four are rebuilt together for one "today", so they never disagree about
+    # which day it is.
+    if dirty_tables & {"tasks", "activity_log", "focus_blocks", "nova_config"}:
         patch.update(_activity_fields(supabase, user_id))
 
     if "student_knowledge" in dirty_tables:

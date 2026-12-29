@@ -131,6 +131,13 @@ class _FakeSupabase:
     def table(self, name: str) -> _Query:
         return _Query(self, name)
 
+    def rpc(self, name: str, params: dict[str, Any]) -> _Query:
+        """``activity_daily(p_user_id, p_from, p_to)``: rows of ``tables[name]`` read like a
+        table filtered by user and day (recorded like one, so the user filter can be checked)."""
+        query = _Query(self, name)
+        query.eq("user_id", params["p_user_id"]).gte("day", params["p_from"]).lte("day", params["p_to"])
+        return query
+
 
 def _task(planned_for: date, title: str = "Revise joins", user_id: str = ME, **extra: Any) -> dict[str, Any]:
     row = {
@@ -349,8 +356,8 @@ def test_activity_empty_dict_when_no_rows():
 
 def test_activity_empty_dict_and_logged_when_fetch_fails(caplog):
     with caplog.at_level(logging.WARNING):
-        assert fs._build_activity(_FakeSupabase(fail={"tasks", "activity_log"}), ME, TODAY, 7) == {}
-    assert "tasks" in caplog.text and "activity_log" in caplog.text
+        assert fs._build_activity(_FakeSupabase(fail={"tasks", "activity_daily"}), ME, TODAY, 7) == {}
+    assert "tasks" in caplog.text and "activity_daily" in caplog.text
 
 
 def test_activity_uses_configured_week_start_and_excludes_other_users():
@@ -362,9 +369,9 @@ def test_activity_uses_configured_week_start_and_excludes_other_users():
             _task(date(2026, 12, 21), "monday", status="done", completed_at="2026-12-21T10:00:00+00:00"),
             _task(date(2026, 12, 22), "theirs", user_id=OTHER, status="done"),
         ],
-        "activity_log": [
-            {"user_id": ME, "completed_on": "2026-12-22", "duration_seconds": 1800},
-            {"user_id": OTHER, "completed_on": "2026-12-22", "duration_seconds": 36000},
+        "activity_daily": [
+            {"user_id": ME, "day": "2026-12-22", "sessions": 1, "counted_focus_seconds": 1800},
+            {"user_id": OTHER, "day": "2026-12-22", "sessions": 1, "counted_focus_seconds": 36000},
         ],
         "nova_config": [_config("week_start_day", 1)],
     }
@@ -372,14 +379,15 @@ def test_activity_uses_configured_week_start_and_excludes_other_users():
     activity = fields["activity"]
     assert activity["tasks_done_this_week"] == 1
     assert activity["focus_minutes_this_week"] == 30
-    assert activity["current_streak_days"] == 0  # nothing logged today
+    # Only yesterday (the 22nd) was active: the streak still counts it while today is empty, as the app does.
+    assert activity["current_streak_days"] == 1
     assert set(activity) >= {"tasks_planned_this_week", "behind_schedule", "active_days_last_30"}
 
 
 def test_activity_fields_send_no_ids_or_user_id():
     tables = {
         "tasks": [_task(TODAY, "Normalization drill", status="pending")],
-        "activity_log": [{"user_id": ME, "completed_on": "2026-12-22", "duration_seconds": 600}],
+        "activity_daily": [{"user_id": ME, "day": "2026-12-22", "sessions": 1, "counted_focus_seconds": 600}],
         "nova_config": [_config("capacity_hour_mapping", _week(60))],
     }
     fields = fs._activity_fields(_FakeSupabase(tables), ME, TODAY)
@@ -392,7 +400,7 @@ def test_every_new_query_filters_by_user():
     fake = _FakeSupabase()
     fs._activity_fields(fake, ME, TODAY)
     touched = {name for name, _ in fake.queries}
-    assert touched == {"tasks", "activity_log", "nova_config"}
+    assert touched == {"tasks", "activity_daily", "nova_config"}
     for name, filters in fake.queries:
         by_eq = ("eq", "user_id", ME) in filters
         by_or = any(op == "or" and f"user_id.eq.{ME}" in val for op, _c, val in filters)
@@ -415,7 +423,7 @@ def test_get_facts_snapshot_with_no_activity_data(monkeypatch):
 
 def test_get_facts_snapshot_survives_activity_failures(monkeypatch):
     monkeypatch.setattr(fs, "student_today", lambda: TODAY)
-    snap = fs.get_facts_snapshot(_FakeSupabase(fail={"tasks", "activity_log", "nova_config"}), ME)
+    snap = fs.get_facts_snapshot(_FakeSupabase(fail={"tasks", "activity_daily", "nova_config"}), ME)
     assert snap.activity == {} and snap.open_tasks == [] and snap.study_minutes_by_weekday == {}
 
 
@@ -431,7 +439,7 @@ def test_get_facts_snapshot_fills_new_fields(monkeypatch):
     assert snap.study_minutes_by_weekday["wed"] == 120
 
 
-@pytest.mark.parametrize("table", ["tasks", "activity_log", "nova_config"])
+@pytest.mark.parametrize("table", ["tasks", "activity_log", "focus_blocks", "nova_config"])
 def test_fetch_partial_rebuilds_activity_fields(monkeypatch, table):
     monkeypatch.setattr(fs, "student_today", lambda: TODAY)
     fake = _FakeSupabase({"tasks": [_task(TODAY)]})
@@ -448,9 +456,9 @@ def test_fetch_partial_leaves_activity_alone_for_other_tables():
 
 def test_facts_state_accepts_new_tables(monkeypatch):
     state = facts_state.FactsState(_FakeSupabase(), ME)
-    for table in ("tasks", "activity_log", "nova_config"):
+    for table in ("tasks", "activity_log", "focus_blocks", "nova_config"):
         state.mark_dirty(table)
-    assert state._dirty == {"tasks", "activity_log", "nova_config"}
+    assert state._dirty == {"tasks", "activity_log", "focus_blocks", "nova_config"}
 
 
 # --------------------------------------------------------------------------- #
