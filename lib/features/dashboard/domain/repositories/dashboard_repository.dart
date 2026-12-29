@@ -15,6 +15,7 @@ abstract class DashboardRepository {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   });
   Future<Either<Failure, DashboardPlan>> addTask({
     required String title,

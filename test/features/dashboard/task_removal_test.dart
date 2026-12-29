@@ -20,6 +20,8 @@ import 'package:Skolar/features/dashboard/presentation/providers/task_removal_pr
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
+import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
+import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 import 'package:Skolar/features/study_topics/domain/entities/study_topic.dart';
 import 'package:Skolar/features/study_topics/domain/repositories/study_topics_repository.dart';
 import 'package:Skolar/features/study_topics/presentation/providers/study_topics_provider.dart';
@@ -124,6 +126,7 @@ class _FakeSource implements DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   }) => throw UnimplementedError();
 
   @override
@@ -757,6 +760,28 @@ void main() {
       await _delete(tester, 'Lab report', 'Delete task');
       await _waitOut(tester);
       expect(h.source.skipFlags, [false, false]);
+    });
+
+    testWidgets('a deleted task\'s saved timer blocks are forgotten', (
+      tester,
+    ) async {
+      const store = TaskTimerStore();
+      await store.saveProgress(
+        TaskProgress(
+          taskId: 'student-1',
+          clientId: 'c-1',
+          segments: [
+            TaskSegment(
+              startedAt: DateTime.utc(2026, 12, 28, 9),
+              seconds: 1500,
+            ),
+          ],
+        ),
+      );
+      await _pump(tester, [_student]);
+      await _delete(tester, 'Lab report', 'Delete task');
+      await _waitOut(tester);
+      expect(await store.loadProgress('student-1'), isNull);
     });
 
     testWidgets('a refusal from the server (finished elsewhere) brings it '

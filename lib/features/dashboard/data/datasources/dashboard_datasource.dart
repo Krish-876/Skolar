@@ -1,3 +1,4 @@
+import '../../domain/entities/dashboard_entity.dart' show TaskSegment;
 import '../dtos/dashboard_dto.dart';
 
 abstract class DashboardDataSource {
@@ -7,6 +8,8 @@ abstract class DashboardDataSource {
   /// Completes [taskId] after its local timer ran to the end, then returns the
   /// refreshed plan. [startedAt] and [durationSeconds] are what the device
   /// measured; [completedOn] is the device-local date it finished on.
+  /// [segments] are the task's timer blocks (`p_segments`); null for a
+  /// completion queued before blocks existed, sent as one interval.
   /// [clientId] is the idempotency key: reuse it on retry.
   Future<DashboardPlanDto> completeTask({
     required String taskId,
@@ -14,6 +17,7 @@ abstract class DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   });
 
   /// Creates a task through the `add_task` RPC and returns the refreshed plan.
@@ -96,6 +100,7 @@ class DashboardDummyDataSource implements DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   }) async {
     await Future.delayed(const Duration(milliseconds: 150));
     final index = _tasks.indexWhere((t) => t.id == taskId);

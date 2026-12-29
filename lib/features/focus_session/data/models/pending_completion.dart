@@ -1,21 +1,34 @@
-/// A task timer that ran to the end on this device and still has to reach the
-/// server. Saved locally the moment the timer finishes, so it survives being
-/// offline or the app being closed; synced with `complete_task` using the same
-/// [clientId] on every attempt (the server treats a repeat as a no-op).
+import '../../../dashboard/domain/entities/dashboard_entity.dart'
+    show TaskSegment;
+
+export '../../../dashboard/domain/entities/dashboard_entity.dart'
+    show TaskSegment;
+
+/// A task whose blocks added up to its timer on this device and that still
+/// has to reach the server. Saved locally the moment the last block finishes,
+/// so it survives being offline or the app being closed; synced with
+/// `complete_task` using the same [clientId] on every attempt (the server
+/// treats a repeat as a no-op).
 class PendingCompletion {
   final String taskId;
 
-  /// One UUID per timer session; the idempotency key for `complete_task`.
+  /// One UUID per task, kept from its first block to the completion; the
+  /// idempotency key for `complete_task`.
   final String clientId;
 
-  /// When the timer started (UTC), as measured on the device.
+  /// When the first block started (UTC), as measured on the device.
   final DateTime startedAt;
 
-  /// How long the timer ran, from the monotonic stopwatch.
+  /// Total running time of all blocks, from the monotonic stopwatch.
   final int durationSeconds;
 
-  /// Device-local calendar date the timer finished on (`yyyy-MM-dd`).
+  /// Device-local calendar date the last block finished on (`yyyy-MM-dd`).
   final String completedOn;
+
+  /// Every block, sent as `p_segments`. Null for a completion queued by a
+  /// version of the app without blocks: it is sent the old way, as one
+  /// interval from [startedAt].
+  final List<TaskSegment>? segments;
 
   const PendingCompletion({
     required this.taskId,
@@ -23,6 +36,7 @@ class PendingCompletion {
     required this.startedAt,
     required this.durationSeconds,
     required this.completedOn,
+    this.segments,
   });
 
   Map<String, dynamic> toJson() => {
@@ -31,6 +45,7 @@ class PendingCompletion {
     'startedAt': startedAt.toUtc().toIso8601String(),
     'durationSeconds': durationSeconds,
     'completedOn': completedOn,
+    if (segments != null) 'segments': segments!.map((s) => s.toJson()).toList(),
   };
 
   factory PendingCompletion.fromJson(Map<String, dynamic> json) =>
@@ -40,16 +55,22 @@ class PendingCompletion {
         startedAt: DateTime.parse(json['startedAt'] as String).toUtc(),
         durationSeconds: json['durationSeconds'] as int,
         completedOn: json['completedOn'] as String,
+        segments: (json['segments'] as List<dynamic>?)
+            ?.map((e) => TaskSegment.fromJson(e as Map<String, dynamic>))
+            .toList(),
       );
 }
 
-/// A timer that is running right now. Persisted only so that a restart can
-/// notice a timer that was interrupted by the app being closed; it is never
-/// resumed (leaving the app resets a task timer).
+/// A block that is running right now. Persisted only so that a restart can
+/// notice a block that was interrupted by the app being closed; the block
+/// itself is never resumed (leaving the app discards the current block), but
+/// the task's saved blocks are kept.
 class ActiveTaskTimer {
   final String taskId;
   final String clientId;
   final DateTime startedAt;
+
+  /// Length of this block.
   final int plannedSeconds;
 
   const ActiveTaskTimer({
@@ -73,4 +94,43 @@ class ActiveTaskTimer {
         startedAt: DateTime.parse(json['startedAt'] as String).toUtc(),
         plannedSeconds: json['plannedSeconds'] as int,
       );
+}
+
+/// The finished blocks of a task that is not complete yet, kept on the
+/// device until the task is completed or dropped. Survives the app being
+/// closed and the task moving to another day.
+class TaskProgress {
+  final String taskId;
+
+  /// Stays the same from the first block to `complete_task`.
+  final String clientId;
+  final List<TaskSegment> segments;
+
+  const TaskProgress({
+    required this.taskId,
+    required this.clientId,
+    required this.segments,
+  });
+
+  int get savedSeconds => segments.fold(0, (sum, s) => sum + s.seconds);
+
+  TaskProgress withSegment(TaskSegment segment) => TaskProgress(
+    taskId: taskId,
+    clientId: clientId,
+    segments: [...segments, segment],
+  );
+
+  Map<String, dynamic> toJson() => {
+    'taskId': taskId,
+    'clientId': clientId,
+    'segments': segments.map((s) => s.toJson()).toList(),
+  };
+
+  factory TaskProgress.fromJson(Map<String, dynamic> json) => TaskProgress(
+    taskId: json['taskId'] as String,
+    clientId: json['clientId'] as String,
+    segments: (json['segments'] as List<dynamic>)
+        .map((e) => TaskSegment.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
 }

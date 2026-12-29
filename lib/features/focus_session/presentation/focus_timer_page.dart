@@ -25,7 +25,15 @@ import 'package:Skolar/core/routing/app_shell.dart';
 import '../controllers/focus_timer_controller.dart';
 import '../controllers/exit_grace_period.dart';
 import '../controllers/local_task_timer.dart';
+import '../controllers/task_blocks.dart';
+import '../data/models/focus_task_args.dart';
+import '../data/models/pending_completion.dart';
 import '../services/focus_preferences_service.dart';
+import '../widgets/task_break_view.dart';
+import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart'
+    show DashboardTask;
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart'
+    show taskRemovalProvider;
 import '../widgets/focus_background.dart';
 import '../widgets/phase_takeover.dart';
 import '../widgets/analog_clock_painter.dart';
@@ -75,9 +83,12 @@ class FocusTimerPage extends ConsumerStatefulWidget {
   /// tapped from the dashboard's task list.
   final Duration? initialDuration;
 
-  /// Set when the timer was opened for a dashboard task. The caller has
-  /// already run `start_task_session`; the page then auto-starts a fixed,
-  /// uninterrupted countdown and completes the task when it ends.
+  /// Set when the timer was opened for a dashboard task. The page loads the
+  /// task's saved blocks and auto-starts its next block (a fixed countdown,
+  /// [nextTaskBlockSeconds]); [initialDuration] is then the task's whole
+  /// timer. Between blocks it shows a break; when the blocks cover the timer
+  /// the task is completed. The page pops with a [FocusTaskArgs] when the
+  /// student switches to another task from the break.
   final String? taskId;
 
   const FocusTimerPage({super.key, this.initialDuration, this.taskId});
@@ -131,6 +142,19 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   /// stopwatch with no network call; interruptions go through the same exit
   /// grace period as a free session.
   LocalTaskTimer? _task;
+
+  /// When the break after a saved block ends; null when not on a break.
+  /// Wall-clock based, so leaving the app during the break changes nothing.
+  DateTime? _breakEndsAt;
+  Timer? _breakTicker;
+
+  /// A pending task on another topic, offered on the break after two blocks
+  /// in a row on one topic. Null once dismissed.
+  DashboardTask? _suggestion;
+
+  /// What the "you left the app" snackbar says for a task block (which only
+  /// loses the current block).
+  String? _taskExitMessage;
   bool _tutorialDontShowAgain = true;
   static const double _trackHorizontalPadding = 6.0;
   static const double _knobSize = 48.0;
@@ -180,21 +204,20 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
 
     final taskId = widget.taskId;
     if (taskId != null) {
-      // A task timer is one fixed, uninterrupted countdown: no Pomodoro
-      // breaks, no pause-and-resume.
+      // Each block of a task timer is one fixed, uninterrupted countdown:
+      // no Pomodoro inside it, no pause-and-resume. The break between blocks
+      // is the page's own (see _completeTaskBlock).
       _controller.setPomodoroEnabled(false);
     }
 
     final isTest = FocusTimerController.kTestMode;
     final presetDuration = widget.initialDuration;
     if (presetDuration != null && presetDuration.inSeconds > 0) {
-      _controller.setDuration(presetDuration.inSeconds);
-    }
-    if (taskId != null) {
-      _task = LocalTaskTimer(
-        taskId: taskId,
-        plannedSeconds: _controller.totalSeconds,
-        store: ref.read(taskTimerStoreProvider),
+      // For a task: its first block until the saved blocks are loaded.
+      _controller.setDuration(
+        taskId != null
+            ? nextTaskBlockSeconds(presetDuration.inSeconds)
+            : presetDuration.inSeconds,
       );
     }
     _targetSliderMinutes = isTest
@@ -206,16 +229,16 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     _controller.onPhaseChanged = _onPhaseChanged;
 
     WidgetsBinding.instance.addObserver(this);
-    if (_task != null) {
+    if (taskId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _autoStartTaskTimer();
+        if (mounted) _openTask(taskId);
       });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final shouldShow = await FocusPreferencesService.shouldShowTutorial();
       if (shouldShow &&
           mounted &&
-          _task == null &&
+          widget.taskId == null &&
           _controller.status == FocusTimerStatus.idle) {
         setState(() {
           _showTutorial = true;
@@ -266,16 +289,77 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     FocusSoundService.playStartFocus();
   }
 
-  /// Giving up, or the grace period running out, ends a task timer for good:
-  /// it goes back to 0 and the page drops back to a free timer. Local only.
-  void _resetTaskTimer() {
-    _task?.reset();
+  /// Loads the task's saved blocks and starts its next block. When the saved
+  /// blocks already cover the task (its timer was shortened since), the task
+  /// is completed straight away instead.
+  Future<void> _openTask(String taskId) async {
+    final store = ref.read(taskTimerStoreProvider);
+    TaskProgress? progress;
+    try {
+      progress = await store.loadProgress(taskId);
+    } catch (_) {
+      // Storage unavailable: start without saved blocks.
+    }
+    if (!mounted) return;
+    final planned =
+        widget.initialDuration?.inSeconds ?? _controller.totalSeconds;
+    final task = LocalTaskTimer(
+      taskId: taskId,
+      plannedSeconds: planned,
+      progress: progress,
+      store: store,
+    );
+    _task = task;
+    if (task.isCovered) {
+      final tasksBefore = ref.read(dashboardPlanProvider).valueOrNull?.tasks;
+      final completion = await task.completeSaved();
+      _task = null;
+      if (completion != null && mounted) {
+        await _deliverCompletion(completion, tasksBefore);
+      }
+      return;
+    }
+    _setTaskBlockDuration(task.blockSeconds);
+    _autoStartTaskTimer();
+  }
+
+  /// Sets the countdown (and the idle slider readout) to one block.
+  void _setTaskBlockDuration(int seconds) {
+    if (_controller.status != FocusTimerStatus.idle) _controller.reset();
+    _controller.setDuration(seconds);
+    final minutes = FocusTimerController.kTestMode
+        ? seconds.toDouble().clamp(10.0, 180.0)
+        : (seconds / 60.0).clamp(1.0, 180.0);
+    setState(() {
+      _targetSliderMinutes = minutes;
+      _animatedSliderMinutes = minutes;
+    });
+  }
+
+  /// Giving up, or the grace period running out, discards the current block
+  /// of a task timer: the page drops back to a free timer, the task's saved
+  /// blocks stay. Local only. Returns the message to show, or null when no
+  /// task timer was open.
+  String? _resetTaskTimer() {
+    final task = _task;
+    if (task == null) return null;
+    task.reset();
     _task = null;
+    _endTaskBreak();
+    return interruptedBlockMessage(task.savedSeconds);
+  }
+
+  void _endTaskBreak() {
+    _breakTicker?.cancel();
+    _breakTicker = null;
+    _breakEndsAt = null;
+    _suggestion = null;
   }
 
   @override
   void dispose() {
     _task?.reset();
+    _breakTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     FocusWakelockService.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -309,11 +393,15 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
 
       if (_wasCancelledDueToAppExit) {
         _wasCancelledDueToAppExit = false;
+        final taskMessage = _taskExitMessage;
+        _taskExitMessage = null;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'Focus session was cancelled because you left the app.',
+                taskMessage == null
+                    ? 'Focus session was cancelled because you left the app.'
+                    : 'You left the app. $taskMessage',
                 style: TextStyle(
                   fontFamily: 'GoogleSans',
                   fontWeight: FontWeight.w600,
@@ -372,7 +460,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _zenAnimController.animateTo(0.0);
     _grace.cancel();
-    _resetTaskTimer();
+    _taskExitMessage = _resetTaskTimer();
     _wasCancelledDueToAppExit = true;
     _appExitWarningCount = 0;
     FocusPipService.setPipEnabled(false);
@@ -419,44 +507,151 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     _springWaveBack();
     FocusSoundService.playSessionComplete();
     if (_task != null) {
-      _completeTaskSession();
+      _completeTaskBlock();
     } else {
       _logCompletedSession();
     }
   }
 
-  /// A task timer ran to the end. The completion (start time, the stopwatch's
-  /// running time, this session's UUID) is saved on the phone first, then sent;
-  /// if that fails it stays queued and is retried with the same UUID, shown as
-  /// "Saved, will sync" until it goes through.
-  Future<void> _completeTaskSession() async {
+  /// A block of a task timer ran to the end. It is saved on the phone (start
+  /// time, the stopwatch's running time). If the blocks now cover the task,
+  /// the completion goes out ([_deliverCompletion]); otherwise the break
+  /// starts, and the next block waits for a tap.
+  Future<void> _completeTaskBlock() async {
     final timer = _task;
     if (timer == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final plan = ref.read(dashboardPlanProvider.notifier);
+    final store = ref.read(taskTimerStoreProvider);
+    // Today's plan as it was before this completion, to tell whether this is
+    // the first task finished today.
+    final tasksBefore = ref.read(dashboardPlanProvider).valueOrNull?.tasks;
+    final thisTask = tasksBefore
+        ?.where((t) => t.id == timer.taskId)
+        .firstOrNull;
+    final result = await timer.finishBlock();
+
+    if (result == null) {
+      _task = null;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'The timer was interrupted. '
+            '${interruptedBlockMessage(timer.savedSeconds)}',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+    unawaited(plan.reloadSavedBlocks());
+
+    var run = 0;
+    if (thisTask != null) {
+      try {
+        run = await store.recordBlockTopic(
+          thisTask.topicKey,
+          LocalTaskTimer.localDay(DateTime.now()),
+        );
+      } catch (_) {}
+    }
+
+    final completion = result.completion;
+    if (completion != null) {
+      _task = null;
+      if (mounted) await _deliverCompletion(completion, tasksBefore);
+      return;
+    }
+    if (!mounted) return;
+    _startTaskBreak(suggestion: run >= 2 ? _suggestionAfter(thisTask!) : null);
+  }
+
+  void _startTaskBreak({DashboardTask? suggestion}) {
+    _breakTicker?.cancel();
+    setState(() {
+      _breakEndsAt = DateTime.now().add(
+        const Duration(seconds: taskBreakSeconds),
+      );
+      _suggestion = suggestion;
+    });
+    _breakTicker = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() {});
+      if (_breakSecondsLeft == 0) t.cancel();
+    });
+  }
+
+  int get _breakSecondsLeft {
+    final end = _breakEndsAt;
+    if (end == null) return 0;
+    final left = (end.difference(DateTime.now()).inMilliseconds / 1000).ceil();
+    return left < 0 ? 0 : left;
+  }
+
+  /// The first pending task in today's list on another topic than [done],
+  /// that is not this one, not waiting to sync and not being removed.
+  DashboardTask? _suggestionAfter(DashboardTask done) {
+    final tasks = ref.read(dashboardPlanProvider).valueOrNull?.remainingTasks;
+    if (tasks == null) return null;
+    final syncing = ref.read(pendingCompletionTaskIdsProvider);
+    final removed = ref.read(taskRemovalProvider).hidden;
+    return tasks
+        .where(
+          (t) =>
+              t.id != done.id &&
+              t.topicKey != done.topicKey &&
+              !syncing.contains(t.id) &&
+              !removed.contains(t.id),
+        )
+        .firstOrNull;
+  }
+
+  /// "Start next block": only ever on a tap.
+  void _startNextBlock() {
+    final task = _task;
+    if (task == null) return;
+    setState(_endTaskBreak);
+    _setTaskBlockDuration(task.blockSeconds);
+    _autoStartTaskTimer();
+  }
+
+  /// "Stop here": the saved blocks stay; the dashboard shows the progress.
+  void _stopAfterBlock() {
+    setState(_endTaskBreak);
+    _task = null;
+    if (context.canPop()) context.pop();
+  }
+
+  /// Switches to the suggested task: this page closes (saved blocks stay)
+  /// and the dashboard opens the other task's timer.
+  void _switchToSuggestion() {
+    final next = _suggestion;
+    if (next == null) return;
+    setState(_endTaskBreak);
+    _task = null;
+    if (context.canPop()) {
+      context.pop(FocusTaskArgs(taskId: next.id, duration: next.timerDuration));
+    }
+  }
+
+  /// The blocks of a task covered its timer. The completion (the first
+  /// block's start, the total running time, every block, the task's UUID) is
+  /// already saved on the phone; it is sent now, and if that fails it stays
+  /// queued and is retried with the same UUID, shown as "Saved, will sync"
+  /// until it goes through.
+  Future<void> _deliverCompletion(
+    PendingCompletion completion,
+    List<DashboardTask>? tasksBefore,
+  ) async {
     final messenger = ScaffoldMessenger.of(context);
     final plan = ref.read(dashboardPlanProvider.notifier);
     final topicQuestion = ref.read(finishedTopicQuestionProvider.notifier);
     final celebration = ref.read(streakCelebrationProvider);
     final router = GoRouter.of(context);
-    // Today's plan as it was before this completion, to tell whether this is
-    // the first task finished today.
-    final tasksBefore = ref.read(dashboardPlanProvider).valueOrNull?.tasks;
     final finishedTask = tasksBefore
-        ?.where((t) => t.id == timer.taskId)
+        ?.where((t) => t.id == completion.taskId)
         .firstOrNull;
-    final completion = await timer.finish();
-    _task = null;
-
-    if (completion == null) {
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text(
-            'The timer was interrupted, so the task was not completed.',
-          ),
-          duration: Duration(seconds: 4),
-        ),
-      );
-      return;
-    }
+    unawaited(plan.reloadSavedBlocks());
 
     final report = await plan.syncPending(surfaceRejections: false);
     final rejected = report.rejected
@@ -1023,6 +1218,8 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
 
                   if (_showGiveUpSheet) _buildGiveUpOverlay(),
                   _buildTutorialBottomBar(),
+                  if (_breakEndsAt != null && _task != null)
+                    Positioned.fill(child: _buildTaskBreak()),
                 ],
               ),
             ),
@@ -2119,6 +2316,29 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     );
   }
 
+  Widget _buildTaskBreak() {
+    final task = _task!;
+    final title = ref
+        .read(dashboardPlanProvider)
+        .valueOrNull
+        ?.tasks
+        .where((t) => t.id == task.taskId)
+        .firstOrNull
+        ?.title;
+    return TaskBreakView(
+      taskTitle: title,
+      savedSeconds: task.savedSeconds,
+      plannedSeconds: task.plannedSeconds,
+      nextBlockSeconds: task.blockSeconds,
+      breakSecondsLeft: _breakSecondsLeft,
+      onNextBlock: _startNextBlock,
+      onStop: _stopAfterBlock,
+      suggestion: _suggestion,
+      onSwitch: _switchToSuggestion,
+      onDismissSuggestion: () => setState(() => _suggestion = null),
+    );
+  }
+
   Widget _buildGiveUpOverlay() {
     return Stack(
       children: [
@@ -2142,10 +2362,18 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
               FocusSoundService.stop();
               _resetPhaseTakeoverState();
               _logEarlyStoppedSession();
-              _resetTaskTimer();
+              final taskMessage = _resetTaskTimer();
               _controller.reset();
               ref.read(dockVisibilityProvider.notifier).state = true;
               _springWaveBack();
+              if (taskMessage != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(taskMessage),
+                    duration: const Duration(seconds: 4),
+                  ),
+                );
+              }
             },
           ),
         ),

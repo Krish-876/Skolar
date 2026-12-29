@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:uuid/uuid.dart';
 
 import '../data/models/pending_completion.dart';
 import '../services/task_timer_store.dart';
+import 'task_blocks.dart';
 
 /// A monotonic elapsed-time source. [Stopwatch] in production (it keeps
 /// counting correctly if the user changes the device clock); a fake in tests.
 abstract class ElapsedClock {
   void start();
   void stop();
+  void reset();
   Duration get elapsed;
 }
 
@@ -23,25 +26,57 @@ class StopwatchClock implements ElapsedClock {
   void stop() => _stopwatch.stop();
 
   @override
+  void reset() => _stopwatch.reset();
+
+  @override
   Duration get elapsed => _stopwatch.elapsed;
 }
 
+/// What a finished block produced.
+class BlockResult {
+  /// The block just saved.
+  final TaskSegment segment;
+
+  /// Saved seconds of the task, this block included.
+  final int savedSeconds;
+
+  /// Set when the blocks reached the task's timer: the completion is already
+  /// queued locally and the saved blocks are gone.
+  final PendingCompletion? completion;
+
+  const BlockResult({
+    required this.segment,
+    required this.savedSeconds,
+    this.completion,
+  });
+}
+
+/// A block that was running when the app was closed (see
+/// [LocalTaskTimer.recoverInterrupted]).
+typedef InterruptedBlock = ({String taskId, int savedSeconds});
+
 /// The timer of one dashboard task, running entirely on the device: starting
-/// it makes no network call. The duration is measured with a monotonic clock;
-/// the wall-clock start time is only recorded to report to the server.
+/// it makes no network call. A task runs in blocks ([nextTaskBlockSeconds]);
+/// each block's length is measured with a monotonic clock and its wall-clock
+/// start is recorded to report to the server.
+///
+/// Finished blocks are saved on the device ([TaskProgress], one stable
+/// [clientId] per task) and survive the app being closed and the task moving
+/// to another day: pass the saved progress to the constructor to resume.
 ///
 /// Interruptions follow the focus session's existing exit grace period
 /// (`FocusTimerController.exitGracePeriod`): [leave] holds the stopwatch when
 /// the app is minimized, [returned] continues it if the user came back in
-/// time, and [reset] throws the timer away if they did not. Giving up and the
-/// process dying ([recoverInterrupted]) reset it too. Only a timer that ran
-/// its whole planned length yields a [PendingCompletion] from [finish], and
-/// its duration is the stopwatch's *running* time, so time spent away is not
-/// counted.
+/// time, and [reset] throws the current block away if they did not. Giving
+/// up and the process dying ([recoverInterrupted]) discard the current block
+/// too; saved blocks are never touched by any of these. Only a block that ran
+/// its whole length is saved, with the stopwatch's *running* time, so time
+/// spent away is not counted.
 class LocalTaskTimer {
   LocalTaskTimer({
     required this.taskId,
     required this.plannedSeconds,
+    TaskProgress? progress,
     TaskTimerStore store = const TaskTimerStore(),
     ElapsedClock Function()? clockFactory,
     DateTime Function()? now,
@@ -50,36 +85,56 @@ class LocalTaskTimer {
        _clock = (clockFactory ?? StopwatchClock.new)(),
        _awayClock = (clockFactory ?? StopwatchClock.new)(),
        _now = now ?? DateTime.now,
-       clientId = (newId ?? const Uuid().v4)();
+       clientId = progress?.clientId ?? (newId ?? const Uuid().v4)(),
+       _segments = [...?progress?.segments];
 
   final String taskId;
+
+  /// The task's whole timer, across all blocks.
   final int plannedSeconds;
 
-  /// Idempotency key for this session's `complete_task`; never changes, so a
-  /// queued retry cannot complete the task twice.
+  /// Idempotency key for this task's `complete_task`; the same for every
+  /// block and every retry, so the task cannot be completed twice.
   final String clientId;
 
   final TaskTimerStore _store;
   final ElapsedClock _clock;
   final ElapsedClock _awayClock;
   final DateTime Function() _now;
+  final List<TaskSegment> _segments;
 
   static const _drift = Duration(seconds: 1);
 
   DateTime? _startedAt;
+  int _blockSeconds = 0;
   bool _running = false;
   bool _away = false;
   Duration _awayAccounted = Duration.zero;
 
-  /// True from [start] until [finish] / [reset], including while away.
+  /// True from [start] until [finishBlock] / [reset], including while away.
   bool get isRunning => _running;
 
   /// True between [leave] and [returned]: the stopwatch is held.
   bool get isAway => _away;
+
+  /// Start of the current block.
   DateTime? get startedAt => _startedAt;
 
-  /// Time the stopwatch has actually been running (away time excluded).
+  /// Time the stopwatch has actually been running in the current block
+  /// (away time excluded).
   Duration get runningTime => _running ? _clock.elapsed : Duration.zero;
+
+  List<TaskSegment> get savedSegments => List.unmodifiable(_segments);
+  int get savedSeconds => _segments.fold(0, (sum, s) => sum + s.seconds);
+  int get remainingSeconds => max(0, plannedSeconds - savedSeconds);
+
+  /// The saved blocks already cover the task (its timer may have been
+  /// shortened since): [completeSaved] finishes it without another block.
+  bool get isCovered => remainingSeconds == 0;
+
+  /// Length of the running block, or of the next one when none is running.
+  int get blockSeconds =>
+      _running ? _blockSeconds : nextTaskBlockSeconds(remainingSeconds);
 
   /// The app was minimized or the timer interrupted. Holds the stopwatch and
   /// starts measuring the time away (monotonically, on the device).
@@ -103,10 +158,20 @@ class LocalTaskTimer {
     return away;
   }
 
-  /// Starts counting immediately; the returned future only covers saving the
-  /// state locally and never needs to be awaited before the timer is running.
+  /// Starts the next block and counts immediately; the returned future only
+  /// covers saving the state locally and never needs to be awaited before
+  /// the timer is running. A no-op when a block is running or nothing is
+  /// left to do.
   Future<void> start() {
-    if (_running) return Future.value();
+    if (_running || isCovered) return Future.value();
+    _blockSeconds = nextTaskBlockSeconds(remainingSeconds);
+    _clock
+      ..stop()
+      ..reset();
+    _awayClock
+      ..stop()
+      ..reset();
+    _awayAccounted = Duration.zero;
     _startedAt = _now().toUtc();
     _clock.start();
     _running = true;
@@ -116,14 +181,14 @@ class LocalTaskTimer {
             taskId: taskId,
             clientId: clientId,
             startedAt: _startedAt!,
-            plannedSeconds: plannedSeconds,
+            plannedSeconds: _blockSeconds,
           ),
         )
         .catchError((Object _) {});
   }
 
-  /// Throws the running timer away (left the app, gave up, page closed).
-  /// A no-op when it is not running.
+  /// Throws the current block away (left the app, gave up, page closed).
+  /// Saved blocks stay. A no-op when no block is running.
   Future<void> reset() async {
     if (!_running) return;
     _clock.stop();
@@ -135,13 +200,14 @@ class LocalTaskTimer {
     } catch (_) {}
   }
 
-  /// Ends a timer that reached its planned length. Saves the completion
-  /// locally *before* forgetting the running timer, so a crash in between can
-  /// only lose the "running" marker, never a finished task.
+  /// Ends a block that reached its length and saves it, *before* forgetting
+  /// the running marker, so a crash in between can only lose the marker.
+  /// When the blocks now cover the task, the completion is queued instead
+  /// (and the saved blocks removed, after it is queued).
   ///
-  /// Returns null (and resets) when the monotonic clock says the timer has
-  /// not actually run for [plannedSeconds], e.g. the countdown fired early.
-  Future<PendingCompletion?> finish() async {
+  /// Returns null (and discards the block) when the monotonic clock says it
+  /// has not actually run its length, e.g. the countdown fired early.
+  Future<BlockResult?> finishBlock() async {
     if (!_running) return null;
     _clock.stop();
     _awayClock.stop();
@@ -149,43 +215,96 @@ class LocalTaskTimer {
     _away = false;
     // Running time only: the seconds spent away are not in the stopwatch.
     final elapsed = _clock.elapsed;
-    // The countdown that triggers finish() runs on the wall clock and the
+    // The countdown that triggers this runs on the wall clock and the
     // stopwatch on a monotonic one, so they can differ by a few milliseconds;
-    // a shortfall under a second is treated as exactly the planned length.
-    if (elapsed + _drift < Duration(seconds: plannedSeconds)) {
+    // a shortfall under a second is treated as exactly the block's length.
+    if (elapsed + _drift < Duration(seconds: _blockSeconds)) {
       try {
         await _store.clearActive();
       } catch (_) {}
       return null;
     }
-    final local = _now();
-    final completion = PendingCompletion(
-      taskId: taskId,
-      clientId: clientId,
+    final segment = TaskSegment(
       startedAt: _startedAt!,
-      durationSeconds: elapsed.inSeconds.clamp(plannedSeconds, 86400).toInt(),
-      completedOn:
-          '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}',
+      seconds: max(_blockSeconds, elapsed.inSeconds),
     );
-    await _store.addPending(completion);
+    _segments.add(segment);
+
+    PendingCompletion? completion;
+    if (isCovered) {
+      completion = _completion();
+      await _store.addPending(completion);
+      try {
+        await _store.removeProgress([taskId]);
+      } catch (_) {}
+    } else {
+      try {
+        await _store.saveProgress(_progress());
+      } catch (_) {
+        // Storage failed: the block is still counted for this screen.
+      }
+    }
     try {
       await _store.clearActive();
+    } catch (_) {}
+    return BlockResult(
+      segment: segment,
+      savedSeconds: savedSeconds,
+      completion: completion,
+    );
+  }
+
+  /// Queues the completion of a task whose saved blocks already cover it
+  /// ([isCovered]). Null when they do not, or when there are none.
+  Future<PendingCompletion?> completeSaved() async {
+    if (_running || !isCovered || _segments.isEmpty) return null;
+    final completion = _completion();
+    await _store.addPending(completion);
+    try {
+      await _store.removeProgress([taskId]);
     } catch (_) {}
     return completion;
   }
 
+  TaskProgress _progress() =>
+      TaskProgress(taskId: taskId, clientId: clientId, segments: _segments);
+
+  PendingCompletion _completion() {
+    final local = _now();
+    final sorted = [..._segments]
+      ..sort((a, b) => a.startedAt.compareTo(b.startedAt));
+    return PendingCompletion(
+      taskId: taskId,
+      clientId: clientId,
+      startedAt: sorted.first.startedAt,
+      durationSeconds: savedSeconds,
+      completedOn: localDay(local),
+      segments: sorted,
+    );
+  }
+
+  /// Device-local calendar date as `yyyy-MM-dd`.
+  static String localDay(DateTime local) =>
+      '${local.year}-${local.month.toString().padLeft(2, '0')}-'
+      '${local.day.toString().padLeft(2, '0')}';
+
   static bool _recovered = false;
 
-  /// Run once per process start. A timer record left over from a previous run
-  /// means the app was closed while it was running; leaving the app resets a
-  /// task timer, so the record is discarded. Returns true if one was found.
-  static Future<bool> recoverInterrupted(TaskTimerStore store) async {
-    if (_recovered) return false;
+  /// Run once per process start. A running-block record left over from a
+  /// previous run means the app was closed during a block; that block is
+  /// discarded (leaving the app discards the current block) and the task's
+  /// saved blocks are kept. Returns the interrupted task and how much of it
+  /// is still saved, or null if no block was interrupted.
+  static Future<InterruptedBlock?> recoverInterrupted(
+    TaskTimerStore store,
+  ) async {
+    if (_recovered) return null;
     _recovered = true;
     final leftover = await store.loadActive();
-    if (leftover == null) return false;
+    if (leftover == null) return null;
     await store.clearActive();
-    return true;
+    final saved = await store.loadProgress(leftover.taskId);
+    return (taskId: leftover.taskId, savedSeconds: saved?.savedSeconds ?? 0);
   }
 
   /// Lets tests simulate a fresh process.

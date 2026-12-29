@@ -23,11 +23,15 @@ class RemovableTaskTile extends ConsumerWidget {
   final ValueChanged<DashboardTask>? onStart;
   final bool syncing;
 
+  /// Saved timer blocks of this task, in seconds (0 when none).
+  final int savedSeconds;
+
   const RemovableTaskTile({
     super.key,
     required this.task,
     this.onStart,
     this.syncing = false,
+    this.savedSeconds = 0,
   });
 
   void _open(BuildContext context) {
@@ -46,7 +50,12 @@ class RemovableTaskTile extends ConsumerWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPress: () => _open(context),
-        child: TaskListTile(task: task, onStart: onStart, syncing: syncing),
+        child: TaskListTile(
+          task: task,
+          onStart: onStart,
+          syncing: syncing,
+          savedSeconds: savedSeconds,
+        ),
       ),
     );
   }

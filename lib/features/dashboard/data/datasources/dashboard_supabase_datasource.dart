@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/utils/week_utils.dart';
 import '../../../study_setup/data/datasources/study_setup_datasource.dart';
 import '../../../study_setup/domain/entities/study_setup.dart';
+import '../../domain/entities/dashboard_entity.dart' show TaskSegment;
 import '../dtos/dashboard_dto.dart';
 import '../streak.dart';
 import 'dashboard_datasource.dart';
@@ -62,8 +63,20 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   final DateTime Function() _now;
 
-  DashboardSupabaseDataSource(this._client, {DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  /// Ids of the tasks this device has saved timer blocks for, and how to
+  /// forget the blocks of tasks that turn out to be done or dropped. Both
+  /// optional: without them no earlier task is listed.
+  final Future<Set<String>> Function()? _savedBlockTaskIds;
+  final Future<void> Function(Set<String> taskIds)? _forgetSavedBlocks;
+
+  DashboardSupabaseDataSource(
+    this._client, {
+    DateTime Function()? now,
+    Future<Set<String>> Function()? savedBlockTaskIds,
+    Future<void> Function(Set<String> taskIds)? forgetSavedBlocks,
+  }) : _now = now ?? DateTime.now,
+       _savedBlockTaskIds = savedBlockTaskIds,
+       _forgetSavedBlocks = forgetSavedBlocks;
 
   /// Null when never set or not loadable: the streak then has no rest days.
   Future<WeekMinutes?> _studyMinutes() async {
@@ -244,6 +257,8 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   /// Today's tasks (device-local date), dropped ones hidden. Tasks Nova
   /// rolled forward carry the new `planned_for`, so they appear here too.
+  /// After them come tasks from other days that this device has saved timer
+  /// blocks for, pending or missed (see [_carriedTasks]).
   @override
   Future<DashboardPlanDto> getPlan() async {
     final now = DateTime.now();
@@ -258,25 +273,63 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
         .eq('planned_for', _dateStr(today))
         .neq('status', 'dropped')
         .order('priority', ascending: true);
-    return DashboardPlanDto(
-      plan: (rows as List<dynamic>)
-          .map((r) => _taskFromRow(r as Map<String, dynamic>))
-          .toList(),
-    );
+    final todays = (rows as List<dynamic>)
+        .map((r) => _taskFromRow(r as Map<String, dynamic>))
+        .toList();
+    final carried = await _carriedTasks(_dateStr(today));
+    return DashboardPlanDto(plan: [...todays, ...carried]);
   }
 
-  static DashboardTaskDto _taskFromRow(Map<String, dynamic> r) =>
-      DashboardTaskDto(
-        id: r['id'] as String,
-        title: r['title'] as String,
-        // No join to subject names yet; the topic is the closest label.
-        subject: r['topic'] as String,
-        timerMinutes: ((r['timer_seconds'] as num) / 60).ceil(),
-        completed: r['status'] == 'done',
-        fromNova: r['origin'] == 'nova',
-        studyTopicId: r['study_topic_id'] as String?,
-        studyTopicName: _topicName(r['study_topics']),
-      );
+  /// Tasks planned for another day that this device has saved blocks for,
+  /// still pending or missed: tapping one resumes its blocks, and a missed
+  /// one can still be completed from them. The saved blocks of tasks that
+  /// are done or dropped are forgotten here; nothing else ever deletes them.
+  /// A failure here only leaves those tasks out of the list.
+  Future<List<DashboardTaskDto>> _carriedTasks(String today) async {
+    final savedIds = _savedBlockTaskIds;
+    if (savedIds == null) return const [];
+    try {
+      final ids = await savedIds();
+      if (ids.isEmpty) return const [];
+      final rows = await _client
+          .from('tasks')
+          .select('$_taskColumns, planned_for')
+          .inFilter('id', ids.toList())
+          .order('planned_for', ascending: true)
+          .order('priority', ascending: true);
+      final closed = <String>{};
+      final carried = <DashboardTaskDto>[];
+      for (final r in (rows as List<dynamic>).cast<Map<String, dynamic>>()) {
+        final status = r['status'];
+        if (status == 'done' || status == 'dropped') {
+          closed.add(r['id'] as String);
+        } else if (r['planned_for'] != today &&
+            (status == 'pending' || status == 'missed')) {
+          carried.add(_taskFromRow(r, carriedOver: true));
+        }
+      }
+      if (closed.isNotEmpty) await _forgetSavedBlocks?.call(closed);
+      return carried;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static DashboardTaskDto _taskFromRow(
+    Map<String, dynamic> r, {
+    bool carriedOver = false,
+  }) => DashboardTaskDto(
+    id: r['id'] as String,
+    title: r['title'] as String,
+    // No join to subject names yet; the topic is the closest label.
+    subject: r['topic'] as String,
+    timerMinutes: ((r['timer_seconds'] as num) / 60).ceil(),
+    completed: r['status'] == 'done',
+    fromNova: r['origin'] == 'nova',
+    studyTopicId: r['study_topic_id'] as String?,
+    studyTopicName: _topicName(r['study_topics']),
+    carriedOver: carriedOver,
+  );
 
   /// The embedded `study_topics(name)`; null when the topic is not linked or
   /// not readable.
@@ -327,6 +380,7 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   }) async {
     try {
       await _client.rpc(
@@ -337,6 +391,10 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
           'p_duration_seconds': durationSeconds,
           'p_completed_on': _dateStr(completedOn),
           'p_started_at': startedAt.toUtc().toIso8601String(),
+          // Left out (not null) for an old queued completion, so the call is
+          // exactly the 5-argument one it was made as.
+          if (segments != null)
+            'p_segments': segments.map((s) => s.toJson()).toList(),
         },
       );
     } on PostgrestException catch (e) {
@@ -518,13 +576,20 @@ class TaskCompletionException implements Exception {
           TaskCompletionError.notFound,
           'This task could not be found.',
         );
+      case 'TK005' when raw != null && raw.contains('more than 90 days old'):
+        return const TaskCompletionException(
+          TaskCompletionError.sessionRejected,
+          'The first block of this task is more than 90 days old, so the task '
+          'can\'t be completed from these blocks. Tap the task to start it '
+          'again.',
+        );
       case 'TK005':
         return const TaskCompletionException(
           TaskCompletionError.sessionRejected,
           'This session could not be verified, so the task was not marked '
-          'done. Check that your device clock is correct, that the session is '
-          'less than 7 days old and that it does not overlap another session, '
-          'then tap the task to start it again.',
+          'done. Check that your device clock is correct, that your last '
+          'block is less than 7 days old and that no block overlaps another '
+          'session, then tap the task to start it again.',
         );
     }
     return null;

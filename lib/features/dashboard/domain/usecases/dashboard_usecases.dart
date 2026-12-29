@@ -30,12 +30,16 @@ class CompleteTaskParams {
   final int durationSeconds;
   final DateTime startedAt;
   final DateTime completedOn;
+
+  /// The timer's blocks; null for a completion queued before blocks existed.
+  final List<TaskSegment>? segments;
   const CompleteTaskParams({
     required this.taskId,
     required this.clientId,
     required this.durationSeconds,
     required this.startedAt,
     required this.completedOn,
+    this.segments,
   });
 }
 
@@ -51,6 +55,7 @@ class CompleteTask implements UseCase<DashboardPlan, CompleteTaskParams> {
         durationSeconds: p.durationSeconds,
         startedAt: p.startedAt,
         completedOn: p.completedOn,
+        segments: p.segments,
       );
 }
 

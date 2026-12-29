@@ -55,9 +55,14 @@ final activityLogServiceProvider = Provider<ActivityLogService>(
 /// Switch this to DashboardDummyDataSource() to go back to dummy data.
 /// Kept as a separate Provider so tests can override it with a
 /// DashboardDummyDataSource without touching anything else.
-final dashboardDataSourceProvider = Provider<DashboardDataSource>(
-  (ref) => DashboardSupabaseDataSource(Supabase.instance.client),
-);
+final dashboardDataSourceProvider = Provider<DashboardDataSource>((ref) {
+  final store = ref.read(taskTimerStoreProvider);
+  return DashboardSupabaseDataSource(
+    Supabase.instance.client,
+    savedBlockTaskIds: () async => (await store.loadAllProgress()).keys.toSet(),
+    forgetSavedBlocks: store.removeProgress,
+  );
+});
 
 final dashboardRepositoryProvider = Provider<DashboardRepository>(
   (ref) => DashboardRepositoryImpl(ref.read(dashboardDataSourceProvider)),
@@ -117,6 +122,13 @@ final taskTimerStoreProvider = Provider<TaskTimerStore>(
   (ref) => const TaskTimerStore(),
 );
 
+/// Saved timer blocks of unfinished tasks on this device, by task id: the
+/// task list shows "25 of 45 min" from it. Refreshed with
+/// [DashboardPlanNotifier.reloadSavedBlocks] whenever the store changes.
+final savedTaskBlocksProvider = StateProvider<Map<String, TaskProgress>>(
+  (ref) => const {},
+);
+
 /// Ids of tasks whose timer finished on this device but whose completion has
 /// not reached the server yet. The task list labels them "Saved, will sync".
 final pendingCompletionTaskIdsProvider = StateProvider<Set<String>>(
@@ -160,10 +172,23 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
       (failure) => throw Exception(failure.message),
       (data) => data,
     );
-    // After build has settled: reset a timer a previous run left behind, and
+    // After build has settled: discard a block a previous run left behind,
+    // show the saved blocks (loading the plan may have forgotten some), and
     // push out anything finished while offline.
     Future(_startup);
     return plan;
+  }
+
+  /// Re-reads the saved blocks of unfinished tasks into
+  /// [savedTaskBlocksProvider].
+  Future<void> reloadSavedBlocks() async {
+    try {
+      final all = await ref.read(taskTimerStoreProvider).loadAllProgress();
+      if (_disposed) return;
+      ref.read(savedTaskBlocksProvider.notifier).state = all;
+    } catch (_) {
+      // Local storage unavailable: nothing to show.
+    }
   }
 
   Future<void> _startup() async {
@@ -173,10 +198,11 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
         ref.read(taskTimerStoreProvider),
       );
       if (_disposed) return;
-      if (interrupted) {
+      if (interrupted != null) {
         ref.read(taskActionErrorProvider.notifier).state =
-            'Your task timer was reset because the app was closed.';
+            interruptedBlockMessage(interrupted.savedSeconds);
       }
+      await reloadSavedBlocks();
       await syncPending();
     } catch (_) {
       // Local storage unavailable: nothing to recover or sync.
@@ -214,6 +240,7 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
         durationSeconds: c.durationSeconds,
         startedAt: c.startedAt,
         completedOn: DateTime.parse(c.completedOn),
+        segments: c.segments,
       ),
     );
     return result.fold(
@@ -265,4 +292,14 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     }
     return report;
   }
+}
+
+/// Shown when a block was cut short (the app was closed, or the user left or
+/// gave up): only that block is lost.
+String interruptedBlockMessage(int savedSeconds) {
+  final saved = savedSeconds ~/ 60;
+  return savedSeconds > 0
+      ? 'The current block was discarded. Your earlier blocks are kept '
+            '($saved min saved).'
+      : 'The current block was discarded.';
 }

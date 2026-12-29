@@ -100,6 +100,37 @@ class ProgressStats {
   double get hoursThisSemester => focusSecondsThisSemester / 3600.0;
 }
 
+/// One finished block of a task timer: when it started (UTC) and how long the
+/// stopwatch ran. A task's blocks go to `complete_task` as `p_segments`.
+class TaskSegment {
+  final DateTime startedAt;
+  final int seconds;
+
+  const TaskSegment({required this.startedAt, required this.seconds});
+
+  Map<String, dynamic> toJson() => {
+    'started_at': startedAt.toUtc().toIso8601String(),
+    'seconds': seconds,
+  };
+
+  factory TaskSegment.fromJson(Map<String, dynamic> json) => TaskSegment(
+    startedAt: DateTime.parse(json['started_at'] as String).toUtc(),
+    seconds: json['seconds'] as int,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is TaskSegment &&
+      other.startedAt == startedAt &&
+      other.seconds == seconds;
+
+  @override
+  int get hashCode => Object.hash(startedAt, seconds);
+
+  @override
+  String toString() => 'TaskSegment($startedAt, ${seconds}s)';
+}
+
 /// One item in a Nova-generated plan.
 class DashboardTask {
   final String id;
@@ -115,6 +146,10 @@ class DashboardTask {
   final String? studyTopicId;
   final String? studyTopicName;
 
+  /// Planned for an earlier day (or marked missed) and listed today only
+  /// because this device has saved blocks for it.
+  final bool carriedOver;
+
   const DashboardTask({
     required this.id,
     required this.title,
@@ -124,7 +159,14 @@ class DashboardTask {
     this.fromNova = false,
     this.studyTopicId,
     this.studyTopicName,
+    this.carriedOver = false,
   });
+
+  /// What "two blocks in a row on one topic" compares: the study topic, or
+  /// the task's topic text when no study topic is linked.
+  String get topicKey => studyTopicId != null
+      ? 'study:$studyTopicId'
+      : 'topic:${subject.trim().toLowerCase()}';
 
   DashboardTask copyWith({bool? completed}) => DashboardTask(
     id: id,
@@ -135,6 +177,7 @@ class DashboardTask {
     fromNova: fromNova,
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
+    carriedOver: carriedOver,
   );
 }
 

@@ -45,6 +45,7 @@ class DashboardRepositoryImpl implements DashboardRepository {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   }) async {
     try {
       final dto = await dataSource.completeTask(
@@ -53,6 +54,7 @@ class DashboardRepositoryImpl implements DashboardRepository {
         durationSeconds: durationSeconds,
         startedAt: startedAt,
         completedOn: completedOn,
+        segments: segments,
       );
       return Right(dto.toEntity());
     } on TaskCompletionException catch (e) {

@@ -249,6 +249,15 @@ class TaskRemovalController extends Notifier<TaskRemovalState> {
       if (stale()) return;
     }
     if (failure == null) {
+      // The task is dropped: its saved timer blocks can never be used.
+      try {
+        await ref.read(taskTimerStoreProvider).removeProgress([task.id]);
+      } catch (_) {
+        // Forgotten on the next plan load instead.
+      }
+      if (stale()) return;
+      await ref.read(dashboardPlanProvider.notifier).reloadSavedBlocks();
+      if (stale()) return;
       _refreshAfterChange(p);
       if (reload) await _reload();
     } else if (failure is RemovalUnconfirmedFailure) {

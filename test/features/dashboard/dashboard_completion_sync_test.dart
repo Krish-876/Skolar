@@ -30,8 +30,14 @@ PendingCompletion _pending({String clientId = 'uuid-1'}) => PendingCompletion(
 class _Server {
   bool offline = false;
   String? rpcErrorCode;
+  String rpcErrorMessage = 'x';
   final rpcBodies = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> planRows = [];
+
+  /// Answer to the query for tasks this device has saved blocks for
+  /// (`id=in.(...)`).
+  List<Map<String, dynamic>> savedTaskRows = [];
+  final tableQueries = <Uri>[];
 
   Future<http.Response> handle(http.Request r) async {
     final isRpc = r.url.path.contains('/rpc/');
@@ -43,7 +49,7 @@ class _Server {
           ? http.Response(
               jsonEncode({
                 'code': rpcErrorCode,
-                'message': 'x',
+                'message': rpcErrorMessage,
                 'details': null,
               }),
               400,
@@ -55,8 +61,10 @@ class _Server {
               headers: {'content-type': 'application/json'},
             );
     } else {
+      tableQueries.add(r.url);
+      final byIds = r.url.queryParameters['id']?.startsWith('in.') ?? false;
       resp = http.Response(
-        jsonEncode(planRows),
+        jsonEncode(byIds ? savedTaskRows : planRows),
         200,
         headers: {'content-type': 'application/json'},
       );
@@ -105,7 +113,12 @@ _setup(_Server s) {
   final container = ProviderContainer(
     overrides: [
       dashboardDataSourceProvider.overrideWithValue(
-        DashboardSupabaseDataSource(client),
+        DashboardSupabaseDataSource(
+          client,
+          savedBlockTaskIds: () async =>
+              (await _store.loadAllProgress()).keys.toSet(),
+          forgetSavedBlocks: _store.removeProgress,
+        ),
       ),
       progressStatsProvider.overrideWith((ref) async {
         builds++;
@@ -127,14 +140,40 @@ _setup(_Server s) {
   );
 }
 
-Map<String, dynamic> _row(String status) => {
-  'id': 'task-1',
+Map<String, dynamic> _row(
+  String status, {
+  String id = 'task-1',
+  String? plannedFor,
+}) => {
+  'id': id,
   'title': 'Revise DSA',
   'topic': 'Algorithms',
   'timer_seconds': 1500,
   'status': status,
   'user_subject_id': null,
+  'planned_for': ?plannedFor,
 };
+
+/// A completion made of two blocks, as the timer queues it.
+PendingCompletion _blockPending() => PendingCompletion(
+  taskId: 'task-1',
+  clientId: 'uuid-b',
+  startedAt: DateTime.utc(2026, 12, 28, 9),
+  durationSeconds: 2700,
+  completedOn: '2026-12-29',
+  segments: [
+    TaskSegment(startedAt: DateTime.utc(2026, 12, 28, 9), seconds: 1500),
+    TaskSegment(startedAt: DateTime.utc(2026, 12, 29, 10), seconds: 1200),
+  ],
+);
+
+TaskProgress _progress(String taskId) => TaskProgress(
+  taskId: taskId,
+  clientId: 'uuid-$taskId',
+  segments: [
+    TaskSegment(startedAt: DateTime.utc(2026, 12, 27, 9), seconds: 1500),
+  ],
+);
 
 void main() {
   setUp(() {
@@ -238,6 +277,35 @@ void main() {
       expect(await _store.loadPending(), isEmpty);
     });
 
+    test('a block left running is discarded; saved blocks are kept', () async {
+      await _store.saveProgress(_progress('task-1'));
+      await _store.saveActive(
+        ActiveTaskTimer(
+          taskId: 'task-1',
+          clientId: 'uuid-task-1',
+          startedAt: DateTime.utc(2026, 12, 28, 9),
+          plannedSeconds: 1200,
+        ),
+      );
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      await t.container.read(dashboardPlanProvider.future);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(await _store.loadActive(), isNull);
+      expect((await _store.loadProgress('task-1'))!.savedSeconds, 1500);
+      expect(s.rpcBodies, isEmpty);
+      expect(
+        t.container.read(taskActionErrorProvider),
+        allOf(contains('current block was discarded'), contains('25 min')),
+      );
+      expect(
+        t.container.read(savedTaskBlocksProvider)['task-1']!.savedSeconds,
+        1500,
+        reason: 'the task list shows 25 of 25+ min',
+      );
+    });
+
     test('a timer left running is reset, never resumed', () async {
       await _store.saveActive(
         ActiveTaskTimer(
@@ -256,7 +324,132 @@ void main() {
       expect(s.rpcBodies, isEmpty, reason: 'an interrupted timer is not sent');
       expect(
         t.container.read(taskActionErrorProvider),
-        contains('timer was reset'),
+        contains('current block was discarded'),
+      );
+    });
+  });
+
+  group('blocks through the offline queue', () {
+    test(
+      'offline: the block completion waits, then goes out with p_segments',
+      () async {
+        final s = _Server()..offline = true;
+        final t = _setup(s);
+        await _store.addPending(_blockPending());
+        final n = t.container.read(dashboardPlanProvider.notifier);
+
+        expect((await n.syncPending()).remaining.single.clientId, 'uuid-b');
+        expect(t.container.read(pendingCompletionTaskIdsProvider), {'task-1'});
+
+        s
+          ..offline = false
+          ..planRows = [_row('done')];
+        expect((await n.syncPending()).synced.single.clientId, 'uuid-b');
+        expect(await _store.loadPending(), isEmpty);
+
+        final body = s.rpcBodies.single;
+        expect(body['p_client_id'], 'uuid-b');
+        expect(body['p_duration_seconds'], 2700);
+        expect(
+          DateTime.parse(body['p_started_at'] as String),
+          DateTime.utc(2026, 12, 28, 9),
+        );
+        expect(body['p_completed_on'], '2026-12-29');
+        final segments = (body['p_segments'] as List).cast<Map>();
+        expect(segments.map((e) => e['seconds']), [1500, 1200]);
+        expect(segments.map((e) => DateTime.parse(e['started_at'] as String)), [
+          DateTime.utc(2026, 12, 28, 9),
+          DateTime.utc(2026, 12, 29, 10),
+        ]);
+      },
+    );
+
+    test(
+      'a completion queued before blocks existed is sent the old way',
+      () async {
+        final s = _Server()..planRows = [_row('done')];
+        final t = _setup(s);
+        await _store.addPending(_pending());
+        await t.container.read(dashboardPlanProvider.notifier).syncPending();
+        expect(s.rpcBodies.single.containsKey('p_segments'), isFalse);
+        expect(s.rpcBodies.single['p_client_id'], 'uuid-1');
+      },
+    );
+
+    test('a first block over 90 days old gets its own message', () async {
+      final s = _Server()
+        ..rpcErrorCode = 'TK005'
+        ..rpcErrorMessage =
+            'First block 2026-09-01 09:00:00+00 is more than 90 days old';
+      final t = _setup(s);
+      await _store.addPending(_blockPending());
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending();
+      expect(report.rejected.single.message, contains('more than 90 days old'));
+      expect(report.rejected.single.message, contains('first block'));
+    });
+  });
+
+  group('tasks with saved blocks', () {
+    test(
+      'an earlier pending or missed task with saved blocks is listed',
+      () async {
+        await _store.saveProgress(_progress('task-old'));
+        await _store.saveProgress(_progress('task-missed'));
+        final s = _Server()
+          ..planRows = [_row('pending')]
+          ..savedTaskRows = [
+            _row('pending', id: 'task-old', plannedFor: '2026-12-20'),
+            _row('missed', id: 'task-missed', plannedFor: '2026-12-01'),
+          ];
+        final t = _setup(s);
+        final plan = await t.container.read(dashboardPlanProvider.future);
+
+        expect(plan.tasks.map((t) => t.id), [
+          'task-1',
+          'task-old',
+          'task-missed',
+        ]);
+        expect(plan.tasks.first.carriedOver, isFalse);
+        expect(plan.tasks.skip(1).every((t) => t.carriedOver), isTrue);
+        expect(plan.remainingTasks, hasLength(3));
+        final byIds = s.tableQueries.where(
+          (u) => u.queryParameters['id']?.startsWith('in.') ?? false,
+        );
+        expect(byIds.single.queryParameters['id'], contains('task-old'));
+      },
+    );
+
+    test(
+      'saved blocks of done or dropped tasks are forgotten, missed kept',
+      () async {
+        await _store.saveProgress(_progress('task-done'));
+        await _store.saveProgress(_progress('task-dropped'));
+        await _store.saveProgress(_progress('task-missed'));
+        final s = _Server()
+          ..savedTaskRows = [
+            _row('done', id: 'task-done', plannedFor: '2026-12-20'),
+            _row('dropped', id: 'task-dropped', plannedFor: '2026-12-20'),
+            _row('missed', id: 'task-missed', plannedFor: '2026-12-01'),
+          ];
+        final t = _setup(s);
+        final plan = await t.container.read(dashboardPlanProvider.future);
+
+        expect(plan.tasks.map((t) => t.id), ['task-missed']);
+        expect((await _store.loadAllProgress()).keys, ['task-missed']);
+      },
+    );
+
+    test('no saved blocks: no extra query', () async {
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      await t.container.read(dashboardPlanProvider.future);
+      expect(
+        s.tableQueries.where(
+          (u) => u.queryParameters['id']?.startsWith('in.') ?? false,
+        ),
+        isEmpty,
       );
     });
   });

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
+import 'package:Skolar/features/focus_session/widgets/task_break_view.dart'
+    show taskProgressLabel;
 
 /// Renders a single remaining task: status circle, title, subject, and the
 /// timer duration attached to it.
@@ -13,6 +15,10 @@ class TaskListTile extends StatelessWidget {
 
   /// The timer finished on this device and the completion is waiting to sync.
   final bool syncing;
+
+  /// Saved timer blocks of this task on this device, in seconds. When above
+  /// 0 the tile shows "25 of 45 min" and tapping it resumes from there.
+  final int savedSeconds;
   final bool showDivider; // kept for signature compatibility, unused here
 
   const TaskListTile({
@@ -20,10 +26,14 @@ class TaskListTile extends StatelessWidget {
     required this.task,
     this.onStart,
     this.syncing = false,
+    this.savedSeconds = 0,
     this.showDivider = false,
   });
 
   String get _formattedDuration {
+    if (savedSeconds > 0 && !task.completed) {
+      return taskProgressLabel(savedSeconds, task.timerDuration.inSeconds);
+    }
     final d = task.timerDuration;
     if (d.inHours > 0) {
       final mins = d.inMinutes % 60;
@@ -77,6 +87,17 @@ class TaskListTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
+                if (task.carriedOver && !syncing) ...[
+                  Text(
+                    'From an earlier day',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.textSecondary,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 if (syncing) ...[
                   Text(
                     'Saved, will sync',
