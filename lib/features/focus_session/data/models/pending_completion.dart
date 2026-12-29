@@ -61,6 +61,38 @@ class PendingCompletion {
       );
 }
 
+/// One saved block of a task that still has to reach the server through
+/// `log_task_block`, so its focus time counts on its own day before the task
+/// is finished. Queued the moment the block is saved and sent with the same
+/// [blockId] on every attempt (the server treats a repeat as a no-op, and a
+/// block its task's completion already carried as one too). Only a best
+/// effort: the block also stays in the task's saved blocks and reaches the
+/// server with the completion whatever happens to this record.
+class PendingBlock {
+  /// The block's idempotency key.
+  final String blockId;
+  final String taskId;
+  final TaskSegment segment;
+
+  const PendingBlock({
+    required this.blockId,
+    required this.taskId,
+    required this.segment,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'blockId': blockId,
+    'taskId': taskId,
+    'segment': segment.toJson(),
+  };
+
+  factory PendingBlock.fromJson(Map<String, dynamic> json) => PendingBlock(
+    blockId: json['blockId'] as String,
+    taskId: json['taskId'] as String,
+    segment: TaskSegment.fromJson(json['segment'] as Map<String, dynamic>),
+  );
+}
+
 /// A block that is running right now. Persisted only so that a restart can
 /// notice a block that was interrupted by the app being closed; the block
 /// itself is never resumed (leaving the app discards the current block), but

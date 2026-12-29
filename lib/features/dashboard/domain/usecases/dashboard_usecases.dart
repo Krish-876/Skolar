@@ -59,6 +59,21 @@ class CompleteTask implements UseCase<DashboardPlan, CompleteTaskParams> {
       );
 }
 
+typedef LogTaskBlockParams = ({
+  String blockId,
+  String taskId,
+  TaskSegment segment,
+});
+
+class LogTaskBlock implements UseCase<void, LogTaskBlockParams> {
+  final DashboardRepository repository;
+  const LogTaskBlock(this.repository);
+
+  @override
+  Future<Either<Failure, void>> call(LogTaskBlockParams p) => repository
+      .logTaskBlock(blockId: p.blockId, taskId: p.taskId, segment: p.segment);
+}
+
 class AddTaskParams {
   final String title;
   final String topic;

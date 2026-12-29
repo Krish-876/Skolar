@@ -10,7 +10,8 @@ import '../../domain/failures/removal_unconfirmed_failure.dart';
 import '../../domain/failures/task_rejected_failure.dart';
 import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
-import '../datasources/dashboard_datasource.dart';
+import '../datasources/dashboard_datasource.dart'
+    show DashboardDataSource, TaskBlockRejectedException;
 import '../datasources/dashboard_supabase_datasource.dart'
     show AddTaskException, RemoveTaskException, TaskCompletionException;
 
@@ -71,6 +72,32 @@ class DashboardRepositoryImpl implements DashboardRepository {
     } catch (e) {
       debugPrint('complete_task failed unexpectedly: ${e.runtimeType}');
       return Left(ServerFailure(_saveServerError));
+    }
+  }
+
+  @override
+  Future<Either<Failure, void>> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required TaskSegment segment,
+  }) async {
+    try {
+      await dataSource.logTaskBlock(
+        blockId: blockId,
+        taskId: taskId,
+        segment: segment,
+      );
+      return Right(null);
+    } on TaskBlockRejectedException catch (e) {
+      debugPrint('log_task_block refused: code=${e.code}');
+      return Left(TaskRejectedFailure('This block could not be saved.'));
+    } on TimeoutException {
+      return Left(NetworkFailure());
+    } on http.ClientException {
+      return Left(NetworkFailure());
+    } catch (e) {
+      debugPrint('log_task_block failed: ${e.runtimeType}');
+      return Left(ServerFailure());
     }
   }
 

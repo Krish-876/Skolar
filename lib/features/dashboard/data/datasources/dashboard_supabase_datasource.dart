@@ -225,11 +225,14 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       );
     });
 
-    // Over every loaded day, not only the heatmap's 30.
+    // Over every loaded day, not only the heatmap's 30. A day is active when
+    // focus time counts on it: each timer block counts on the day it was
+    // done, so a day with blocks of a task finished later is active, and a
+    // day whose only session was finished from earlier blocks is not.
     final streak = currentStreak(
       activeDays: {
         for (final r in daily)
-          if (r.sessions > 0) DateTime.parse(r.day),
+          if (r.countedFocusSeconds > 0) DateTime.parse(r.day),
       },
       today: todayLocal,
       from: queryStart,
@@ -406,6 +409,35 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     }
     final now = DateTime.now();
     return _fetchPlan(DateTime(now.year, now.month, now.day));
+  }
+
+  /// Reports one saved block via the `log_task_block` RPC. The day sent is the
+  /// device-local date the block ended ([TaskSegment.day]; worked out from
+  /// the block's end for a block saved without one).
+  @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required TaskSegment segment,
+  }) async {
+    final end = segment.startedAt.add(Duration(seconds: segment.seconds));
+    try {
+      await _client.rpc(
+        'log_task_block',
+        params: {
+          'p_block_id': blockId,
+          'p_task_id': taskId,
+          'p_started_at': segment.startedAt.toUtc().toIso8601String(),
+          'p_seconds': segment.seconds,
+          'p_day': segment.day ?? _dateStr(end.toLocal()),
+        },
+      );
+    } on PostgrestException catch (e) {
+      if (TaskBlockRejectedException.codes.contains(e.code)) {
+        throw TaskBlockRejectedException(e.code);
+      }
+      rethrow; // unknown or no answer: the caller retries with the same id
+    }
   }
 
   /// Creates a task via the `add_task` RPC with named arguments, then returns

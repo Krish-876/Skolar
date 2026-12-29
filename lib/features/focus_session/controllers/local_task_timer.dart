@@ -91,6 +91,7 @@ class LocalTaskTimer {
        _clock = (clockFactory ?? StopwatchClock.new)(),
        _awayClock = (clockFactory ?? StopwatchClock.new)(),
        _now = now ?? DateTime.now,
+       _newId = newId ?? const Uuid().v4,
        clientId = progress?.clientId ?? (newId ?? const Uuid().v4)(),
        _segments = [...?progress?.segments],
        _rejectedMessage = progress?.rejectedMessage;
@@ -108,6 +109,7 @@ class LocalTaskTimer {
   final ElapsedClock _clock;
   final ElapsedClock _awayClock;
   final DateTime Function() _now;
+  final String Function() _newId;
   final List<TaskSegment> _segments;
   String? _rejectedMessage;
 
@@ -226,8 +228,12 @@ class LocalTaskTimer {
   /// the running marker, so a crash in between can only lose the marker.
   /// When the blocks now cover the task, the completion is queued as well.
   /// The saved blocks stay until the server accepts it, or the task is done
-  /// or dropped, so a refusal never loses them. If writing fails, the result
-  /// says `saved: false` and the block waits for [retrySave].
+  /// or dropped, so a refusal never loses them. Once saved, the block is
+  /// also queued on its own ([PendingBlock]), to be reported with
+  /// `log_task_block` so it counts on its day (the device-local date it
+  /// ended, [TaskSegment.day]) before the task is finished. If writing
+  /// fails, the result says `saved: false`, nothing is reported, and the
+  /// block waits for [retrySave].
   ///
   /// Returns null (and discards the block) when the monotonic clock says it
   /// has not actually run its length, e.g. the countdown fired early.
@@ -254,6 +260,7 @@ class LocalTaskTimer {
     final segment = TaskSegment(
       startedAt: _startedAt!,
       seconds: max(_blockSeconds, min(elapsed.inSeconds, allowance)),
+      day: localDay(_now()),
     );
     _segments.add(segment);
     _unsaved = true;
@@ -265,6 +272,9 @@ class LocalTaskTimer {
     } catch (_) {
       saved = false;
     }
+    // A block that is not saved is not reported either: the student may
+    // still leave without it.
+    if (saved) await _queueReport(segment);
     try {
       await _store.clearActive();
     } catch (_) {}
@@ -281,7 +291,21 @@ class LocalTaskTimer {
   /// writing fails again; the block stays held in memory.
   Future<PendingCompletion?> retrySave() async {
     if (!_unsaved) return null;
-    return _persist();
+    final completion = await _persist();
+    await _queueReport(_segments.last);
+    return completion;
+  }
+
+  /// Queues a saved block to be reported on its own (`log_task_block`).
+  Future<void> _queueReport(TaskSegment segment) async {
+    try {
+      await _store.addBlock(
+        PendingBlock(blockId: _newId(), taskId: taskId, segment: segment),
+      );
+    } catch (_) {
+      // Not reported on its own; it still reaches the server with the
+      // completion.
+    }
   }
 
   /// Saves the blocks, then queues the completion when they cover the task.

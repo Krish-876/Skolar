@@ -92,9 +92,12 @@ class _Device {
       store: _store,
       clockFactory: () => _FakeClock(time),
       now: () => wall,
-      newId: () => 'uuid-a',
+      // The task's client id first, then one id per saved block.
+      newId: () => _ids++ == 0 ? 'uuid-a' : 'block-${_ids - 1}',
     );
   }
+
+  int _ids = 0;
 
   final time = _Time();
   DateTime wall;
@@ -171,10 +174,15 @@ void main() {
       expect(c.durationSeconds, _planned);
       expect(c.startedAt, _monday.toUtc());
       expect(c.segments, [
-        TaskSegment(startedAt: _monday.toUtc(), seconds: 25 * _min),
+        TaskSegment(
+          startedAt: _monday.toUtc(),
+          seconds: 25 * _min,
+          day: '2026-12-29',
+        ),
         TaskSegment(
           startedAt: _monday.add(const Duration(minutes: 30)).toUtc(),
           seconds: 20 * _min,
+          day: '2026-12-29',
         ),
       ]);
       expect((await _store.loadPending()).single.segments, c.segments);
@@ -182,6 +190,59 @@ void main() {
         (await _store.loadProgress('task-a'))!.segments,
         c.segments,
         reason: 'kept, with the last block, until the server accepts it',
+      );
+    });
+
+    test('every saved block is queued to be reported on its own', () async {
+      final d = _Device(start: _monday);
+      final first = await d.runBlock();
+      expect((await _store.loadBlocks()).map((b) => (b.blockId, b.taskId)), [
+        ('block-1', 'task-a'),
+      ]);
+      expect((await _store.loadBlocks()).single.segment, first!.segment);
+      d.elapse(const Duration(minutes: 5));
+      await d.runBlock();
+      // The last block is queued too: if it reaches the server after the
+      // completion, the server already has it and counts it once.
+      expect((await _store.loadBlocks()).map((b) => b.blockId), [
+        'block-1',
+        'block-2',
+      ]);
+    });
+
+    test('a block saved before days were recorded loads and sends none', () {
+      final old = TaskSegment.fromJson({
+        'started_at': '2026-12-28T09:00:00.000Z',
+        'seconds': 1500,
+      });
+      expect(old.day, isNull);
+      expect(old.toJson(), {
+        'started_at': '2026-12-28T09:00:00.000Z',
+        'seconds': 1500,
+      });
+      final withDay = TaskSegment.fromJson({
+        ...old.toJson(),
+        'day': '2026-12-28',
+      });
+      expect(withDay.day, '2026-12-28');
+      expect(withDay, isNot(old));
+      expect(
+        PendingBlock.fromJson(
+          PendingBlock(blockId: 'b', taskId: 't', segment: withDay).toJson(),
+        ).segment,
+        withDay,
+      );
+    });
+
+    test('a block counts on the local day it ended', () async {
+      // Starts at 23:50 on 29 Dec, ends at 00:15 on 30 Dec.
+      final d = _Device(start: DateTime(2026, 12, 29, 23, 50));
+      final r = await d.runBlock();
+      expect(r!.segment.day, '2026-12-30');
+      expect((await _store.loadBlocks()).single.segment.day, '2026-12-30');
+      expect(
+        (await _store.loadProgress('task-a'))!.segments.single.day,
+        '2026-12-30',
       );
     });
 
@@ -391,6 +452,26 @@ void main() {
         expect(saved.savedSeconds, 25 * _min);
       },
     );
+
+    test('a block is reported on its own only once it is saved', () async {
+      final prefs = _useFlakyPrefs();
+      final d = _Device(start: _monday);
+      await d.t.start();
+      d.elapse(const Duration(minutes: 25));
+      prefs.failing = true;
+      expect((await d.t.finishBlock())!.saved, isFalse);
+      prefs.failing = false;
+      expect(
+        await _store.loadBlocks(),
+        isEmpty,
+        reason: 'the student may still leave without it',
+      );
+
+      await d.t.retrySave();
+      final reported = await _store.loadBlocks();
+      expect(reported.single.taskId, 'task-a');
+      expect(reported.single.segment.seconds, 25 * _min);
+    });
 
     test(
       'the last block: a failed queue write is retried into the completion',

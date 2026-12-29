@@ -1,6 +1,17 @@
 import '../../domain/entities/dashboard_entity.dart' show TaskSegment;
 import '../dtos/dashboard_dto.dart';
 
+/// The server refused a reported block for good (`log_task_block`): too old,
+/// in the future, overlapping another session, or its task is gone. Sending
+/// it again cannot help; its time still arrives with the task's completion.
+class TaskBlockRejectedException implements Exception {
+  final String? code;
+  const TaskBlockRejectedException(this.code);
+
+  /// The codes `log_task_block` refuses a block with for good.
+  static const codes = {'TK005', '42501', '22004', '22003'};
+}
+
 abstract class DashboardDataSource {
   Future<ProgressStatsDto> getProgressStats();
   Future<DashboardPlanDto> getPlan();
@@ -18,6 +29,16 @@ abstract class DashboardDataSource {
     required DateTime startedAt,
     required DateTime completedOn,
     List<TaskSegment>? segments,
+  });
+
+  /// Reports one saved block of [taskId] through `log_task_block`, so its
+  /// focus time counts on [TaskSegment.day] before the task is finished.
+  /// [blockId] is the idempotency key: reuse it on retry. Throws
+  /// [TaskBlockRejectedException] when the server refused the block for good.
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required TaskSegment segment,
   });
 
   /// Creates a task through the `add_task` RPC and returns the refreshed plan.
@@ -116,6 +137,13 @@ class DashboardDummyDataSource implements DashboardDataSource {
     }
     return DashboardPlanDto(plan: List.of(_tasks), stale: false, note: null);
   }
+
+  @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required TaskSegment segment,
+  }) async {}
 
   @override
   Future<DashboardPlanDto> addTask({

@@ -20,6 +20,7 @@ Future<ProgressStatsDto> _stats(
   bool hoursFail = false,
   List<Map<String, dynamic>>? rpcCalls,
   Map<String, dynamic>? openSemester,
+  Map<int, ({int sessions, int seconds})> rows = const {},
 }) async {
   final today = now ?? _now;
   final client = SupabaseClient(
@@ -39,6 +40,14 @@ Future<ProgressStatsDto> _stats(
                 when day.compareTo(range['p_from'] as String) >= 0 &&
                     day.compareTo(range['p_to'] as String) <= 0)
               {'day': day, 'sessions': 1, 'counted_focus_seconds': 1500},
+          for (final MapEntry(key: ago, value: row) in rows.entries)
+            {
+              'day': plainDate(
+                DateTime(today.year, today.month, today.day - ago),
+              ),
+              'sessions': row.sessions,
+              'counted_focus_seconds': row.seconds,
+            },
         ];
       } else if (r.url.path.endsWith('/student_semesters')) {
         body = openSemester == null ? <Object>[] : [openSemester];
@@ -125,6 +134,23 @@ void main() {
   test('without study hours every day is normal', () async {
     expect(await _streak([1, 2, 5, 6]), 2);
     expect(await _streak([1, 2, 5, 6], week: _weekendsOff, hoursFail: true), 2);
+  });
+
+  test('a day counts when focus time counts on it, finished or not', () async {
+    // Ago 1: only blocks of a task finished later (no session that day).
+    // Ago 2: a session finished from blocks done on other days (no time).
+    Future<int> streak(Map<int, ({int sessions, int seconds})> rows) async =>
+        (await _stats(const [], rows: rows)).currentStreak;
+    expect(await streak({1: (sessions: 0, seconds: 1500)}), 1);
+    expect(
+      await streak({
+        1: (sessions: 0, seconds: 1500),
+        2: (sessions: 1, seconds: 0),
+        3: (sessions: 0, seconds: 900),
+      }),
+      1,
+    );
+    expect(await streak({0: (sessions: 1, seconds: 0)}), 0);
   });
 
   test('counts past the 30-day heatmap', () async {

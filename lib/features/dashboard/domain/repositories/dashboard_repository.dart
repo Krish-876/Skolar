@@ -17,6 +17,14 @@ abstract class DashboardRepository {
     required DateTime completedOn,
     List<TaskSegment>? segments,
   });
+
+  /// Reports one saved timer block. [TaskRejectedFailure] means the server
+  /// refused it for good; [NetworkFailure] and [ServerFailure] are retryable.
+  Future<Either<Failure, void>> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required TaskSegment segment,
+  });
   Future<Either<Failure, DashboardPlan>> addTask({
     required String title,
     required String topic,

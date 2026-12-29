@@ -16,7 +16,8 @@ class TaskTimerStorageException implements Exception {
 
 /// Local persistence for task timers: the block that is running (so a
 /// restart can tell it was interrupted), the saved blocks of unfinished
-/// tasks, finished tasks waiting to sync, and the run of blocks on one topic.
+/// tasks, finished tasks waiting to sync, saved blocks waiting to be reported
+/// one by one, and the run of blocks on one topic.
 ///
 /// Writes of completions and saved blocks throw [TaskTimerStorageException]
 /// when the platform reports that nothing was written.
@@ -27,6 +28,7 @@ class TaskTimerStore {
   static const _pendingKey = 'task_timer.pending';
   static const _progressKey = 'task_timer.progress';
   static const _topicRunKey = 'task_timer.topic_run';
+  static const _blocksKey = 'task_timer.blocks';
 
   Future<ActiveTaskTimer?> loadActive() async {
     final prefs = await SharedPreferences.getInstance();
@@ -69,6 +71,49 @@ class TaskTimerStore {
     final list = _decode(prefs.getString(_pendingKey))
       ..removeWhere((c) => c.clientId == clientId);
     await prefs.setString(_pendingKey, _encode(list));
+  }
+
+  /// Blocks waiting to be reported (`log_task_block`), oldest first.
+  /// Entries are decoded one by one, so a corrupt one loses only itself.
+  Future<List<PendingBlock>> loadBlocks() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_blocksKey);
+    if (raw == null) return [];
+    final List<dynamic> list;
+    try {
+      list = jsonDecode(raw) as List<dynamic>;
+    } catch (_) {
+      return [];
+    }
+    final out = <PendingBlock>[];
+    for (final e in list) {
+      try {
+        out.add(PendingBlock.fromJson(e as Map<String, dynamic>));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  /// Adds [block], replacing any entry with the same block id. Not cleared
+  /// when its task is finished or dropped: the time was studied either way.
+  Future<void> addBlock(PendingBlock block) async {
+    final list = (await loadBlocks())
+      ..removeWhere((b) => b.blockId == block.blockId)
+      ..add(block);
+    await _saveBlocks(list);
+  }
+
+  Future<void> removeBlock(String blockId) async {
+    final list = (await loadBlocks())..removeWhere((b) => b.blockId == blockId);
+    await _saveBlocks(list);
+  }
+
+  Future<void> _saveBlocks(List<PendingBlock> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _blocksKey,
+      jsonEncode(list.map((b) => b.toJson()).toList()),
+    );
   }
 
   /// Saved blocks of every unfinished task, by task id. Throws

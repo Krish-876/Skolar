@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../focus_session/controllers/local_task_timer.dart';
 import '../../../focus_session/data/models/pending_completion.dart';
+import '../../../focus_session/services/pending_block_sync.dart';
 import '../../../focus_session/services/pending_completion_sync.dart';
 import '../../../focus_session/services/task_timer_store.dart';
 import '../../../placement/presentation/providers/placement_provider.dart'
@@ -76,6 +77,9 @@ final _getDashboardPlanProvider = Provider(
 );
 final _completeTaskProvider = Provider(
   (ref) => CompleteTask(ref.read(dashboardRepositoryProvider)),
+);
+final _logTaskBlockProvider = Provider(
+  (ref) => LogTaskBlock(ref.read(dashboardRepositoryProvider)),
 );
 final _addTaskProvider = Provider(
   (ref) => AddTask(ref.read(dashboardRepositoryProvider)),
@@ -164,9 +168,16 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
   DashboardPlan? _latestSyncedPlan;
   PendingCompletionSync? _sync;
 
+  PendingBlockSync? _blockSync;
+
   PendingCompletionSync get _syncer => _sync ??= PendingCompletionSync(
     ref.read(taskTimerStoreProvider),
     _sendCompletion,
+  );
+
+  PendingBlockSync get _blockSyncer => _blockSync ??= PendingBlockSync(
+    ref.read(taskTimerStoreProvider),
+    _sendBlock,
   );
 
   @override
@@ -265,6 +276,39 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     );
   }
 
+  Future<SendOutcome> _sendBlock(PendingBlock b) async {
+    final result = await ref.read(_logTaskBlockProvider)((
+      blockId: b.blockId,
+      taskId: b.taskId,
+      segment: b.segment,
+    ));
+    return result.fold(
+      (failure) => failure is TaskRejectedFailure
+          ? SendOutcome.rejected
+          : SendOutcome.retry,
+      (_) => SendOutcome.synced,
+    );
+  }
+
+  /// Reports saved timer blocks to the server (same block id each time), so
+  /// their focus time counts on the day they were done before their task is
+  /// finished, then refreshes the progress stats if any went through. What
+  /// is still queued is retried with the completions. Returns whether
+  /// blocks are still waiting.
+  Future<bool> syncBlocks() async {
+    final report = await _blockSyncer.flush();
+    if (_disposed) return report.remaining.isNotEmpty;
+    if (report.synced.isNotEmpty) {
+      ref
+        ..invalidate(progressStatsProvider)
+        ..invalidate(placementForecastProvider);
+    }
+    if (report.remaining.isNotEmpty) {
+      _retryTimer ??= Timer.periodic(_retryEvery, (_) => syncPending());
+    }
+    return report.remaining.isNotEmpty;
+  }
+
   Future<void> _publishPending() async {
     final ids = (await _syncer.pending()).map((c) => c.taskId).toSet();
     if (_disposed) return;
@@ -278,6 +322,9 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
   /// Final refusals are shown once via [taskActionErrorProvider] unless
   /// [surfaceRejections] is false (the caller reports them itself).
   Future<SyncReport> syncPending({bool surfaceRejections = true}) async {
+    // Blocks first: a completion then finds its blocks already stored.
+    final blocksWaiting = await syncBlocks();
+    if (_disposed) return const SyncReport();
     await _publishPending();
     final report = await _syncer.flush();
     if (_disposed) return report;
@@ -299,7 +346,7 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
           report.rejected.first.message;
     }
 
-    if (report.remaining.isEmpty) {
+    if (report.remaining.isEmpty && !blocksWaiting) {
       _retryTimer?.cancel();
       _retryTimer = null;
     } else {

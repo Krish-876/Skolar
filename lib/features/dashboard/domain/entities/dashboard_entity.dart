@@ -106,29 +106,39 @@ class TaskSegment {
   final DateTime startedAt;
   final int seconds;
 
-  const TaskSegment({required this.startedAt, required this.seconds});
+  /// Device-local calendar date (`yyyy-MM-dd`) the block ended on: the day
+  /// its focus time counts on. Null for a block saved by a version of the app
+  /// that did not record it; the server then works the day out from the
+  /// task's completion date.
+  final String? day;
+
+  const TaskSegment({required this.startedAt, required this.seconds, this.day});
 
   Map<String, dynamic> toJson() => {
     'started_at': startedAt.toUtc().toIso8601String(),
     'seconds': seconds,
+    if (day != null) 'day': day,
   };
 
   factory TaskSegment.fromJson(Map<String, dynamic> json) => TaskSegment(
     startedAt: DateTime.parse(json['started_at'] as String).toUtc(),
     seconds: json['seconds'] as int,
+    day: json['day'] as String?,
   );
 
   @override
   bool operator ==(Object other) =>
       other is TaskSegment &&
       other.startedAt == startedAt &&
-      other.seconds == seconds;
+      other.seconds == seconds &&
+      other.day == day;
 
   @override
-  int get hashCode => Object.hash(startedAt, seconds);
+  int get hashCode => Object.hash(startedAt, seconds, day);
 
   @override
-  String toString() => 'TaskSegment($startedAt, ${seconds}s)';
+  String toString() =>
+      'TaskSegment($startedAt, ${seconds}s${day == null ? '' : ', $day'})';
 }
 
 /// One item in a Nova-generated plan.

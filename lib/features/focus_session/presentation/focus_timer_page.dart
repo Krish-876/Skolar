@@ -643,6 +643,9 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     required TaskTimerStore store,
   }) async {
     unawaited(plan.reloadSavedBlocks());
+    // Report the block now, so it counts today even if the task is finished
+    // another day. The last block goes out with the completion below.
+    if (completion == null) unawaited(plan.syncBlocks());
 
     var run = 0;
     if (thisTask != null) {

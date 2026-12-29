@@ -32,6 +32,7 @@ class _Server {
   String? rpcErrorCode;
   String rpcErrorMessage = 'x';
   final rpcBodies = <Map<String, dynamic>>[];
+  final rpcNames = <String>[];
   List<Map<String, dynamic>> planRows = [];
 
   /// Answer to the query for tasks this device has saved blocks for
@@ -45,6 +46,7 @@ class _Server {
     http.Response resp;
     if (isRpc) {
       rpcBodies.add(jsonDecode(r.body) as Map<String, dynamic>);
+      rpcNames.add(r.url.pathSegments.last);
       resp = rpcErrorCode != null
           ? http.Response(
               jsonEncode({
@@ -539,6 +541,130 @@ void main() {
     test('an empty queue is synced', () async {
       final t = _setup(_Server());
       expect(await t.container.read(weekPlanSyncProvider)(), isTrue);
+    });
+  });
+
+  group('saved blocks are reported one by one', () {
+    PendingBlock block(String id, {String? day = '2026-12-28'}) => PendingBlock(
+      blockId: id,
+      taskId: 'task-1',
+      segment: TaskSegment(
+        startedAt: DateTime.utc(2026, 12, 28, 9),
+        seconds: 1500,
+        day: day,
+      ),
+    );
+
+    test('offline: stays queued; online: sent with its id and day', () async {
+      final s = _Server()..offline = true;
+      final t = _setup(s);
+      await _store.addBlock(block('block-1'));
+      await t.container.read(progressStatsProvider.future);
+      final n = t.container.read(dashboardPlanProvider.notifier);
+
+      expect(await n.syncBlocks(), isTrue, reason: 'still waiting');
+      expect(await _store.loadBlocks(), hasLength(1));
+      await t.container.read(progressStatsProvider.future);
+      expect(t.statsBuilds(), 1, reason: 'nothing synced: no reload');
+
+      s.offline = false;
+      expect(await n.syncBlocks(), isFalse);
+      expect(s.rpcNames, ['log_task_block']);
+      expect(s.rpcBodies.single, {
+        'p_block_id': 'block-1',
+        'p_task_id': 'task-1',
+        'p_started_at': '2026-12-28T09:00:00.000Z',
+        'p_seconds': 1500,
+        'p_day': '2026-12-28',
+      });
+      expect(await _store.loadBlocks(), isEmpty);
+      await t.container.read(progressStatsProvider.future);
+      await t.container.read(placementForecastProvider('user-1').future);
+      expect(t.statsBuilds(), 2, reason: 'the block counts: stats reload');
+      expect(t.forecastBuilds(), 2, reason: 'and so does the forecast');
+    });
+
+    test(
+      'a block saved without a day is sent with its local end date',
+      () async {
+        final s = _Server();
+        final t = _setup(s);
+        await _store.addBlock(block('block-1', day: null));
+        await t.container.read(dashboardPlanProvider.notifier).syncBlocks();
+        final end = DateTime.utc(2026, 12, 28, 9, 25).toLocal();
+        expect(s.rpcBodies.single['p_day'], LocalTaskTimer.localDay(end));
+      },
+    );
+
+    test('refused for good: dropped silently, nothing shown', () async {
+      final s = _Server()..rpcErrorCode = 'TK005';
+      final t = _setup(s);
+      await _store.addBlock(block('block-1'));
+      final n = t.container.read(dashboardPlanProvider.notifier);
+      expect(await n.syncBlocks(), isFalse);
+      expect(await _store.loadBlocks(), isEmpty);
+      expect(t.container.read(taskActionErrorProvider), isNull);
+    });
+
+    test('an unknown server error keeps the block for a retry', () async {
+      final s = _Server()..rpcErrorCode = 'XX000';
+      final t = _setup(s);
+      await _store.addBlock(block('block-1'));
+      final n = t.container.read(dashboardPlanProvider.notifier);
+      expect(await n.syncBlocks(), isTrue);
+      expect((await _store.loadBlocks()).single.blockId, 'block-1');
+    });
+
+    test('blocks go out before completions, all with their own ids', () async {
+      final s = _Server();
+      final t = _setup(s);
+      await _store.addBlock(block('block-1'));
+      await _store.addPending(_blockPending());
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+      expect(s.rpcNames, ['log_task_block', 'complete_task']);
+      expect(s.rpcBodies.first['p_block_id'], 'block-1');
+      expect(s.rpcBodies.last['p_client_id'], 'uuid-b');
+      expect(await _store.loadBlocks(), isEmpty);
+      expect(await _store.loadPending(), isEmpty);
+    });
+
+    test('a completion sends each block\'s day in p_segments', () async {
+      final s = _Server();
+      final t = _setup(s);
+      await _store.addPending(
+        PendingCompletion(
+          taskId: 'task-1',
+          clientId: 'uuid-d',
+          startedAt: DateTime.utc(2026, 12, 28, 9),
+          durationSeconds: 2700,
+          completedOn: '2026-12-29',
+          segments: [
+            TaskSegment(
+              startedAt: DateTime.utc(2026, 12, 28, 9),
+              seconds: 1500,
+              day: '2026-12-28',
+            ),
+            TaskSegment(
+              startedAt: DateTime.utc(2026, 12, 29, 10),
+              seconds: 1200,
+              day: '2026-12-29',
+            ),
+          ],
+        ),
+      );
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+      expect(s.rpcBodies.single['p_segments'], [
+        {
+          'started_at': '2026-12-28T09:00:00.000Z',
+          'seconds': 1500,
+          'day': '2026-12-28',
+        },
+        {
+          'started_at': '2026-12-29T10:00:00.000Z',
+          'seconds': 1200,
+          'day': '2026-12-29',
+        },
+      ]);
     });
   });
 }
