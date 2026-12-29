@@ -1371,9 +1371,10 @@ class _TodaysTasks extends ConsumerWidget {
         final remaining = plan.remainingTasks
             .where((t) => !removed.contains(t.id))
             .toList();
-        // Done problem tasks still waiting for "Solved alone" / "Needed help".
-        final unanswered = plan.tasks
-            .where((t) => t.needsProblemAnswer && !answered.contains(t.id))
+        // Done problem tasks, today's or earlier, still waiting for "Solved
+        // alone" / "Needed help".
+        final unanswered = plan.problemsToAnswer
+            .where((t) => !answered.contains(t.id))
             .toList();
         final list = _taskList(context, ref, remaining, syncing, saved);
         if (unanswered.isEmpty) return list;

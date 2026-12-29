@@ -267,9 +267,19 @@ SELECT pg_temp.ok(pg_temp.day('aaaaaaaa-0000-0000-0000-0000000000d1', '2027-01-1
                   'A3 (unanswered) skipped; no ladder revision due, so the imported R2');
 SELECT pg_temp.ok(count(*) = 1, 'A3 has only its first task')
   FROM public.tasks t JOIN public.dsa_problems p ON p.id = t.problem_id WHERE p.title = 'A3';
+-- The question was closed on the 12th: on the 13th A3 is still asked about,
+-- although the dashboard only plans today's tasks.
+SELECT pg_temp.ok(array_agg(title) = '{A3}' AND bool_and(planned_for = '2027-01-12' AND problem_slot = 'new'
+                                                         AND url = 'https://leetcode.com/problems/a3'),
+                  'unanswered_problem_tasks lists the done, unanswered A3 from an earlier day')
+  FROM public.unanswered_problem_tasks();
+SELECT pg_temp.login('bbbbbbbb-0000-0000-0000-0000000000d2');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.unanswered_problem_tasks()), 'B does not see A''s tasks');
+SELECT pg_temp.login('aaaaaaaa-0000-0000-0000-0000000000d1');
 -- The late answer counts from the day of the completion, not of the answer.
 SELECT pg_temp.ok(pg_temp.answer('aaaaaaaa-0000-0000-0000-0000000000d1', 'A3', 'needed_help') ->> 'next_review_on' = '2027-01-13',
                   'next review counted from the completion on the 12th');
+SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM public.unanswered_problem_tasks()), 'answered: no longer listed');
 SELECT pg_temp.ok(pg_temp.plan('2027-01-13') ->> 'created' = '0', 'the revision slot is already taken today');
 
 -- ---- three missed days, then a rest day ------------------------------------
@@ -402,11 +412,16 @@ SELECT pg_temp.at('2027-01-20');
 SET LOCAL ROLE anon;
 SELECT pg_temp.expect_error($$SELECT public.plan_today('2027-01-20')$$, '42501');
 SELECT pg_temp.expect_error($$SELECT count(*) FROM public.dsa_problems$$, '42501');
+SELECT pg_temp.expect_error($$SELECT count(*) FROM public.unanswered_problem_tasks()$$, '42501');
 RESET ROLE;
 
+-- R2's revision task, done on the 20th and not answered.
+SELECT pg_temp.done('aaaaaaaa-0000-0000-0000-0000000000d1', 'R2', '2027-01-20');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.login('aaaaaaaa-0000-0000-0000-0000000000d1');
 SELECT pg_temp.ok((public.plan_today('2027-01-20') ->> 'status') = 'planned', 'authenticated may call plan_today');
+SELECT pg_temp.ok(array_agg(title) = '{R2}', 'the student sees their own unanswered task (under RLS)')
+  FROM public.unanswered_problem_tasks();
 SELECT pg_temp.ok(count(*) = 13 AND bool_and(user_id = 'aaaaaaaa-0000-0000-0000-0000000000d1'), 'A sees only own problems')
   FROM public.dsa_problems;
 SELECT pg_temp.ok(count(*) > 0 AND bool_and(user_id = 'aaaaaaaa-0000-0000-0000-0000000000d1'), 'A sees only own answers')

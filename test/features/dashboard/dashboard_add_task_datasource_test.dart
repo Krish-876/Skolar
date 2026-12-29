@@ -140,8 +140,9 @@ void main() {
         clientId: _clientId,
       );
       expect(plan.plan.map((t) => t.id), [_clientId]);
-      final planReq = s.requests.last;
-      expect(planReq.url.path, endsWith('/rest/v1/tasks'));
+      final planReq = s.requests.lastWhere(
+        (r) => r.url.path.endsWith('/rest/v1/tasks'),
+      );
       expect(planReq.url.queryParameters['planned_for'], 'eq.${_today()}');
     });
 

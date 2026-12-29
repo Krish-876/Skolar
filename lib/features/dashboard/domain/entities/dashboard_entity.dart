@@ -255,11 +255,29 @@ class DashboardTask {
 /// Mirrors the future `POST /reasoning/{user_id}/run` response shape:
 /// `{plan, stale, note}`.
 class DashboardPlan {
+  /// Today's tasks only (the streak and the progress ring count them).
   final List<DashboardTask> tasks;
   final bool stale;
   final String? note;
 
-  const DashboardPlan({required this.tasks, this.stale = false, this.note});
+  /// Done DSA problem tasks from earlier days still waiting for "Solved
+  /// alone" / "Needed help". Their problem is not planned again until
+  /// answered, so they are asked about whatever day they were done.
+  final List<DashboardTask> unansweredProblems;
+
+  const DashboardPlan({
+    required this.tasks,
+    this.stale = false,
+    this.note,
+    this.unansweredProblems = const [],
+  });
+
+  /// Every problem task to ask about: today's done ones not answered yet,
+  /// then earlier ones.
+  List<DashboardTask> get problemsToAnswer => [
+    ...tasks.where((t) => t.needsProblemAnswer),
+    ...unansweredProblems,
+  ];
 
   List<DashboardTask> get remainingTasks =>
       tasks.where((t) => !t.completed).toList(growable: false);

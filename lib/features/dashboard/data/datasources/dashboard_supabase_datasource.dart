@@ -298,7 +298,15 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
         .map((r) => _taskFromRow(r as Map<String, dynamic>))
         .toList();
     final carried = await _carriedTasks(_dateStr(today));
-    return DashboardPlanDto(plan: [...todays, ...carried]);
+    final plan = [...todays, ...carried];
+    final planIds = {for (final t in plan) t.id};
+    return DashboardPlanDto(
+      plan: plan,
+      unansweredProblems: [
+        for (final t in await _unansweredProblems())
+          if (!planIds.contains(t.id)) t,
+      ],
+    );
   }
 
   /// Tasks planned for another day that this device holds work for (saved
@@ -332,6 +340,30 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
       }
       if (closed.isNotEmpty) await _forgetSavedBlocks?.call(closed);
       return carried;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// `unanswered_problem_tasks`: done problem tasks from any day whose answer
+  /// was never given. Best effort: on failure today's plan still loads, and
+  /// they are asked about on a later load.
+  Future<List<DashboardTaskDto>> _unansweredProblems() async {
+    try {
+      final dynamic rows = await _client.rpc('unanswered_problem_tasks');
+      if (rows is! List) return const [];
+      return [
+        for (final r in rows.whereType<Map<String, dynamic>>())
+          DashboardTaskDto(
+            id: r['id'] as String,
+            title: r['title'] as String,
+            subject: r['topic'] as String,
+            timerMinutes: ((r['timer_seconds'] as num) / 60).ceil(),
+            completed: true,
+            problemSlot: r['problem_slot'] as String?,
+            problemUrl: r['url'] as String?,
+          ),
+      ];
     } catch (_) {
       return const [];
     }

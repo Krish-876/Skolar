@@ -58,6 +58,9 @@
 -- is a study day) or a holiday without prep (student_holidays.keep_prep false;
 -- "keep prepping" holidays plan as usual, DSA being placement prep).
 --
+-- unanswered_problem_tasks(): done problem tasks from any day still waiting
+-- for their answer, so the app can ask again however long ago they were done.
+--
 -- A removed problem task (status -> 'dropped', e.g. through remove_task) marks
 -- its problem skipped and cancels a scheduled topic check it belongs to
 -- (trigger tasks_dsa_task_dropped).
@@ -721,3 +724,28 @@ CREATE TRIGGER tasks_dsa_task_dropped
     FOR EACH ROW
     WHEN (NEW.status = 'dropped' AND OLD.status <> 'dropped' AND NEW.problem_id IS NOT NULL)
     EXECUTE FUNCTION public.dsa_task_dropped();
+
+-- ---------------------------------------------------------------------------
+-- 9. Problem tasks still waiting for their answer
+-- ---------------------------------------------------------------------------
+-- Done problem tasks of the signed-in student, from any day, whose problem is
+-- still 'scheduled' because "Solved alone" / "Needed help" was never given.
+-- Such a problem is never planned again until it is answered, so the
+-- dashboard asks about every one of them, not only today's. Oldest
+-- completion first. SECURITY INVOKER: RLS limits it to the caller's rows.
+CREATE FUNCTION public.unanswered_problem_tasks()
+RETURNS TABLE (id uuid, title text, topic text, timer_seconds integer,
+               planned_for date, problem_slot text, url text)
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+    SELECT t.id, t.title, t.topic, t.timer_seconds, t.planned_for, t.problem_slot, p.url
+      FROM public.tasks t
+      JOIN public.dsa_problems p ON p.id = t.problem_id
+     WHERE t.user_id = (select auth.uid()) AND t.status = 'done' AND p.status = 'scheduled'
+       AND NOT EXISTS (SELECT 1 FROM public.dsa_problem_answers a WHERE a.task_id = t.id)
+     ORDER BY t.completed_at, t.id
+$$;
+
+REVOKE ALL ON FUNCTION public.unanswered_problem_tasks() FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.unanswered_problem_tasks() TO authenticated;

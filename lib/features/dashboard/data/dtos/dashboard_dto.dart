@@ -215,7 +215,15 @@ class DashboardPlanDto {
   final bool stale;
   final String? note;
 
-  const DashboardPlanDto({required this.plan, this.stale = false, this.note});
+  /// See [DashboardPlan.unansweredProblems].
+  final List<DashboardTaskDto> unansweredProblems;
+
+  const DashboardPlanDto({
+    required this.plan,
+    this.stale = false,
+    this.note,
+    this.unansweredProblems = const [],
+  });
 
   factory DashboardPlanDto.fromJson(Map<String, dynamic> json) =>
       DashboardPlanDto(
@@ -236,6 +244,7 @@ class DashboardPlanDto {
     tasks: plan.map((e) => e.toEntity()).toList(),
     stale: stale,
     note: note,
+    unansweredProblems: unansweredProblems.map((e) => e.toEntity()).toList(),
   );
 }
 
