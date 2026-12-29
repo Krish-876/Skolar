@@ -100,6 +100,9 @@ class _Server {
   bool offline = false;
   String? rpcErrorCode;
   String rpcErrorMessage = 'x';
+
+  /// RPC bodies and names, apart from the DSA calls that loading the plan
+  /// makes (plan_today, unanswered_problem_tasks), which answer empty.
   final rpcBodies = <Map<String, dynamic>>[];
   final rpcNames = <String>[];
 
@@ -120,8 +123,16 @@ class _Server {
     if (isRpc && offline) throw http.ClientException('offline');
     http.Response resp;
     if (isRpc) {
-      rpcBodies.add(jsonDecode(r.body) as Map<String, dynamic>);
       final name = r.url.pathSegments.last;
+      if (name == 'plan_today' || name == 'unanswered_problem_tasks') {
+        return http.Response(
+          name == 'plan_today' ? '{}' : '[]',
+          200,
+          request: r,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      rpcBodies.add(jsonDecode(r.body) as Map<String, dynamic>);
       rpcNames.add(name);
       duringRpc?.call();
       final fails =

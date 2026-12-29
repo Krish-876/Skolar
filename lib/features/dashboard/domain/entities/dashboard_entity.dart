@@ -199,6 +199,16 @@ class DashboardTask {
   /// because this device has saved blocks for it.
   final bool carriedOver;
 
+  /// For a task from the student's DSA problem list (`tasks.problem_slot`):
+  /// 'new' or 'revision'; null for every other task.
+  final String? problemSlot;
+
+  /// The problem's page, when the problem is still in the list.
+  final String? problemUrl;
+
+  /// Whether "Solved alone" / "Needed help" reached the server for this task.
+  final bool problemAnswered;
+
   const DashboardTask({
     required this.id,
     required this.title,
@@ -209,6 +219,9 @@ class DashboardTask {
     this.studyTopicId,
     this.studyTopicName,
     this.carriedOver = false,
+    this.problemSlot,
+    this.problemUrl,
+    this.problemAnswered = false,
   });
 
   /// What "two blocks in a row on one topic" compares: the study topic, or
@@ -216,6 +229,12 @@ class DashboardTask {
   String get topicKey => studyTopicId != null
       ? 'study:$studyTopicId'
       : 'topic:${subject.trim().toLowerCase()}';
+
+  /// A task from the student's DSA problem list.
+  bool get isProblemTask => problemSlot != null;
+
+  /// Done, but "Solved alone" / "Needed help" has not reached the server.
+  bool get needsProblemAnswer => isProblemTask && completed && !problemAnswered;
 
   DashboardTask copyWith({bool? completed}) => DashboardTask(
     id: id,
@@ -227,6 +246,9 @@ class DashboardTask {
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
     carriedOver: carriedOver,
+    problemSlot: problemSlot,
+    problemUrl: problemUrl,
+    problemAnswered: problemAnswered,
   );
 }
 

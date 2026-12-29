@@ -153,6 +153,9 @@ class DashboardTaskDto {
   final bool fromNova;
   final String? studyTopicId;
   final String? studyTopicName;
+  final String? problemSlot;
+  final String? problemUrl;
+  final bool problemAnswered;
 
   /// From an earlier day, listed because this device has saved blocks for it.
   final bool carriedOver;
@@ -167,6 +170,9 @@ class DashboardTaskDto {
     this.studyTopicId,
     this.studyTopicName,
     this.carriedOver = false,
+    this.problemSlot,
+    this.problemUrl,
+    this.problemAnswered = false,
   });
 
   factory DashboardTaskDto.fromJson(Map<String, dynamic> json) =>
@@ -196,6 +202,9 @@ class DashboardTaskDto {
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
     carriedOver: carriedOver,
+    problemSlot: problemSlot,
+    problemUrl: problemUrl,
+    problemAnswered: problemAnswered,
   );
 }
 

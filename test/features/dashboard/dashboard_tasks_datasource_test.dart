@@ -107,8 +107,13 @@ void main() {
         ];
       final plan = await _ds(s).getPlan();
 
-      final q = s.requests.single.url.queryParameters;
-      expect(s.requests.single.url.path, endsWith('/rest/v1/tasks'));
+      // plan_today first (today's DSA problems), then today's tasks.
+      expect(s.requests, hasLength(2));
+      expect(s.requests.first.url.path, endsWith('/rpc/plan_today'));
+      expect(s.lastRpcBody('plan_today'), {'p_local_date': _today()});
+      final read = s.requests.last;
+      final q = read.url.queryParameters;
+      expect(read.url.path, endsWith('/rest/v1/tasks'));
       expect(q['planned_for'], 'eq.${_today()}');
       expect(q['status'], 'neq.dropped');
 
@@ -117,6 +122,66 @@ void main() {
       expect(plan.plan[0].completed, isFalse);
       expect(plan.plan[1].completed, isTrue);
       expect(plan.plan[0].subject, 'Algorithms');
+      expect(plan.plan[0].problemSlot, isNull);
+    });
+
+    test('a failing plan_today still loads the plan', () async {
+      final s = _Server()
+        ..rpcErrorCode = 'XX000'
+        ..planRows = [
+          {
+            'id': 't1',
+            'title': 'Notes',
+            'topic': 'OS',
+            'timer_seconds': 1500,
+            'status': 'pending',
+          },
+        ];
+      final plan = await _ds(s).getPlan();
+      expect(s.rpcRequests('plan_today'), hasLength(1));
+      expect(plan.plan.map((t) => t.id), ['t1']);
+    });
+
+    test('maps the problem link, slot and answer', () async {
+      final s = _Server()
+        ..planRows = [
+          {
+            'id': 'p1',
+            'title': 'Two Sum',
+            'topic': 'Arrays',
+            'timer_seconds': 2700,
+            'status': 'done',
+            'problem_slot': 'new',
+            'dsa_problems': {'url': 'https://leetcode.com/problems/two-sum'},
+            'dsa_problem_answers': null,
+          },
+          {
+            'id': 'p2',
+            'title': 'Kadane',
+            'topic': 'Arrays',
+            'timer_seconds': 1200,
+            'status': 'done',
+            'problem_slot': 'revision',
+            'dsa_problems': null,
+            'dsa_problem_answers': [
+              {'outcome': 'needed_help'},
+            ],
+          },
+        ];
+      final plan = await _ds(s).getPlan();
+      final select = s.requests.last.url.queryParameters['select']!;
+      expect(select, contains('dsa_problems!tasks_problem_id_fkey(url)'));
+      expect(
+        select,
+        contains('dsa_problem_answers!dsa_problem_answers_task_id_fkey'),
+      );
+      final tasks = plan.plan.map((t) => t.toEntity()).toList();
+      expect(tasks[0].isProblemTask, isTrue);
+      expect(tasks[0].problemUrl, 'https://leetcode.com/problems/two-sum');
+      expect(tasks[0].needsProblemAnswer, isTrue);
+      expect(tasks[1].problemSlot, 'revision');
+      expect(tasks[1].problemUrl, isNull);
+      expect(tasks[1].needsProblemAnswer, isFalse);
     });
   });
 

@@ -4,6 +4,7 @@ import 'package:Skolar/core/services/activity_log_service.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/finished_topic_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/problem_answer_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/streak_celebration_provider.dart';
 import 'package:Skolar/features/focus_session/services/focus_haptic_service.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
@@ -860,6 +861,7 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     final messenger = ScaffoldMessenger.of(context);
     final plan = ref.read(dashboardPlanProvider.notifier);
     final topicQuestion = ref.read(finishedTopicQuestionProvider.notifier);
+    final problemQuestion = ref.read(problemQuestionProvider.notifier);
     final celebration = ref.read(streakCelebrationProvider);
     final router = GoRouter.of(context);
     final store = ref.read(taskTimerStoreProvider);
@@ -952,6 +954,11 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     // has closed, so the question never holds up the completion or sits on
     // top of either.
     unawaited(topicQuestion.offerFor(finishedTask));
+    // A DSA problem task asks how it went; the answer waits on the phone if
+    // the completion has not synced yet.
+    if (finishedTask != null && finishedTask.isProblemTask) {
+      problemQuestion.state = finishedTask;
+    }
   }
 
   /// Inserts one activity_log row for this completed session, then
