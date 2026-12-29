@@ -17,6 +17,10 @@ against a disposable project only. Not run in CI:
     cd backend
     pytest tests/test_complete_task_guards.py
 
+Task timers in blocks (20270105090000_timer_blocks.sql) add p_segments; the
+block tests at the end send it through PostgREST as a client does. The full
+set of segment rules is in scripts/test_timer_blocks.sql.
+
 These tests use the real clock, so they pick start times far enough apart
 (hours) that one test's session can never overlap another's, and they cannot
 pin an exact boundary such as "started exactly 5 minutes ahead". The boundary
@@ -142,6 +146,38 @@ def _complete(
             "p_duration_seconds": duration,
             "p_completed_on": date.today().isoformat(),
             "p_started_at": _at(started),
+        },
+    ).execute()
+
+
+def _segments(*blocks: tuple[float, int]) -> list[dict]:
+    """[(start seconds from now, length), ...] as p_segments."""
+    return [{"started_at": _at(start), "seconds": seconds} for start, seconds in blocks]
+
+
+def _complete_blocks(
+    client: Client,
+    task_id: str,
+    blocks: list[tuple[float, int]],
+    *,
+    client_id: str | None = None,
+    logged: list[str] | None = None,
+):
+    """Call complete_task the way the block timer does: every block in
+    p_segments, p_started_at the first block's start."""
+    client_id = client_id or str(uuid.uuid4())
+    if logged is not None:
+        logged.append(client_id)
+    first = min(start for start, _ in blocks)
+    return client.rpc(
+        "complete_task",
+        {
+            "p_task_id": task_id,
+            "p_client_id": client_id,
+            "p_duration_seconds": sum(seconds for _, seconds in blocks),
+            "p_completed_on": date.today().isoformat(),
+            "p_started_at": _at(first),
+            "p_segments": _segments(*blocks),
         },
     ).execute()
 
@@ -292,3 +328,66 @@ def test_old_four_argument_signature_is_gone(authenticated_clients, seeded):
 
     with pytest.raises(APIError):
         call()
+
+
+def test_blocks_around_another_session_are_accepted(authenticated_clients, service_client: Client, seeded):
+    """Task B done between the two blocks of task A: A's span covers B, but no
+    block overlaps it."""
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_a = seeded(user_a_id)
+    task_b = seeded(user_a_id)
+
+    _complete(client_a, task_b, started=-19 * HOUR, logged=seeded.logged)
+
+    client_id = str(uuid.uuid4())
+    ok = _complete_blocks(
+        client_a, task_a, [(-20 * HOUR, 900), (-17 * HOUR, 600)], client_id=client_id, logged=seeded.logged
+    )
+    assert ok.data == {"success": True, "status": "done"}
+
+    log = (
+        service_client.table("activity_log").select("segments, duration_seconds").eq("id", client_id).execute().data[0]
+    )
+    assert [b["seconds"] for b in log["segments"]] == [900, 600]
+    assert log["duration_seconds"] == TIMER
+
+
+def test_a_block_overlapping_another_session_is_rejected(authenticated_clients, seeded):
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    first = seeded(user_a_id)
+    second = seeded(user_a_id)
+
+    _complete(client_a, first, started=-21 * HOUR, logged=seeded.logged)
+    code = _reject_code(
+        lambda: _complete_blocks(client_a, second, [(-21 * HOUR + 600, 900), (-18 * HOUR, 600)], logged=seeded.logged)
+    )
+    assert code == "TK005"
+
+
+def test_a_missed_task_completes_from_blocks(authenticated_clients, seeded):
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_id = seeded(user_a_id, status="missed")
+
+    assert _reject_code(lambda: _complete(client_a, task_id, started=-23 * HOUR, logged=seeded.logged)) == "TK002"
+    ok = _complete_blocks(client_a, task_id, [(-23 * HOUR, 900), (-22 * HOUR, 600)], logged=seeded.logged)
+    assert ok.data["status"] == "done"
+
+
+def test_blocks_that_do_not_add_up_are_rejected(authenticated_clients, seeded):
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_id = seeded(user_a_id)
+
+    def call():
+        return client_a.rpc(
+            "complete_task",
+            {
+                "p_task_id": task_id,
+                "p_client_id": str(uuid.uuid4()),
+                "p_duration_seconds": TIMER,
+                "p_completed_on": date.today().isoformat(),
+                "p_started_at": _at(-25 * HOUR),
+                "p_segments": _segments((-25 * HOUR, 900), (-24 * HOUR, 500)),
+            },
+        ).execute()
+
+    assert _reject_code(call) == "TK005"
