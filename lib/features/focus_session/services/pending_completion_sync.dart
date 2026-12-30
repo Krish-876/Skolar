@@ -27,15 +27,32 @@ class SyncReport {
   final List<PendingCompletion> synced;
   final List<({PendingCompletion completion, String message})> rejected;
   final List<PendingCompletion> remaining;
+
+  /// Timer blocks the server refused in the same sync (see
+  /// [PendingBlockSync]); a completion that held one was withdrawn.
+  final List<({PendingBlock block, String message})> refusedBlocks;
+
   const SyncReport({
     this.synced = const [],
     this.rejected = const [],
     this.remaining = const [],
+    this.refusedBlocks = const [],
   });
+
+  SyncReport withRefusedBlocks(
+    List<({PendingBlock block, String message})> blocks,
+  ) => SyncReport(
+    synced: synced,
+    rejected: rejected,
+    remaining: remaining,
+    refusedBlocks: blocks,
+  );
 }
 
 /// Sends locally saved finished timers to the server, oldest first, always
-/// with the client id they were created with. A record leaves the queue only
+/// with the client id they were created with. A completion waits while any
+/// block of its task is still waiting to be reported (the task is completed
+/// only after its blocks are accepted). A record leaves the queue only
 /// when the server has it or has refused it for good. The task's saved
 /// blocks are forgotten only once the server has the completion; after a
 /// final refusal they are kept, marked as refused.
@@ -70,7 +87,18 @@ class PendingCompletionSync {
     final synced = <PendingCompletion>[];
     final rejected = <({PendingCompletion completion, String message})>[];
     final remaining = <PendingCompletion>[];
+    final List<PendingBlock> blocks;
+    try {
+      blocks = await _store.loadBlocks();
+    } catch (_) {
+      // Cannot tell whether blocks are waiting: send nothing this pass.
+      return SyncReport(remaining: await _store.loadPending());
+    }
     for (final c in await _store.loadPending()) {
+      if (blocks.any((b) => b.taskId == c.taskId && b.refused == null)) {
+        remaining.add(c);
+        continue;
+      }
       final SendResult result;
       try {
         result = await _send(c);

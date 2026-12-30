@@ -16,7 +16,8 @@ class TaskTimerStorageException implements Exception {
 
 /// Local persistence for task timers: the block that is running (so a
 /// restart can tell it was interrupted), the saved blocks of unfinished
-/// tasks, finished tasks waiting to sync, and the run of blocks on one topic.
+/// tasks, blocks waiting to be reported one by one, finished tasks waiting
+/// to sync, and the run of blocks on one topic.
 ///
 /// Writes of completions and saved blocks throw [TaskTimerStorageException]
 /// when the platform reports that nothing was written.
@@ -27,6 +28,7 @@ class TaskTimerStore {
   static const _pendingKey = 'task_timer.pending';
   static const _progressKey = 'task_timer.progress';
   static const _topicRunKey = 'task_timer.topic_run';
+  static const _blocksKey = 'task_timer.blocks';
 
   Future<ActiveTaskTimer?> loadActive() async {
     final prefs = await SharedPreferences.getInstance();
@@ -82,12 +84,135 @@ class TaskTimerStore {
   Future<TaskProgress?> loadProgress(String taskId) async =>
       (await loadAllProgress())[taskId];
 
+  /// Saves [progress]. What the server said about a block (logged or
+  /// refused, recorded by the block sync while a timer screen was open) is
+  /// kept, so a timer holding an older copy cannot undo it.
   Future<void> saveProgress(TaskProgress progress) async {
     final prefs = await SharedPreferences.getInstance();
-    final all = _decodeProgress(prefs.getString(_progressKey))
-      ..[progress.taskId] = progress;
+    final all = _decodeProgress(prefs.getString(_progressKey));
+    all[progress.taskId] = _keepStates(progress, all[progress.taskId]);
     await _write(prefs, _progressKey, _encodeProgress(all));
   }
+
+  static TaskProgress _keepStates(TaskProgress next, TaskProgress? stored) {
+    if (stored == null || stored.clientId != next.clientId) return next;
+    final known = {
+      for (final s in stored.segments)
+        if (s.id != null) s.id!: s,
+    };
+    return TaskProgress(
+      taskId: next.taskId,
+      clientId: next.clientId,
+      rejectedMessage: next.rejectedMessage ?? stored.rejectedMessage,
+      segments: [
+        for (final s in next.segments)
+          switch (known[s.id]) {
+            final old? => s.withState(
+              logged: s.logged || old.logged,
+              refused: s.refused ?? old.refused,
+            ),
+            null => s,
+          },
+      ],
+    );
+  }
+
+  /// Records the server's answer for block [blockId] of [taskId] in its saved
+  /// blocks, if they are still on the device.
+  Future<void> markBlock(
+    String taskId,
+    String blockId, {
+    bool logged = false,
+    String? refused,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final all = _decodeProgress(prefs.getString(_progressKey));
+    final progress = all[taskId];
+    if (progress == null || !progress.segments.any((s) => s.id == blockId)) {
+      return;
+    }
+    all[taskId] = TaskProgress(
+      taskId: progress.taskId,
+      clientId: progress.clientId,
+      rejectedMessage: progress.rejectedMessage,
+      segments: [
+        for (final s in progress.segments)
+          s.id == blockId ? s.withState(logged: logged, refused: refused) : s,
+      ],
+    );
+    await _write(prefs, _progressKey, _encodeProgress(all));
+  }
+
+  /// Blocks waiting to be reported, and refused ones (kept), oldest first.
+  /// Throws [TaskTimerStorageException] when the record cannot be read.
+  Future<List<PendingBlock>> loadBlocks() async {
+    final prefs = await SharedPreferences.getInstance();
+    return _decodeBlocks(prefs.getString(_blocksKey));
+  }
+
+  /// Adds [block], unless one with the same id is already there (its state
+  /// is kept).
+  Future<void> addBlock(PendingBlock block) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = _decodeBlocks(prefs.getString(_blocksKey));
+    if (list.any((b) => b.blockId == block.blockId)) return;
+    list.add(block);
+    await _write(prefs, _blocksKey, _encodeBlocks(list));
+  }
+
+  /// The server has block [blockId]: it leaves the outbox.
+  Future<void> removeBlock(String blockId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = _decodeBlocks(prefs.getString(_blocksKey))
+      ..removeWhere((b) => b.blockId == blockId);
+    await _write(prefs, _blocksKey, _encodeBlocks(list));
+  }
+
+  /// The server refused block [blockId] for good: it stays, marked, and is
+  /// never sent again.
+  Future<void> refuseBlock(String blockId, String message) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = [
+      for (final b in _decodeBlocks(prefs.getString(_blocksKey)))
+        b.blockId == blockId ? b.withRefusal(message) : b,
+    ];
+    await _write(prefs, _blocksKey, _encodeBlocks(list));
+  }
+
+  /// Forgets the refused blocks of [taskIds] (done or dropped tasks). Blocks
+  /// still waiting to be reported stay: they count whatever the task became.
+  Future<void> forgetRefusedBlocks(Iterable<String> taskIds) async {
+    final ids = taskIds.toSet();
+    if (ids.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    final list = _decodeBlocks(prefs.getString(_blocksKey));
+    final kept = list
+        .where((b) => b.refused == null || !ids.contains(b.taskId))
+        .toList();
+    if (kept.length == list.length) return;
+    await _write(prefs, _blocksKey, _encodeBlocks(kept));
+  }
+
+  static List<PendingBlock> _decodeBlocks(String? raw) {
+    if (raw == null) return [];
+    final List<dynamic> list;
+    try {
+      list = jsonDecode(raw) as List<dynamic>;
+    } catch (_) {
+      // Treating it as empty would let the next write drop every block.
+      throw const TaskTimerStorageException('block outbox is unreadable');
+    }
+    final out = <PendingBlock>[];
+    for (final e in list) {
+      try {
+        out.add(PendingBlock.fromJson(e as Map<String, dynamic>));
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  static String _encodeBlocks(List<PendingBlock> list) =>
+      jsonEncode(list.map((b) => b.toJson()).toList());
 
   /// Forgets the saved blocks of [taskIds]: only for tasks that are done
   /// or dropped, or that the student chose to start over.

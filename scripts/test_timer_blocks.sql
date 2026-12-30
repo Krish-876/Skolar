@@ -1,7 +1,7 @@
 -- ============================================================
--- Task timers in blocks (20270105090000_timer_blocks.sql): complete_task with
--- p_segments, the 5-argument call old clients still make, and the overlap
--- check against the actual blocks of other sessions.
+-- Task timers in blocks (20270105090000_timer_blocks.sql): log_task_block,
+-- complete_task with p_segments, the 5-argument call old clients still make,
+-- the overlap check, and get_activity_daily counting each block on its day.
 --
 -- HOW TO RUN (against a local/dev DB with the migrations applied, never prod):
 --   psql "$env:SUPABASE_DB_URL" -f scripts/test_timer_blocks.sql
@@ -43,6 +43,19 @@ LANGUAGE sql AS $$
     SELECT jsonb_build_object('started_at', now() - p_ago, 'seconds', p_seconds)
 $$;
 
+-- The UTC date such a block ends on (a device in UTC would use it as its day).
+CREATE FUNCTION pg_temp.end_day(p_ago interval, p_seconds integer) RETURNS date
+LANGUAGE sql AS $$
+    SELECT ((now() - p_ago + make_interval(secs => p_seconds)) AT TIME ZONE 'UTC')::date
+$$;
+
+-- log_task_block for a block that started p_ago before now(), on its UTC day.
+CREATE FUNCTION pg_temp.log(p_id uuid, p_task uuid, p_ago interval, p_seconds integer) RETURNS text
+LANGUAGE sql AS $$
+    SELECT public.log_task_block(p_id, p_task, now() - p_ago, p_seconds,
+                                 pg_temp.end_day(p_ago, p_seconds)) ->> 'status'
+$$;
+
 -- ---- the function itself ------------------------------------------------
 SELECT pg_temp.ok(
     (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -60,6 +73,14 @@ SELECT pg_temp.ok(
 SELECT pg_temp.ok(
     has_function_privilege('authenticated', 'public.complete_task(uuid, uuid, integer, date, timestamptz, jsonb)', 'EXECUTE'),
     'authenticated can call complete_task');
+SELECT pg_temp.ok(
+    has_function_privilege('authenticated', 'public.log_task_block(uuid, uuid, timestamptz, integer, date)', 'EXECUTE')
+    AND NOT has_function_privilege('anon', 'public.log_task_block(uuid, uuid, timestamptz, integer, date)', 'EXECUTE'),
+    'authenticated can call log_task_block; anon cannot');
+SELECT pg_temp.ok(
+    NOT has_function_privilege('authenticated', 'public.activity_overlaps(uuid, jsonb)', 'EXECUTE')
+    AND NOT has_function_privilege('authenticated', 'public.activity_day_ok(date, timestamptz)', 'EXECUTE'),
+    'the helpers are internal');
 SELECT pg_temp.ok(
     NOT has_function_privilege('anon', 'public.complete_task(uuid, uuid, integer, date, timestamptz, jsonb)', 'EXECUTE'),
     'anon cannot call complete_task');
@@ -122,9 +143,9 @@ SELECT pg_temp.ok(
                          1500, current_date, now() - interval '100 hours') ->> 'status' = 'done',
     'a 5-argument named-style call still completes a task');
 SELECT pg_temp.ok(
-    (SELECT segments IS NULL AND started_at = now() - interval '100 hours'
+    (SELECT kind = 'session' AND started_at = now() - interval '100 hours' AND duration_seconds = 1500
      FROM public.activity_log WHERE id = 'c1000000-0000-0000-0000-000000000011'),
-    'a 5-argument completion stores no segments');
+    'a 5-argument completion writes one session row, as before');
 -- Old rules unchanged for the old call.
 SELECT pg_temp.expect_error(
     $q$SELECT public.complete_task('a1000000-0000-0000-0000-000000000009', gen_random_uuid(), 1500, current_date, now() - interval '8 days')$q$,
@@ -148,24 +169,34 @@ SELECT pg_temp.ok(
                          2700, current_date, now() - interval '50 hours',
                          jsonb_build_array(pg_temp.seg('1 hour', 1200), pg_temp.seg('50 hours', 1500))) ->> 'status' = 'done',
     'task A with blocks around task B completes');
+-- Its blocks were never reported (a completion queued by an older app): they
+-- are stored as block rows, each on its own day, stepped back from
+-- completed_on by the UTC days between its end and the last block's end.
 SELECT pg_temp.ok(
-    (SELECT segments = jsonb_build_array(
-                jsonb_build_object('started_at', now() - interval '50 hours', 'seconds', 1500),
-                jsonb_build_object('started_at', now() - interval '1 hour', 'seconds', 1200))
-            AND started_at = now() - interval '50 hours'
-            AND duration_seconds = 2700
-     FROM public.activity_log WHERE id = 'c1000000-0000-0000-0000-00000000000a'),
-    'task A stores its blocks sorted, started_at = first block, full duration');
+    (SELECT array_agg(ARRAY[extract(epoch FROM now() - started_at)::int, duration_seconds,
+                            completed_on - current_date] ORDER BY started_at)
+     FROM public.activity_log WHERE task_id = 'a1000000-0000-0000-0000-00000000000a' AND kind = 'block')
+    = ARRAY[ARRAY[50 * 3600, 1500, pg_temp.end_day('50 hours', 1500) - pg_temp.end_day('1 hour', 1200)],
+            ARRAY[3600, 1200, 0]],
+    'task A: one block row per block, each on its day, full time');
+SELECT pg_temp.ok(
+    NOT EXISTS (SELECT 1 FROM public.activity_log
+                WHERE task_id = 'a1000000-0000-0000-0000-00000000000a' AND kind = 'session'),
+    'task A has no extra completion row');
 SELECT pg_temp.ok(
     (SELECT status = 'done' FROM public.tasks WHERE id = 'a1000000-0000-0000-0000-00000000000a'),
     'task A is done');
 
--- Retry with the same client id: already completed, nothing new.
+-- Retry with the same client id: already completed, nothing new (checked
+-- below: still two rows).
 SELECT pg_temp.ok(
     public.complete_task('a1000000-0000-0000-0000-00000000000a', 'c1000000-0000-0000-0000-00000000000a',
                          2700, current_date, now() - interval '50 hours',
                          jsonb_build_array(pg_temp.seg('50 hours', 1500), pg_temp.seg('1 hour', 1200))) ->> 'status' = 'already_completed',
     'a queued retry of a block completion is idempotent');
+SELECT pg_temp.ok(
+    (SELECT count(*) = 2 FROM public.activity_log WHERE task_id = 'a1000000-0000-0000-0000-00000000000a'),
+    'the retry wrote nothing');
 
 -- ---- real overlaps are still refused ------------------------------------
 -- C: a block 20 minutes into A's first block.
@@ -312,6 +343,165 @@ SELECT set_config('request.jwt.claims', '', true), set_config('request.jwt.claim
 SELECT pg_temp.expect_error(
     $q$SELECT public.complete_task('a1000000-0000-0000-0000-000000000012', gen_random_uuid(), 1500, current_date,
         now() - interval '6 hours', jsonb_build_array(pg_temp.seg('6 hours', 1500)))$q$, '28000');
+SELECT pg_temp.expect_error(
+    $q$SELECT pg_temp.log(gen_random_uuid(), 'a1000000-0000-0000-0000-000000000012', '6 hours', 600)$q$, '28000');
+
+RESET ROLE;
+
+-- ==== log_task_block: each block on its own day (student C) ===============
+INSERT INTO auth.users (id, instance_id, aud, role, email) VALUES
+    ('cccccccc-0000-0000-0000-0000000000b3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'blocks-c@example.test');
+INSERT INTO public.users (id, email) VALUES
+    ('cccccccc-0000-0000-0000-0000000000b3', 'blocks-c@example.test');
+-- C's own focus threshold is 30 minutes: higher than a block.
+INSERT INTO public.nova_config (user_id, key, value)
+VALUES ('cccccccc-0000-0000-0000-0000000000b3', 'focus_min_duration_seconds', '1800'::jsonb);
+
+-- C's tasks (blocks start this long before now()):
+--   ...c1 4500 s  blocks 54 h, 53 h (1500 each), 1 h (1500): 75 min, "Mon/Wed"
+--   ...c2 1500 s  never finished: one 900 s block 30 h ago
+--   ...c3 1500 s  dropped after a block 20 h ago (600 s); block sent late
+--   ...c4  600 s  the 2x cap: blocks 10 h, 9 h, 8 h (900 each)
+--   ...c5 1200 s  blocks logged, completion without block ids (old app)
+--   ...c6 1500 s  refused blocks
+INSERT INTO public.tasks (id, user_id, week_start, planned_for, topic, title, timer_seconds, priority, reason, status, origin) VALUES
+    ('c1000000-0000-0000-0000-0000000000c1', 'cccccccc-0000-0000-0000-0000000000b3', current_date - 7, current_date - 2, 'Maths', 'mon wed', 4500, 1, 'r', 'pending', 'student'),
+    ('c1000000-0000-0000-0000-0000000000c2', 'cccccccc-0000-0000-0000-0000000000b3', current_date - 7, current_date - 1, 'Maths', 'never finished', 1500, 1, 'r', 'pending', 'student'),
+    ('c1000000-0000-0000-0000-0000000000c3', 'cccccccc-0000-0000-0000-0000000000b3', current_date - 7, current_date, 'Maths', 'dropped', 1500, 1, 'r', 'dropped', 'nova'),
+    ('c1000000-0000-0000-0000-0000000000c4', 'cccccccc-0000-0000-0000-0000000000b3', current_date - 7, current_date, 'Maths', 'cap', 600, 1, 'r', 'pending', 'student'),
+    ('c1000000-0000-0000-0000-0000000000c5', 'cccccccc-0000-0000-0000-0000000000b3', current_date - 7, current_date, 'Maths', 'no ids', 1200, 1, 'r', 'pending', 'student'),
+    ('c1000000-0000-0000-0000-0000000000c6', 'cccccccc-0000-0000-0000-0000000000b3', current_date - 7, current_date, 'Maths', 'refused', 1500, 1, 'r', 'pending', 'student');
+
+-- Stand-in for the default grants (see above).
+GRANT SELECT ON public.nova_config TO authenticated;
+GRANT INSERT ON public.activity_log TO authenticated;
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"cccccccc-0000-0000-0000-0000000000b3","role":"authenticated"}', true),
+       set_config('request.jwt.claim.sub', 'cccccccc-0000-0000-0000-0000000000b3', true);
+
+-- ---- Monday / Wednesday: 50 min two days ago, 25 min today ---------------
+-- The first two blocks were done two days ago and sent only now (offline):
+-- they keep their own day.
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c1', '54 hours', 1500) = 'logged', 'block 1 logged');
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c2', 'c1000000-0000-0000-0000-0000000000c1', '53 hours', 1500) = 'logged', 'block 2 logged');
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c3', 'c1000000-0000-0000-0000-0000000000c1', '1 hour', 1500) = 'logged', 'block 3 logged');
+
+-- Retry of the same block (same id), and the same block under a new id.
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c1', '54 hours', 1500) = 'already_logged',
+    'the same block id again is already logged');
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c1', '54 hours', 1500) = 'already_logged',
+    'the same block under another id is already logged');
+
+-- The task is completed from its logged blocks: marked done, nothing added.
+SELECT pg_temp.ok(
+    public.complete_task('c1000000-0000-0000-0000-0000000000c1', 'd1000000-0000-0000-0000-0000000000c1',
+        4500, current_date, now() - interval '54 hours',
+        jsonb_build_array(
+            pg_temp.seg('54 hours', 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c1', 'day', pg_temp.end_day('54 hours', 1500)),
+            pg_temp.seg('53 hours', 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c2', 'day', pg_temp.end_day('53 hours', 1500)),
+            pg_temp.seg('1 hour', 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c3', 'day', pg_temp.end_day('1 hour', 1500))))
+    ->> 'status' = 'done',
+    'the task is completed from its logged blocks');
+SELECT pg_temp.ok(
+    (SELECT count(*) = 3 AND sum(duration_seconds) = 4500 AND bool_and(kind = 'block')
+     FROM public.activity_log WHERE task_id = 'c1000000-0000-0000-0000-0000000000c1'),
+    'no double counting: still three blocks, 75 minutes');
+SELECT pg_temp.ok(
+    (SELECT status = 'done' FROM public.tasks WHERE id = 'c1000000-0000-0000-0000-0000000000c1'),
+    'the task is done');
+SELECT pg_temp.ok(
+    public.complete_task('c1000000-0000-0000-0000-0000000000c1', 'd1000000-0000-0000-0000-0000000000c1',
+        4500, current_date, now() - interval '54 hours',
+        jsonb_build_array(pg_temp.seg('54 hours', 1500), pg_temp.seg('53 hours', 1500), pg_temp.seg('1 hour', 1500)))
+    ->> 'status' = 'already_completed',
+    'a retry of that completion is already completed');
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c3', 'c1000000-0000-0000-0000-0000000000c1', '1 hour', 1500) = 'already_logged',
+    'a block report arriving after the completion adds nothing');
+
+-- Monday 50, Wednesday 25 (two days apart here), one task studied each day.
+SELECT pg_temp.ok(
+    (SELECT counted_focus_seconds = 3000 AND sessions = 1
+     FROM public.get_activity_daily(current_date - 10, current_date + 1)
+     WHERE day = pg_temp.end_day('54 hours', 1500))
+    AND (SELECT counted_focus_seconds >= 1500
+         FROM public.get_activity_daily(current_date - 10, current_date + 1)
+         WHERE day = pg_temp.end_day('1 hour', 1500)),
+    'each block counts on its own day: 50 min, then 25');
+
+-- ---- a task never finished: its block still counts -------------------------
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c4', 'c1000000-0000-0000-0000-0000000000c2', '30 hours', 900) = 'logged', 'unfinished block logged');
+SELECT pg_temp.ok(
+    (SELECT status = 'pending' FROM public.tasks WHERE id = 'c1000000-0000-0000-0000-0000000000c2')
+    AND (SELECT counted_focus_seconds >= 900 FROM public.get_activity_daily(current_date - 10, current_date + 1)
+         WHERE day = pg_temp.end_day('30 hours', 900)),
+    'a block of a task never finished counts on its day, under a 30-min threshold');
+
+-- ---- a dropped task: a block sent after the drop still counts ---------------
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c5', 'c1000000-0000-0000-0000-0000000000c3', '20 hours', 600) = 'logged',
+    'a block of a dropped task is accepted');
+
+-- ---- the 2x cap ----------------------------------------------------------------
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c4', '10 hours', 900) = 'logged', 'cap: block 1');
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c4', '9 hours', 900) = 'logged', 'cap: block 2');
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c4', '8 hours', 900) = 'not_counted', 'cap: block 3 counts nothing');
+SELECT pg_temp.ok(
+    (SELECT sum(duration_seconds) = 1200 FROM public.activity_log WHERE task_id = 'c1000000-0000-0000-0000-0000000000c4'),
+    'a task never counts more than twice its timer');
+
+-- ---- a completion without block ids is matched by start ----------------------
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c5', '7 hours', 600) = 'logged', 'c5 block 1');
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c5', '6 hours', 600) = 'logged', 'c5 block 2');
+SELECT pg_temp.ok(
+    public.complete_task('c1000000-0000-0000-0000-0000000000c5', gen_random_uuid(), 1200, current_date,
+        now() - interval '7 hours', jsonb_build_array(pg_temp.seg('7 hours', 600), pg_temp.seg('6 hours', 600)))
+    ->> 'status' = 'done',
+    'blocks logged earlier are matched by their start');
+SELECT pg_temp.ok(
+    (SELECT count(*) = 2 AND sum(duration_seconds) = 1200 FROM public.activity_log
+     WHERE task_id = 'c1000000-0000-0000-0000-0000000000c5'),
+    'and not counted twice');
+
+-- ---- refused blocks: nothing written --------------------------------------------
+SELECT pg_temp.expect_error(  -- overlaps block 3 of c1 (1 h ago, 25 min)
+    $q$SELECT pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c6', '50 minutes', 600)$q$, 'TK005', '%overlaps%');
+SELECT pg_temp.expect_error(  -- day two days off its end
+    $q$SELECT public.log_task_block(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c6',
+        now() - interval '4 hours', 600, current_date - 3)$q$, 'TK005', '%does not match%');
+SELECT pg_temp.expect_error(  -- started more than 7 days ago
+    $q$SELECT pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c6', '8 days', 600)$q$, 'TK005', '%more than 7 days ago%');
+SELECT pg_temp.expect_error(  -- ends in the future
+    $q$SELECT pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c6', '4 minutes', 600)$q$, 'TK005', '%future%');
+SELECT pg_temp.expect_error(  -- zero length
+    $q$SELECT pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c6', '4 hours', 0)$q$, '22003');
+SELECT pg_temp.expect_error(  -- a missing argument
+    $q$SELECT public.log_task_block(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c6', NULL, 600, current_date)$q$, '22004');
+SELECT pg_temp.expect_error(  -- a block id another row already uses
+    $q$SELECT pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c6', '4 hours', 600)$q$, 'TK005', '%already used%');
+SELECT pg_temp.expect_error(  -- another student's task
+    $q$SELECT pg_temp.log(gen_random_uuid(), 'a1000000-0000-0000-0000-000000000012', '4 hours', 600)$q$, '42501');
+SELECT pg_temp.expect_error(  -- a task that does not exist
+    $q$SELECT pg_temp.log(gen_random_uuid(), gen_random_uuid(), '4 hours', 600)$q$, '42501');
+SELECT pg_temp.ok(
+    NOT EXISTS (SELECT 1 FROM public.activity_log WHERE task_id = 'c1000000-0000-0000-0000-0000000000c6'),
+    'no refused block wrote anything');
+
+-- ---- an old 5-argument call overlapping a logged block is refused -----------------
+SELECT pg_temp.expect_error(
+    $q$SELECT public.complete_task('c1000000-0000-0000-0000-0000000000c6', gen_random_uuid(), 1500, current_date,
+        now() - interval '30 hours 5 minutes')$q$, 'TK005', '%overlaps%');
+
+-- ---- the client cannot write blocks itself ---------------------------------------
+SELECT pg_temp.expect_error(
+    $q$INSERT INTO public.activity_log (user_id, completed_on, duration_seconds, kind)
+       VALUES ('cccccccc-0000-0000-0000-0000000000b3', current_date, 600, 'block')$q$, '42501');
+
+-- ---- the threshold is for ad-hoc sessions only -----------------------------------
+INSERT INTO public.activity_log (user_id, completed_on, duration_seconds)
+VALUES ('cccccccc-0000-0000-0000-0000000000b3', current_date - 9, 600);
+SELECT pg_temp.ok(
+    NOT EXISTS (SELECT 1 FROM public.get_activity_daily(current_date - 9, current_date - 9)),
+    'a 10-minute ad-hoc session under a 30-minute threshold does not count');
 
 RESET ROLE;
 

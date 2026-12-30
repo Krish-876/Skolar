@@ -11,6 +11,7 @@ import 'package:Skolar/features/focus_session/controllers/focus_timer_controller
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
 import 'package:Skolar/features/focus_session/controllers/task_blocks.dart';
 import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
+import 'package:Skolar/features/focus_session/services/pending_block_sync.dart';
 import 'package:Skolar/features/focus_session/services/pending_completion_sync.dart';
 import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 
@@ -48,14 +49,17 @@ class _FakeClock implements ElapsedClock {
 }
 
 /// Prefs whose writes report failure (setString returns false) while
-/// [failing] is set, like a full disk.
+/// [failing] is set, like a full disk; or only writes of keys containing
+/// [failingKey].
 class _FlakyPrefs extends InMemorySharedPreferencesStore {
   _FlakyPrefs() : super.empty();
   bool failing = false;
+  String? failingKey;
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
     if (failing) return false;
+    if (failingKey != null && key.contains(failingKey!)) return false;
     return super.setValue(valueType, key, value);
   }
 }
@@ -93,8 +97,11 @@ class _Device {
       clockFactory: () => _FakeClock(time),
       now: () => wall,
       newId: () => 'uuid-a',
+      newBlockId: () => 'block-${++_blocks}',
     );
   }
+
+  static var _blocks = 0;
 
   final time = _Time();
   DateTime wall;
@@ -118,6 +125,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     LocalTaskTimer.debugResetRecovery();
+    _Device._blocks = 0;
   });
 
   group('block lengths', () {
@@ -497,8 +505,15 @@ void main() {
     PendingCompletionSync sync(SendResult answer) =>
         PendingCompletionSync(_store, (_) async => answer);
 
+    // The blocks themselves are accepted first.
+    Future<void> logBlocks() => PendingBlockSync(
+      _store,
+      (_) async => const SendResult.synced(),
+    ).flush();
+
     test('accepted: the saved blocks are forgotten', () async {
       await finishTask();
+      await logBlocks();
       final r = await sync(const SendResult.synced()).flush();
       expect(r.synced, hasLength(1));
       expect(await _store.loadProgress('task-a'), isNull);
@@ -516,6 +531,7 @@ void main() {
       'refused for good: the blocks are kept, marked, never resent',
       () async {
         await finishTask();
+        await logBlocks();
         final r = await sync(
           const SendResult.rejected('Latest block is more than 7 days ago'),
         ).flush();
@@ -543,6 +559,7 @@ void main() {
       'a stale answer never forgets blocks saved after a start-over',
       () async {
         await finishTask();
+        await logBlocks();
         await _store.saveProgress(
           TaskProgress(
             taskId: 'task-a',
@@ -576,6 +593,263 @@ void main() {
         prefs.failing = false;
         expect((await _store.loadProgress('task-a'))!.savedSeconds, 50 * _min);
         expect((await d.t.completeSaved())!.durationSeconds, 50 * _min);
+      },
+    );
+  });
+
+  group('each block on its own day', () {
+    /// A block-report sender that records every call and answers [answer].
+    ({List<PendingBlock> calls, PendingBlockSync sync}) blockSync(
+      SendResult Function(PendingBlock b) answer,
+    ) {
+      final calls = <PendingBlock>[];
+      return (
+        calls: calls,
+        sync: PendingBlockSync(_store, (b) async {
+          calls.add(b);
+          return answer(b);
+        }),
+      );
+    }
+
+    ({List<PendingCompletion> calls, PendingCompletionSync sync})
+    completionSync() {
+      final calls = <PendingCompletion>[];
+      return (
+        calls: calls,
+        sync: PendingCompletionSync(_store, (c) async {
+          calls.add(c);
+          return const SendResult.synced();
+        }),
+      );
+    }
+
+    /// 75 min: 50 min on Monday (two blocks), 25 min on Wednesday.
+    Future<BlockResult> mondayWednesday() async {
+      final mon = _Device(start: _monday, plannedSeconds: 75 * _min);
+      await mon.runBlock();
+      mon.elapse(const Duration(minutes: 5));
+      await mon.runBlock();
+      // The app is closed; Wednesday it resumes from the saved blocks.
+      final wed = _Device(
+        start: _monday.add(const Duration(days: 2)),
+        progress: await _store.loadProgress('task-a'),
+        plannedSeconds: 75 * _min,
+      );
+      return (await wed.runBlock())!;
+    }
+
+    test('Monday 50 min, Wednesday 25 min: each block keeps its day', () async {
+      final r = await mondayWednesday();
+      final blocks = await _store.loadBlocks();
+      expect(blocks.map((b) => (b.blockId, b.segment.day, b.segment.seconds)), [
+        ('block-1', '2026-12-29', 25 * _min),
+        ('block-2', '2026-12-29', 25 * _min),
+        ('block-3', '2026-12-31', 25 * _min),
+      ]);
+      // The completion carries each block's id and day, so the server never
+      // counts one twice or on the wrong day.
+      final c = r.completion!;
+      expect(c.durationSeconds, 75 * _min);
+      expect(c.completedOn, '2026-12-31');
+      expect(c.segments!.map((s) => s.toRpcJson()['id']), [
+        'block-1',
+        'block-2',
+        'block-3',
+      ]);
+      expect(c.segments!.map((s) => s.toRpcJson()['day']), [
+        '2026-12-29',
+        '2026-12-29',
+        '2026-12-31',
+      ]);
+    });
+
+    test('offline: blocks and the completion wait; later they go with their '
+        'own day, blocks first', () async {
+      await mondayWednesday();
+      var online = false;
+      final blocks = blockSync(
+        (_) => online ? const SendResult.synced() : const SendResult.retry(),
+      );
+      final completions = completionSync();
+
+      final first = await blocks.sync.flush();
+      await completions.sync.flush();
+      expect(first.remaining, hasLength(3));
+      expect(completions.calls, isEmpty, reason: 'blocks not accepted yet');
+      expect(await _store.loadBlocks(), hasLength(3));
+      expect(await _store.loadPending(), hasLength(1));
+
+      online = true;
+      final second = await blocks.sync.flush();
+      expect(second.logged.map((b) => b.segment.day), [
+        '2026-12-29',
+        '2026-12-29',
+        '2026-12-31',
+      ]);
+      expect(await _store.loadBlocks(), isEmpty);
+      expect(
+        (await _store.loadProgress('task-a'))!.segments.every((s) => s.logged),
+        isTrue,
+      );
+      await completions.sync.flush();
+      expect(completions.calls, hasLength(1));
+      expect(await _store.loadProgress('task-a'), isNull);
+    });
+
+    test('a retry sends the same block with the same id', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      var answers = [const SendResult.retry(), const SendResult.synced()];
+      final s = blockSync((_) => answers.removeAt(0));
+      await s.sync.flush();
+      await s.sync.flush();
+      answers = [];
+      await s.sync.flush(); // nothing left to send
+      expect(s.calls.map((b) => b.blockId), ['block-1', 'block-1']);
+      expect(s.calls.map((b) => b.segment.startedAt).toSet(), {
+        _monday.toUtc(),
+      });
+    });
+
+    test('a task never finished: its block is reported and counts', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      final s = blockSync((_) => const SendResult.synced());
+      final r = await s.sync.flush();
+      expect(r.logged.single.segment.day, '2026-12-29');
+      expect(await _store.loadPending(), isEmpty, reason: 'no completion');
+      final kept = (await _store.loadProgress('task-a'))!;
+      expect(kept.segments.single.logged, isTrue);
+      expect(kept.savedSeconds, 25 * _min, reason: 'still resumes from here');
+    });
+
+    test('a dropped task: its unsent blocks are still reported', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      // The plan shows the task dropped: saved and refused blocks are
+      // forgotten, blocks not yet sent stay.
+      await _store.removeProgress({'task-a'});
+      await _store.forgetRefusedBlocks({'task-a'});
+      final s = blockSync((_) => const SendResult.synced());
+      await s.sync.flush();
+      expect(s.calls.single.blockId, 'block-1');
+    });
+
+    test('a refused block is kept, marked, not counted, and the student is '
+        'told', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      d.elapse(const Duration(minutes: 5));
+      final r = await d.runBlock();
+      expect(r!.completion, isNotNull);
+
+      final s = blockSync(
+        (b) => b.blockId == 'block-2'
+            ? const SendResult.rejected('It overlaps another session.')
+            : const SendResult.synced(),
+      );
+      final report = await s.sync.flush();
+      expect(report.refused.single.block.blockId, 'block-2');
+      expect(report.refused.single.message, 'It overlaps another session.');
+
+      // Kept in the outbox, marked, and never sent again.
+      final outbox = await _store.loadBlocks();
+      expect(outbox.single.blockId, 'block-2');
+      expect(outbox.single.refused, 'It overlaps another session.');
+      await s.sync.flush();
+      expect(s.calls.where((b) => b.blockId == 'block-2'), hasLength(1));
+
+      // Kept in the saved blocks, but it does not count: the completion
+      // that held it is withdrawn and the task needs 20 more minutes.
+      expect(await _store.loadPending(), isEmpty);
+      final kept = (await _store.loadProgress('task-a'))!;
+      expect(kept.segments, hasLength(2));
+      expect(kept.refusedSegments.single.seconds, 20 * _min);
+      expect(kept.savedSeconds, 25 * _min);
+      final again = _Device(start: _monday, progress: kept);
+      expect(again.t.isCovered, isFalse);
+      expect(again.t.blockSeconds, 20 * _min);
+
+      // A stale copy of the blocks cannot undo the refusal.
+      await _store.saveProgress(
+        TaskProgress(
+          taskId: 'task-a',
+          clientId: 'uuid-a',
+          segments: [
+            for (final seg in kept.segments)
+              TaskSegment(
+                startedAt: seg.startedAt,
+                seconds: seg.seconds,
+                id: seg.id,
+                day: seg.day,
+              ),
+          ],
+        ),
+      );
+      expect(
+        (await _store.loadProgress('task-a'))!.refusedSegments,
+        hasLength(1),
+      );
+
+      // Forgotten only once the task is done or dropped.
+      await _store.forgetRefusedBlocks({'task-a'});
+      expect(await _store.loadBlocks(), isEmpty);
+    });
+
+    test('a refused block leaves the next completion without it', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      await blockSync(
+        (_) => const SendResult.rejected('It overlaps another session.'),
+      ).sync.flush();
+      d.elapse(const Duration(minutes: 5));
+      // The open timer learns of the refusal: 25 + 20 min more are needed.
+      final second = (await d.runBlock())!;
+      expect(second.completion, isNull);
+      expect(second.savedSeconds, 20 * _min);
+      d.elapse(const Duration(minutes: 5));
+      final third = (await d.runBlock())!;
+      final c = third.completion!;
+      expect(c.durationSeconds, _planned);
+      expect(c.segments!.map((s) => s.id), ['block-2', 'block-3']);
+    });
+
+    test('saved, but queuing the completion failed: the block is not shown as '
+        'unsaved', () async {
+      final prefs = _useFlakyPrefs();
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      d.elapse(const Duration(minutes: 5));
+      prefs.failingKey = 'task_timer.pending';
+      final r = (await d.runBlock())!;
+      expect(r.saved, isTrue);
+      expect(r.completionFailed, isTrue);
+      expect(r.completion, isNull);
+      expect(d.t.hasUnsavedBlock, isFalse);
+      expect((await _store.loadProgress('task-a'))!.savedSeconds, _planned);
+
+      prefs.failingKey = null;
+      final reopened = _Device(
+        start: _monday,
+        progress: await _store.loadProgress('task-a'),
+      );
+      expect(reopened.t.isCovered, isTrue);
+      expect((await reopened.t.completeSaved())!.durationSeconds, _planned);
+    });
+
+    test(
+      'a block missing from the outbox is added from the saved blocks',
+      () async {
+        final prefs = _useFlakyPrefs();
+        final d = _Device(start: _monday);
+        prefs.failingKey = 'task_timer.blocks';
+        final r = (await d.runBlock())!;
+        expect(r.saved, isTrue);
+        prefs.failingKey = null;
+        final s = blockSync((_) => const SendResult.synced());
+        await s.sync.flush();
+        expect(s.calls.single.blockId, 'block-1');
       },
     );
   });

@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../focus_session/controllers/local_task_timer.dart';
 import '../../../focus_session/data/models/pending_completion.dart';
+import '../../../focus_session/services/pending_block_sync.dart';
 import '../../../focus_session/services/pending_completion_sync.dart';
 import '../../../focus_session/services/task_timer_store.dart';
 import '../../../placement/presentation/providers/placement_provider.dart'
@@ -60,7 +61,12 @@ final dashboardDataSourceProvider = Provider<DashboardDataSource>((ref) {
   return DashboardSupabaseDataSource(
     Supabase.instance.client,
     locallyHeldTaskIds: () => locallyHeldTaskIds(store),
-    forgetSavedBlocks: store.removeProgress,
+    // Done or dropped: saved blocks and refused ones go. Blocks still
+    // waiting to be reported stay and are sent: they count either way.
+    forgetSavedBlocks: (ids) async {
+      await store.removeProgress(ids);
+      await store.forgetRefusedBlocks(ids);
+    },
   );
 });
 
@@ -163,10 +169,16 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
   bool _disposed = false;
   DashboardPlan? _latestSyncedPlan;
   PendingCompletionSync? _sync;
+  PendingBlockSync? _blockSync;
 
   PendingCompletionSync get _syncer => _sync ??= PendingCompletionSync(
     ref.read(taskTimerStoreProvider),
     _sendCompletion,
+  );
+
+  PendingBlockSync get _blockSyncer => _blockSync ??= PendingBlockSync(
+    ref.read(taskTimerStoreProvider),
+    _sendBlock,
   );
 
   @override
@@ -265,27 +277,75 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     );
   }
 
+  Future<SendResult> _sendBlock(PendingBlock b) async {
+    final result = await ref
+        .read(dashboardRepositoryProvider)
+        .logTaskBlock(
+          blockId: b.blockId,
+          taskId: b.taskId,
+          startedAt: b.segment.startedAt,
+          seconds: b.segment.seconds,
+          day:
+              b.segment.day ??
+              LocalTaskTimer.localDay(
+                b.segment.startedAt
+                    .add(Duration(seconds: b.segment.seconds))
+                    .toLocal(),
+              ),
+        );
+    return result.fold(
+      (failure) => failure is TaskRejectedFailure
+          ? SendResult.rejected(failure.message)
+          : const SendResult.retry(),
+      (_) => const SendResult.synced(),
+    );
+  }
+
   Future<void> _publishPending() async {
     final ids = (await _syncer.pending()).map((c) => c.taskId).toSet();
     if (_disposed) return;
     ref.read(pendingCompletionTaskIdsProvider.notifier).state = ids;
   }
 
-  /// Sends every finished-but-unsynced timer to the server (same UUID each
+  /// Reports every saved timer block (each counts on its own day), then
+  /// sends every finished-but-unsynced timer to the server (same UUID each
   /// time), then refreshes the plan and the weekly counts if any went
-  /// through. What is still queued keeps its "Saved, will sync" label and is
+  /// through. A completion waits until its task's blocks are accepted.
+  /// A refused block is always shown (it stays on the device, not counted). What is still queued keeps its "Saved, will sync" label and is
   /// retried every 30 seconds, on the next plan load and on pull-to-refresh.
   /// Final refusals are shown once via [taskActionErrorProvider] unless
   /// [surfaceRejections] is false (the caller reports them itself).
   Future<SyncReport> syncPending({bool surfaceRejections = true}) async {
     await _publishPending();
-    final report = await _syncer.flush();
+    BlockSyncReport blocks;
+    try {
+      blocks = await _blockSyncer.flush();
+    } catch (_) {
+      blocks = const BlockSyncReport(); // local storage unavailable
+    }
+    final report = (await _syncer.flush()).withRefusedBlocks(blocks.refused);
     if (_disposed) return report;
 
     await _publishPending();
-    if (report.synced.isNotEmpty || report.rejected.isNotEmpty) {
-      // Saved blocks were forgotten (accepted) or marked refused.
+    if (report.synced.isNotEmpty ||
+        report.rejected.isNotEmpty ||
+        blocks.logged.isNotEmpty ||
+        blocks.refused.isNotEmpty) {
+      // Saved blocks were forgotten (accepted), or marked logged or refused.
       unawaited(reloadSavedBlocks());
+    }
+    if (blocks.logged.isNotEmpty && report.synced.isEmpty) {
+      // Focus time counted on its own day: the weekly counts changed.
+      ref
+        ..invalidate(progressStatsProvider)
+        ..invalidate(placementForecastProvider);
+    }
+    if (blocks.refused.isNotEmpty) {
+      final r = blocks.refused.first;
+      ref.read(taskActionErrorProvider.notifier).state = refusedBlockMessage(
+        r.block.segment.seconds,
+        r.message,
+      );
     }
     if (report.synced.isNotEmpty && _latestSyncedPlan != null) {
       state = AsyncData(_latestSyncedPlan!);
@@ -294,12 +354,14 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
         // A saved task timer is focused time the Placement check counts.
         ..invalidate(placementForecastProvider);
     }
-    if (surfaceRejections && report.rejected.isNotEmpty) {
+    if (surfaceRejections &&
+        report.rejected.isNotEmpty &&
+        blocks.refused.isEmpty) {
       ref.read(taskActionErrorProvider.notifier).state =
           report.rejected.first.message;
     }
 
-    if (report.remaining.isEmpty) {
+    if (report.remaining.isEmpty && blocks.remaining.isEmpty) {
       _retryTimer?.cancel();
       _retryTimer = null;
     } else {
@@ -307,6 +369,14 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     }
     return report;
   }
+}
+
+/// Shown when the server refused a timer block for good: it is kept on the
+/// device but does not count, so the task needs that time again.
+String refusedBlockMessage(int seconds, String reason) {
+  final minutes = (seconds / 60).round();
+  return 'A $minutes-min block wasn\'t counted. $reason It stays on this '
+      'phone, and the task needs $minutes more min.';
 }
 
 /// Shown when a block was cut short (the app was closed, or the user left or

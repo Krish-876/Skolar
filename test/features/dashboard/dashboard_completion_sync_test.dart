@@ -32,6 +32,10 @@ class _Server {
   String? rpcErrorCode;
   String rpcErrorMessage = 'x';
   final rpcBodies = <Map<String, dynamic>>[];
+  final rpcNames = <String>[];
+
+  /// When set, only this RPC answers with [rpcErrorCode].
+  String? rpcErrorOnly;
   List<Map<String, dynamic>> planRows = [];
 
   /// Answer to the query for tasks this device has saved blocks for
@@ -45,7 +49,12 @@ class _Server {
     http.Response resp;
     if (isRpc) {
       rpcBodies.add(jsonDecode(r.body) as Map<String, dynamic>);
-      resp = rpcErrorCode != null
+      final name = r.url.pathSegments.last;
+      rpcNames.add(name);
+      final fails =
+          rpcErrorCode != null &&
+          (rpcErrorOnly == null || rpcErrorOnly == name);
+      resp = fails
           ? http.Response(
               jsonEncode({
                 'code': rpcErrorCode,
@@ -324,6 +333,140 @@ void main() {
       expect(
         t.container.read(taskActionErrorProvider),
         contains('current block was discarded'),
+      );
+    });
+  });
+
+  group('blocks reported one by one', () {
+    PendingBlock block(String id, DateTime start, int seconds, String day) =>
+        PendingBlock(
+          blockId: id,
+          taskId: 'task-1',
+          segment: TaskSegment(
+            startedAt: start,
+            seconds: seconds,
+            id: id,
+            day: day,
+          ),
+        );
+
+    Future<void> queueMondayWednesday() async {
+      final mon = block(
+        'b-1',
+        DateTime.utc(2026, 12, 28, 9),
+        1500,
+        '2026-12-28',
+      );
+      final wed = block(
+        'b-2',
+        DateTime.utc(2026, 12, 30, 9),
+        1200,
+        '2026-12-30',
+      );
+      await _store.addBlock(mon);
+      await _store.addBlock(wed);
+      await _store.addPending(
+        PendingCompletion(
+          taskId: 'task-1',
+          clientId: 'uuid-b',
+          startedAt: mon.segment.startedAt,
+          durationSeconds: 2700,
+          completedOn: '2026-12-30',
+          segments: [mon.segment, wed.segment],
+        ),
+      );
+    }
+
+    test(
+      'each block is sent with its own day, before the completion',
+      () async {
+        final s = _Server()..planRows = [_row('done')];
+        final t = _setup(s);
+        await queueMondayWednesday();
+        final report = await t.container
+            .read(dashboardPlanProvider.notifier)
+            .syncPending();
+        expect(report.synced.single.clientId, 'uuid-b');
+        expect(s.rpcNames, [
+          'log_task_block',
+          'log_task_block',
+          'complete_task',
+        ]);
+        expect(s.rpcBodies[0], {
+          'p_block_id': 'b-1',
+          'p_task_id': 'task-1',
+          'p_started_at': '2026-12-28T09:00:00.000Z',
+          'p_seconds': 1500,
+          'p_completed_on': '2026-12-28',
+        });
+        expect(s.rpcBodies[1]['p_completed_on'], '2026-12-30');
+        final segments = (s.rpcBodies[2]['p_segments'] as List).cast<Map>();
+        expect(segments.map((e) => (e['id'], e['day'])), [
+          ('b-1', '2026-12-28'),
+          ('b-2', '2026-12-30'),
+        ]);
+        expect(await _store.loadBlocks(), isEmpty);
+      },
+    );
+
+    test('offline: nothing is lost; the same block ids go out later', () async {
+      final s = _Server()..offline = true;
+      final t = _setup(s);
+      await queueMondayWednesday();
+      final n = t.container.read(dashboardPlanProvider.notifier);
+      expect((await n.syncPending()).remaining.single.clientId, 'uuid-b');
+      expect(await _store.loadBlocks(), hasLength(2));
+
+      s
+        ..offline = false
+        ..planRows = [_row('done')];
+      await n.syncPending();
+      expect(
+        s.rpcBodies
+            .where((b) => b.containsKey('p_block_id'))
+            .map((b) => b['p_block_id']),
+        ['b-1', 'b-2'],
+      );
+    });
+
+    test('a refused block is kept, the completion withdrawn, the student '
+        'told', () async {
+      final s = _Server()
+        ..rpcErrorCode = 'TK005'
+        ..rpcErrorOnly = 'log_task_block'
+        ..rpcErrorMessage = 'Block overlaps another completed session';
+      final t = _setup(s);
+      await queueMondayWednesday();
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending();
+      expect(s.rpcNames, ['log_task_block', 'log_task_block']);
+      expect(report.refusedBlocks, hasLength(2));
+      expect(await _store.loadPending(), isEmpty);
+      expect(
+        (await _store.loadBlocks()).every((b) => b.refused != null),
+        isTrue,
+        reason: 'kept on the device, never deleted silently',
+      );
+      final shown = t.container.read(taskActionErrorProvider)!;
+      expect(shown, contains('25-min block wasn\'t counted'));
+      expect(shown, contains('overlaps another session'));
+    });
+
+    test('a server error on a block is retried, not refused', () async {
+      final s = _Server()
+        ..rpcErrorCode = 'XX000'
+        ..rpcErrorOnly = 'log_task_block';
+      final t = _setup(s);
+      await queueMondayWednesday();
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending();
+      expect(report.refusedBlocks, isEmpty);
+      expect(report.remaining, hasLength(1));
+      expect(
+        (await _store.loadBlocks()).every((b) => b.refused == null),
+        isTrue,
       );
     });
   });

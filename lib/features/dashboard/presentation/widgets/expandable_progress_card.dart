@@ -1438,6 +1438,12 @@ class _TodaysTasks extends ConsumerWidget {
                   onStart: (task) => _startTask(context, ref, task),
                   syncing: syncing.contains(t.id),
                   savedSeconds: saved[t.id]?.savedSeconds ?? 0,
+                  refusedSeconds:
+                      saved[t.id]?.refusedSegments.fold<int>(
+                        0,
+                        (sum, s) => sum + s.seconds,
+                      ) ??
+                      0,
                 ),
               )
               .toList(),

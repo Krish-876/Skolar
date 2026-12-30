@@ -19,6 +19,10 @@ class TaskListTile extends StatelessWidget {
   /// Saved timer blocks of this task on this device, in seconds. When above
   /// 0 the tile shows "25 of 45 min" and tapping it resumes from there.
   final int savedSeconds;
+
+  /// Saved blocks the server refused, in seconds: kept on the device and
+  /// shown, but not counted toward the task.
+  final int refusedSeconds;
   final bool showDivider; // kept for signature compatibility, unused here
 
   const TaskListTile({
@@ -27,6 +31,7 @@ class TaskListTile extends StatelessWidget {
     this.onStart,
     this.syncing = false,
     this.savedSeconds = 0,
+    this.refusedSeconds = 0,
     this.showDivider = false,
   });
 
@@ -94,6 +99,18 @@ class TaskListTile extends StatelessWidget {
                       fontFamily: 'GoogleSans',
                       color: AppTheme.textSecondary,
                       fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                if (refusedSeconds > 0 && !task.completed) ...[
+                  Text(
+                    '${(refusedSeconds / 60).round()} min not counted',
+                    key: const Key('task-refused-blocks'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.wishlist,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 6),

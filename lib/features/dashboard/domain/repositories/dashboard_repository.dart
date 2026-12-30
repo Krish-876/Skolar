@@ -17,6 +17,17 @@ abstract class DashboardRepository {
     required DateTime completedOn,
     List<TaskSegment>? segments,
   });
+
+  /// Reports one timer block (`log_task_block`). [TaskRejectedFailure] is a
+  /// final refusal (its message is the reason); [NetworkFailure] and
+  /// [ServerFailure] are retryable with the same [blockId].
+  Future<Either<Failure, void>> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  });
   Future<Either<Failure, DashboardPlan>> addTask({
     required String title,
     required String topic,

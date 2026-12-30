@@ -118,7 +118,17 @@ class TaskProgress {
     this.rejectedMessage,
   });
 
-  int get savedSeconds => segments.fold(0, (sum, s) => sum + s.seconds);
+  /// Seconds that count toward the task: every block the server did not
+  /// refuse.
+  int get savedSeconds => countedSegments.fold(0, (sum, s) => sum + s.seconds);
+
+  /// Blocks that count toward the task (all but refused ones).
+  List<TaskSegment> get countedSegments =>
+      segments.where((s) => s.refused == null).toList();
+
+  /// Blocks the server refused: kept, shown, never counted.
+  List<TaskSegment> get refusedSegments =>
+      segments.where((s) => s.refused != null).toList();
 
   bool get rejected => rejectedMessage != null;
 
@@ -150,5 +160,45 @@ class TaskProgress {
         .map((e) => TaskSegment.fromJson(e as Map<String, dynamic>))
         .toList(),
     rejectedMessage: json['rejectedMessage'] as String?,
+  );
+}
+
+/// One finished block waiting to be reported with `log_task_block`, kept
+/// until the server accepts it, or refuses it for good ([refused] is then
+/// the reason and it is never sent again). Independent of the task's saved
+/// blocks, so a block still counts when its task is later dropped or started
+/// over.
+class PendingBlock {
+  final String blockId;
+  final String taskId;
+  final TaskSegment segment;
+  final String? refused;
+
+  const PendingBlock({
+    required this.blockId,
+    required this.taskId,
+    required this.segment,
+    this.refused,
+  });
+
+  PendingBlock withRefusal(String message) => PendingBlock(
+    blockId: blockId,
+    taskId: taskId,
+    segment: segment,
+    refused: message,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'blockId': blockId,
+    'taskId': taskId,
+    'segment': segment.toJson(),
+    if (refused != null) 'refused': refused,
+  };
+
+  factory PendingBlock.fromJson(Map<String, dynamic> json) => PendingBlock(
+    blockId: json['blockId'] as String,
+    taskId: json['taskId'] as String,
+    segment: TaskSegment.fromJson(json['segment'] as Map<String, dynamic>),
+    refused: json['refused'] as String?,
   );
 }

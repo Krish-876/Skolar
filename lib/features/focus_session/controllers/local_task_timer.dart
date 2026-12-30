@@ -40,20 +40,26 @@ class BlockResult {
   /// Saved seconds of the task, this block included.
   final int savedSeconds;
 
-  /// Set when the blocks reached the task's timer: the completion is already
-  /// queued locally and the saved blocks are gone.
+  /// Set when the blocks reached the task's timer: the completion is queued
+  /// locally (it is sent once every block is accepted).
   final PendingCompletion? completion;
 
-  /// False when writing to the device failed: the block is held in memory
+  /// False when writing the block to the device failed: it is held in memory
   /// only ([LocalTaskTimer.hasUnsavedBlock]) until [LocalTaskTimer.retrySave]
   /// succeeds, and must not be shown as saved.
   final bool saved;
+
+  /// The block is saved and its blocks cover the task, but queuing the
+  /// completion failed: nothing is lost, the completion is queued again from
+  /// the saved blocks ([LocalTaskTimer.completeSaved]).
+  final bool completionFailed;
 
   const BlockResult({
     required this.segment,
     required this.savedSeconds,
     this.completion,
     this.saved = true,
+    this.completionFailed = false,
   });
 }
 
@@ -87,7 +93,9 @@ class LocalTaskTimer {
     ElapsedClock Function()? clockFactory,
     DateTime Function()? now,
     String Function()? newId,
+    String Function()? newBlockId,
   }) : _store = store,
+       _newBlockId = newBlockId ?? const Uuid().v4,
        _clock = (clockFactory ?? StopwatchClock.new)(),
        _awayClock = (clockFactory ?? StopwatchClock.new)(),
        _now = now ?? DateTime.now,
@@ -109,6 +117,7 @@ class LocalTaskTimer {
   final ElapsedClock _awayClock;
   final DateTime Function() _now;
   final List<TaskSegment> _segments;
+  final String Function() _newBlockId;
   String? _rejectedMessage;
 
   static const _drift = Duration(seconds: 1);
@@ -137,7 +146,11 @@ class LocalTaskTimer {
   Duration get runningTime => _running ? _clock.elapsed : Duration.zero;
 
   List<TaskSegment> get savedSegments => List.unmodifiable(_segments);
-  int get savedSeconds => _segments.fold(0, (sum, s) => sum + s.seconds);
+
+  /// Seconds that count toward the task: blocks the server refused do not.
+  int get savedSeconds => _segments
+      .where((s) => s.refused == null)
+      .fold(0, (sum, s) => sum + s.seconds);
   int get remainingSeconds => max(0, plannedSeconds - savedSeconds);
 
   /// The saved blocks already cover the task (its timer may have been
@@ -248,22 +261,34 @@ class LocalTaskTimer {
       } catch (_) {}
       return null;
     }
+    // What the server said about earlier blocks while this screen was open.
+    await _adoptStored();
     // Overshoot (the countdown fired late) is recorded, but never past the
     // server's limit for the whole task.
     final allowance = max(_blockSeconds, _maxTotalSeconds - savedSeconds);
     final segment = TaskSegment(
       startedAt: _startedAt!,
       seconds: max(_blockSeconds, min(elapsed.inSeconds, allowance)),
+      id: _newBlockId(),
+      day: localDay(_now()),
     );
     _segments.add(segment);
     _unsaved = true;
 
-    PendingCompletion? completion;
     var saved = true;
+    PendingCompletion? completion;
+    var completionFailed = false;
     try {
-      completion = await _persist();
+      await _saveBlock(segment);
     } catch (_) {
       saved = false;
+    }
+    if (saved && isCovered) {
+      try {
+        completion = await _queueCompletion();
+      } catch (_) {
+        completionFailed = true;
+      }
     }
     try {
       await _store.clearActive();
@@ -273,29 +298,63 @@ class LocalTaskTimer {
       savedSeconds: savedSeconds,
       completion: completion,
       saved: saved,
+      completionFailed: completionFailed,
     );
   }
 
-  /// Writes a block that [finishBlock] could not save. Returns the queued
-  /// completion when the blocks cover the task, otherwise null. Throws when
-  /// writing fails again; the block stays held in memory.
+  /// Writes a block that [finishBlock] could not save, then queues the
+  /// completion when the blocks cover the task (returned). Throws when the
+  /// block cannot be written ([hasUnsavedBlock] stays true), or when only the
+  /// completion cannot be queued ([hasUnsavedBlock] is then false: the block
+  /// is saved, and [completeSaved] queues the completion later).
   Future<PendingCompletion?> retrySave() async {
     if (!_unsaved) return null;
-    return _persist();
+    await _saveBlock(_segments.last);
+    return isCovered ? _queueCompletion() : null;
   }
 
-  /// Saves the blocks, then queues the completion when they cover the task.
-  /// Both writes are idempotent (same client id), so a retry after either
-  /// one failed is safe.
-  Future<PendingCompletion?> _persist() async {
+  /// Saves the blocks (this one included), then queues [segment] to be
+  /// reported on its own. The report queue is best effort: a block missing
+  /// from it is added again from the saved blocks on the next sync.
+  Future<void> _saveBlock(TaskSegment segment) async {
     await _store.saveProgress(_progress());
-    PendingCompletion? completion;
-    if (isCovered) {
-      completion = _completion();
-      await _store.addPending(completion);
-    }
     _unsaved = false;
+    try {
+      await _store.addBlock(
+        PendingBlock(blockId: segment.id!, taskId: taskId, segment: segment),
+      );
+    } catch (_) {}
+  }
+
+  /// Queues the completion; idempotent (same client id).
+  Future<PendingCompletion> _queueCompletion() async {
+    final completion = _completion();
+    await _store.addPending(completion);
     return completion;
+  }
+
+  /// Takes the server's answers (logged, refused) recorded for this task's
+  /// saved blocks since they were loaded.
+  Future<void> _adoptStored() async {
+    final TaskProgress? stored;
+    try {
+      stored = await _store.loadProgress(taskId);
+    } catch (_) {
+      return;
+    }
+    if (stored == null || stored.clientId != clientId) return;
+    final byId = {
+      for (final s in stored.segments)
+        if (s.id != null) s.id!: s,
+    };
+    for (var i = 0; i < _segments.length; i++) {
+      final old = byId[_segments[i].id];
+      if (old == null) continue;
+      _segments[i] = _segments[i].withState(
+        logged: old.logged,
+        refused: old.refused,
+      );
+    }
   }
 
   /// Queues the completion of a task whose saved blocks already cover it
@@ -329,7 +388,8 @@ class LocalTaskTimer {
 
   PendingCompletion _completion() {
     final local = _now();
-    final sorted = [..._segments]
+    // Refused blocks do not count, so they are not part of the completion.
+    final sorted = _segments.where((s) => s.refused == null).toList()
       ..sort((a, b) => a.startedAt.compareTo(b.startedAt));
     return PendingCompletion(
       taskId: taskId,

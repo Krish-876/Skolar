@@ -130,6 +130,15 @@ class _FakeSource implements DashboardDataSource {
   }) => throw UnimplementedError();
 
   @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  }) => throw UnimplementedError();
+
+  @override
   Future<DashboardPlanDto> addTask({
     required String title,
     required String topic,

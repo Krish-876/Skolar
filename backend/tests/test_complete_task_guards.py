@@ -17,9 +17,10 @@ against a disposable project only. Not run in CI:
     cd backend
     pytest tests/test_complete_task_guards.py
 
-Task timers in blocks (20270105090000_timer_blocks.sql) add p_segments; the
-block tests at the end send it through PostgREST as a client does. The full
-set of segment rules is in scripts/test_timer_blocks.sql.
+Task timers in blocks (20270105090000_timer_blocks.sql) add log_task_block
+(one activity_log row per block, on the block's own day) and p_segments; the
+block tests at the end call them through PostgREST as a client does. The full
+set of rules is in scripts/test_timer_blocks.sql.
 
 These tests use the real clock, so they pick start times far enough apart
 (hours) that one test's session can never overlap another's, and they cannot
@@ -106,6 +107,13 @@ def seeded(service_client: Client):
     yield _seed
 
     errors: list[Exception] = []
+    for task_id in task_ids:
+        # Block rows have their own ids; deleting the task would only null
+        # their task_id.
+        try:
+            service_client.table("activity_log").delete().eq("task_id", task_id).execute()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
     for log_id in log_ids:
         try:
             service_client.table("activity_log").delete().eq("id", log_id).execute()
@@ -347,11 +355,15 @@ def test_blocks_around_another_session_are_accepted(authenticated_clients, servi
     )
     assert ok.data == {"success": True, "status": "done"}
 
-    log = (
-        service_client.table("activity_log").select("segments, duration_seconds").eq("id", client_id).execute().data[0]
+    rows = (
+        service_client.table("activity_log")
+        .select("kind, duration_seconds")
+        .eq("task_id", task_a)
+        .order("started_at")
+        .execute()
+        .data
     )
-    assert [b["seconds"] for b in log["segments"]] == [900, 600]
-    assert log["duration_seconds"] == TIMER
+    assert rows == [{"kind": "block", "duration_seconds": 900}, {"kind": "block", "duration_seconds": 600}]
 
 
 def test_a_block_overlapping_another_session_is_rejected(authenticated_clients, seeded):
@@ -397,3 +409,41 @@ def test_blocks_that_do_not_add_up_are_rejected(authenticated_clients, seeded):
         ).execute()
 
     assert _reject_code(call) == "TK005"
+
+
+def _log_block(client: Client, task_id: str, start: float, seconds: int, *, block_id: str | None = None):
+    """Report one block the way the timer does, on its UTC end date (the
+    server accepts the day within one of that)."""
+    started = datetime.now(timezone.utc) + timedelta(seconds=start)
+    return client.rpc(
+        "log_task_block",
+        {
+            "p_block_id": block_id or str(uuid.uuid4()),
+            "p_task_id": task_id,
+            "p_started_at": started.isoformat(),
+            "p_seconds": seconds,
+            "p_completed_on": (started + timedelta(seconds=seconds)).date().isoformat(),
+        },
+    ).execute()
+
+
+def test_blocks_logged_one_by_one_count_once(authenticated_clients, service_client: Client, seeded):
+    """Each block is its own row on its own day; a retry of the same block and
+    the task's completion add nothing."""
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_id = seeded(user_a_id)
+    block_id = str(uuid.uuid4())
+
+    assert _log_block(client_a, task_id, -50 * HOUR, 900, block_id=block_id).data["status"] == "logged"
+    assert _log_block(client_a, task_id, -50 * HOUR, 900, block_id=block_id).data["status"] == "already_logged"
+    assert _log_block(client_a, task_id, -2 * HOUR, 600).data["status"] == "logged"
+
+    rows = service_client.table("activity_log").select("kind, duration_seconds").eq("task_id", task_id).execute().data
+    assert sorted(r["duration_seconds"] for r in rows) == [600, 900]
+    assert {r["kind"] for r in rows} == {"block"}
+
+
+def test_a_block_of_another_students_task_is_refused(authenticated_clients, seeded):
+    client_a, _b, _a_id, user_b_id = authenticated_clients
+    task_id = seeded(user_b_id)
+    assert _reject_code(lambda: _log_block(client_a, task_id, -3 * HOUR, 600)) == "42501"

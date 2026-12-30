@@ -106,18 +106,67 @@ class TaskSegment {
   final DateTime startedAt;
   final int seconds;
 
-  const TaskSegment({required this.startedAt, required this.seconds});
+  /// The block's client id: `log_task_block`'s idempotency key and the
+  /// `activity_log` row's id. Null only for blocks saved by an app version
+  /// that did not report blocks one by one.
+  final String? id;
 
+  /// Device-local date the block ended (`yyyy-MM-dd`): the day it counts on.
+  final String? day;
+
+  /// The server has this block (`log_task_block` accepted it).
+  final bool logged;
+
+  /// Why the server refused this block for good, or null. A refused block is
+  /// kept on the device but does not count toward its task.
+  final String? refused;
+
+  const TaskSegment({
+    required this.startedAt,
+    required this.seconds,
+    this.id,
+    this.day,
+    this.logged = false,
+    this.refused,
+  });
+
+  /// Saved but not yet accepted or refused by the server.
+  bool get pending => id != null && !logged && refused == null;
+
+  TaskSegment withState({bool? logged, String? refused}) => TaskSegment(
+    startedAt: startedAt,
+    seconds: seconds,
+    id: id,
+    day: day,
+    logged: logged ?? this.logged,
+    refused: refused ?? this.refused,
+  );
+
+  /// How the block is stored on the device.
   Map<String, dynamic> toJson() => {
+    ...toRpcJson(),
+    if (logged) 'logged': true,
+    if (refused != null) 'refused': refused,
+  };
+
+  /// How the block is sent in `complete_task`'s `p_segments`.
+  Map<String, dynamic> toRpcJson() => {
     'started_at': startedAt.toUtc().toIso8601String(),
     'seconds': seconds,
+    if (id != null) 'id': id,
+    if (day != null) 'day': day,
   };
 
   factory TaskSegment.fromJson(Map<String, dynamic> json) => TaskSegment(
     startedAt: DateTime.parse(json['started_at'] as String).toUtc(),
     seconds: json['seconds'] as int,
+    id: json['id'] as String?,
+    day: json['day'] as String?,
+    logged: json['logged'] == true,
+    refused: json['refused'] as String?,
   );
 
+  /// The same block: same start and length (id, day and state aside).
   @override
   bool operator ==(Object other) =>
       other is TaskSegment &&

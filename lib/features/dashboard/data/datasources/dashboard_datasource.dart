@@ -20,6 +20,19 @@ abstract class DashboardDataSource {
     List<TaskSegment>? segments,
   });
 
+  /// Reports one finished timer block of [taskId] through `log_task_block`,
+  /// so it counts on [day] (the device-local date it ended). [blockId] is
+  /// the idempotency key: reuse it on retry. Returns normally when the
+  /// server has the block (logged, already logged, or past the 2x cap).
+  /// Throws [TaskBlockException] when it refuses the block for good.
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  });
+
   /// Creates a task through the `add_task` RPC and returns the refreshed plan.
   /// [clientId] is the idempotency key: reuse it when retrying the same form.
   Future<DashboardPlanDto> addTask({
@@ -92,6 +105,15 @@ class DashboardDummyDataSource implements DashboardDataSource {
     await Future.delayed(const Duration(milliseconds: 900));
     return DashboardPlanDto(plan: List.of(_tasks), stale: false, note: null);
   }
+
+  @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  }) async {}
 
   @override
   Future<DashboardPlanDto> completeTask({

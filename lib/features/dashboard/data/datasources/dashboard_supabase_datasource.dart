@@ -396,7 +396,7 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
           // Left out (not null) for an old queued completion, so the call is
           // exactly the 5-argument one it was made as.
           if (segments != null)
-            'p_segments': segments.map((s) => s.toJson()).toList(),
+            'p_segments': segments.map((s) => s.toRpcJson()).toList(),
         },
       );
     } on PostgrestException catch (e) {
@@ -406,6 +406,36 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     }
     final now = DateTime.now();
     return _fetchPlan(DateTime(now.year, now.month, now.day));
+  }
+
+  /// Reports one timer block through `log_task_block`. Its business errors
+  /// (TK005, 42501, 22003, 22004) are final: [TaskBlockException]. Anything
+  /// else (no response, unknown server error) is rethrown so the caller keeps
+  /// the block queued and retries with the same id.
+  @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  }) async {
+    try {
+      await _client.rpc(
+        'log_task_block',
+        params: {
+          'p_block_id': blockId,
+          'p_task_id': taskId,
+          'p_started_at': startedAt.toUtc().toIso8601String(),
+          'p_seconds': seconds,
+          'p_completed_on': day,
+        },
+      );
+    } on PostgrestException catch (e) {
+      final error = TaskBlockException.fromCode(e.code, e.message);
+      if (error == null) rethrow;
+      throw error;
+    }
   }
 
   /// Creates a task via the `add_task` RPC with named arguments, then returns
@@ -520,6 +550,43 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   static String _dateStr(DateTime d) =>
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+/// A timer block the server refused for good (`log_task_block`), with the
+/// reason to show. The block stays on the device and does not count.
+class TaskBlockException implements Exception {
+  final String message;
+  const TaskBlockException(this.message);
+
+  /// Maps a Postgres error code, or null if it is not a final refusal.
+  static TaskBlockException? fromCode(String? code, String? raw) {
+    final text = raw ?? '';
+    switch (code) {
+      case 'TK005' when text.contains('overlaps'):
+        return const TaskBlockException(
+          'It overlaps another session you already logged.',
+        );
+      case 'TK005' when text.contains('more than 7 days ago'):
+        return const TaskBlockException(
+          'It reached the server more than 7 days after it was done.',
+        );
+      case 'TK005' when text.contains('future') || text.contains('day'):
+        return const TaskBlockException(
+          'Its time didn\'t match the server\'s. Check your phone\'s date '
+          'and time.',
+        );
+      case 'TK005':
+        return const TaskBlockException('The server couldn\'t verify it.');
+      case '42501':
+        return const TaskBlockException('Its task could not be found.');
+      case '22003' || '22004':
+        return const TaskBlockException('Its record on this phone is invalid.');
+    }
+    return null;
+  }
+
+  @override
+  String toString() => 'TaskBlockException: $message';
 }
 
 /// Business failures of the `complete_task` RPC (SQLSTATE -> meaning).

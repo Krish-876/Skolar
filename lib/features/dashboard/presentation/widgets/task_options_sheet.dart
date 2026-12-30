@@ -26,12 +26,16 @@ class RemovableTaskTile extends ConsumerWidget {
   /// Saved timer blocks of this task, in seconds (0 when none).
   final int savedSeconds;
 
+  /// Saved blocks the server refused, in seconds (0 when none).
+  final int refusedSeconds;
+
   const RemovableTaskTile({
     super.key,
     required this.task,
     this.onStart,
     this.syncing = false,
     this.savedSeconds = 0,
+    this.refusedSeconds = 0,
   });
 
   void _open(BuildContext context) {
@@ -55,6 +59,7 @@ class RemovableTaskTile extends ConsumerWidget {
           onStart: onStart,
           syncing: syncing,
           savedSeconds: savedSeconds,
+          refusedSeconds: refusedSeconds,
         ),
       ),
     );

@@ -621,6 +621,10 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       });
       return;
     }
+    if (result.completionFailed) {
+      _showCompleteProblem(timer);
+      return;
+    }
     await _afterBlockSaved(
       timer,
       result.completion,
@@ -629,6 +633,21 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       plan: plan,
       store: store,
     );
+  }
+
+  /// The block is saved and the blocks cover the task, but the completion
+  /// could not be queued: the block is not at risk, so this is the "not
+  /// saved as done yet" screen, whose retry re-reads the saved blocks and
+  /// queues the completion again.
+  void _showCompleteProblem(LocalTaskTimer timer) {
+    unawaited(ref.read(dashboardPlanProvider.notifier).reloadSavedBlocks());
+    _task = null;
+    if (!mounted) return;
+    setState(() {
+      _taskProblem = _TaskProblem.complete;
+      _taskProblemTaskId = timer.taskId;
+      _taskProblemBusy = false;
+    });
   }
 
   /// A finished block is on the phone (saved, or queued as the completion):
@@ -707,6 +726,11 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     try {
       completion = await timer.retrySave();
     } catch (_) {
+      if (!timer.hasUnsavedBlock) {
+        // The block is saved now; only queuing the completion failed.
+        _showCompleteProblem(timer);
+        return;
+      }
       if (!mounted) return;
       setState(() => _taskProblemBusy = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -839,6 +863,27 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     unawaited(plan.reloadSavedBlocks());
 
     final report = await plan.syncPending(surfaceRejections: false);
+    final refused = report.refusedBlocks
+        .where((r) => r.block.taskId == completion.taskId)
+        .toList();
+    if (refused.isNotEmpty) {
+      // A block was not counted, so the task is not finished after all; the
+      // dashboard shows why (taskActionErrorProvider).
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            refusedBlockMessage(
+              refused.first.block.segment.seconds,
+              refused.first.message,
+            ),
+          ),
+          backgroundColor: AppTheme.wishlist,
+          duration: const Duration(seconds: 8),
+        ),
+      );
+      if (mounted && context.canPop()) context.pop();
+      return;
+    }
     final rejected = report.rejected
         .where((r) => r.completion.clientId == completion.clientId)
         .toList();
