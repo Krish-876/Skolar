@@ -121,7 +121,8 @@ VALUES ('cccccccc-0000-0000-0000-0000000000f3', 'focus_min_duration_seconds', '6
 --   ..06 1500 s  block 8 days 2 h (900) and 4 h (600): the 7-day limit
 --   ..07 1500 s  every refused block
 --   ..08 1500 s  unfinished block 3 h, completed as 2 h 59 min
--- Student B: ..b1 2700 s, completed without days.
+-- Student B: ..b1 2700 s, completed without days; ..b2 and ..b3 1500 s,
+--   old calls 3 h and 2 h 50 min ago, both dated four days back.
 -- Student C: ..c1 900 s unfinished 300 s block; ..c2 1200 s two blocks.
 INSERT INTO public.tasks (id, user_id, week_start, planned_for, topic, title, timer_seconds, priority, reason, status, origin) VALUES
     ('f1000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-0000000000f1', current_date - 7, current_date - 3, 'Maths', 'three days', 3000, 1, 'r', 'pending', 'student'),
@@ -132,6 +133,8 @@ INSERT INTO public.tasks (id, user_id, week_start, planned_for, topic, title, ti
     ('f1000000-0000-0000-0000-000000000007', 'aaaaaaaa-0000-0000-0000-0000000000f1', current_date - 7, current_date, 'Maths', 'refused', 1500, 1, 'r', 'pending', 'student'),
     ('f1000000-0000-0000-0000-000000000008', 'aaaaaaaa-0000-0000-0000-0000000000f1', current_date - 7, current_date, 'Maths', 're-recorded', 1500, 1, 'r', 'pending', 'student'),
     ('f2000000-0000-0000-0000-0000000000b1', 'bbbbbbbb-0000-0000-0000-0000000000f2', current_date - 7, current_date, 'Maths', 'no days', 2700, 1, 'r', 'pending', 'student'),
+    ('f2000000-0000-0000-0000-0000000000b2', 'bbbbbbbb-0000-0000-0000-0000000000f2', current_date - 7, current_date, 'Maths', 'old date 1', 1500, 1, 'r', 'pending', 'student'),
+    ('f2000000-0000-0000-0000-0000000000b3', 'bbbbbbbb-0000-0000-0000-0000000000f2', current_date - 7, current_date, 'Maths', 'old date 2', 1500, 1, 'r', 'pending', 'student'),
     ('f3000000-0000-0000-0000-0000000000c1', 'cccccccc-0000-0000-0000-0000000000f3', current_date - 7, current_date, 'Maths', 'short unfinished', 900, 1, 'r', 'pending', 'student'),
     ('f3000000-0000-0000-0000-0000000000c2', 'cccccccc-0000-0000-0000-0000000000f3', current_date - 7, current_date, 'Maths', 'short last block', 1200, 1, 'r', 'pending', 'student');
 
@@ -362,6 +365,18 @@ SELECT pg_temp.ok(
      WHERE task_id = 'f2000000-0000-0000-0000-0000000000b1')
     = ARRAY[current_date - (pg_temp.end_day('1 hour', 1200) - pg_temp.end_day('50 hours', 1500)), current_date],
     'days derived from completed_on');
+
+-- Overlap candidates are found by start time, not by day: completed_on is
+-- the client's word. Two old calls 3 h and 2 h 50 min ago (overlapping),
+-- both claiming a date four days back: the second is refused.
+SELECT pg_temp.ok(
+    public.complete_task('f2000000-0000-0000-0000-0000000000b2', 'cb000000-0000-0000-0000-0000000000b2',
+                         1500, current_date - 4, now() - interval '3 hours') ->> 'status' = 'done',
+    'an old call with completed_on four days back completes');
+SELECT pg_temp.expect_error(
+    $q$SELECT public.complete_task('f2000000-0000-0000-0000-0000000000b3', gen_random_uuid(), 1500,
+        current_date - 4, now() - interval '2 hours 50 minutes')$q$,
+    'TK005', '%overlaps%');
 
 -- ---- student C: the threshold (600 s) -----------------------------------------
 SELECT pg_temp.as_user('cccccccc-0000-0000-0000-0000000000f3');

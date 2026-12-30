@@ -77,6 +77,12 @@ CREATE INDEX focus_blocks_user_day_idx
     ON public.focus_blocks (user_id, day)
     INCLUDE (credited_seconds, activity_id);
 
+-- For the overlap check, which looks blocks up by start time.
+CREATE INDEX focus_blocks_user_started_idx
+    ON public.focus_blocks (user_id, started_at)
+    INCLUDE (seconds)
+    WHERE started_at IS NOT NULL;
+
 CREATE INDEX focus_blocks_activity_idx
     ON public.focus_blocks (activity_id)
     WHERE activity_id IS NOT NULL;
@@ -140,9 +146,12 @@ $$;
 -- with p_skip_task_pending, so is every unfinished block of p_task_id (a
 -- completion replaces them).
 --
--- Day filter: a block that overlaps ended after the first of p_blocks
--- started, so its local day is no earlier than that start's UTC date minus
--- one day. The (user_id, day) index narrows the scan.
+-- Candidates are narrowed by started_at only: day comes from the client
+-- (completed_on for a 5-argument completion and for backfilled rows) and is
+-- not tied to when the block ran. A stored block lasts at most a day
+-- (focus_blocks_seconds_check), so one that overlaps started less than a
+-- day before the first of p_blocks. The (user_id, started_at) index serves
+-- this.
 CREATE FUNCTION public.focus_blocks_overlap(
     p_user_id uuid,
     p_task_id uuid,
@@ -165,7 +174,7 @@ AS $$
         JOIN public.focus_blocks fb
           ON fb.user_id = p_user_id
          AND fb.started_at IS NOT NULL
-         AND fb.day >= (SELECT (min(s) AT TIME ZONE 'UTC')::date - 1 FROM mine)
+         AND fb.started_at > (SELECT min(s) FROM mine) - interval '1 day'
          AND fb.started_at < m.f
          AND fb.started_at + make_interval(secs => fb.seconds) > m.s
         WHERE NOT (
