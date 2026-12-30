@@ -766,22 +766,24 @@ void main() {
       tester,
     ) async {
       const store = TaskTimerStore();
-      await store.saveProgress(
-        TaskProgress(
-          taskId: 'student-1',
-          clientId: 'c-1',
-          segments: [
-            TaskSegment(
-              startedAt: DateTime.utc(2026, 12, 28, 9),
-              seconds: 1500,
-            ),
-          ],
-        ),
+      TaskProgress saved(String taskId) => TaskProgress(
+        taskId: taskId,
+        clientId: 'c-$taskId',
+        segments: [
+          TaskSegment(startedAt: DateTime.utc(2026, 12, 28, 9), seconds: 1500),
+        ],
       );
+      await store.saveProgress(saved('student-1'));
+      // Another task's blocks must survive the deletion.
+      final other = saved('other-task');
+      await store.saveProgress(other);
       await _pump(tester, [_student]);
       await _delete(tester, 'Lab report', 'Delete task');
       await _waitOut(tester);
       expect(await store.loadProgress('student-1'), isNull);
+      final kept = await store.loadProgress('other-task');
+      expect(kept?.clientId, other.clientId);
+      expect(kept?.segments, other.segments);
     });
 
     testWidgets('a refusal from the server (finished elsewhere) brings it '

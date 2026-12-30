@@ -63,19 +63,20 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
 
   final DateTime Function() _now;
 
-  /// Ids of the tasks this device has saved timer blocks for, and how to
-  /// forget the blocks of tasks that turn out to be done or dropped. Both
-  /// optional: without them no earlier task is listed.
-  final Future<Set<String>> Function()? _savedBlockTaskIds;
+  /// Ids of the tasks this device holds work for (saved timer blocks, or a
+  /// completion waiting to sync), and how to forget the blocks of tasks that
+  /// turn out to be done or dropped. Both optional: without them no earlier
+  /// task is listed.
+  final Future<Set<String>> Function()? _locallyHeldTaskIds;
   final Future<void> Function(Set<String> taskIds)? _forgetSavedBlocks;
 
   DashboardSupabaseDataSource(
     this._client, {
     DateTime Function()? now,
-    Future<Set<String>> Function()? savedBlockTaskIds,
+    Future<Set<String>> Function()? locallyHeldTaskIds,
     Future<void> Function(Set<String> taskIds)? forgetSavedBlocks,
   }) : _now = now ?? DateTime.now,
-       _savedBlockTaskIds = savedBlockTaskIds,
+       _locallyHeldTaskIds = locallyHeldTaskIds,
        _forgetSavedBlocks = forgetSavedBlocks;
 
   /// Null when never set or not loadable: the streak then has no rest days.
@@ -280,13 +281,14 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     return DashboardPlanDto(plan: [...todays, ...carried]);
   }
 
-  /// Tasks planned for another day that this device has saved blocks for,
-  /// still pending or missed: tapping one resumes its blocks, and a missed
-  /// one can still be completed from them. The saved blocks of tasks that
+  /// Tasks planned for another day that this device holds work for (saved
+  /// blocks, or a completion still waiting to sync), still pending or
+  /// missed: tapping one resumes its blocks, a missed one can still be
+  /// completed from them, and one waiting to sync keeps its label. The saved blocks of tasks that
   /// are done or dropped are forgotten here; nothing else ever deletes them.
   /// A failure here only leaves those tasks out of the list.
   Future<List<DashboardTaskDto>> _carriedTasks(String today) async {
-    final savedIds = _savedBlockTaskIds;
+    final savedIds = _locallyHeldTaskIds;
     if (savedIds == null) return const [];
     try {
       final ids = await savedIds();

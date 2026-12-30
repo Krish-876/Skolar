@@ -151,8 +151,10 @@ def _complete(
 
 
 def _segments(*blocks: tuple[float, int]) -> list[dict]:
-    """[(start seconds from now, length), ...] as p_segments."""
-    return [{"started_at": _at(start), "seconds": seconds} for start, seconds in blocks]
+    """[(start seconds from now, length), ...] as p_segments, sorted by start.
+    Each start is read from the clock once: pass segments[0]["started_at"] as
+    p_started_at, never a second reading (the server wants them equal)."""
+    return [{"started_at": _at(start), "seconds": seconds} for start, seconds in sorted(blocks)]
 
 
 def _complete_blocks(
@@ -168,7 +170,7 @@ def _complete_blocks(
     client_id = client_id or str(uuid.uuid4())
     if logged is not None:
         logged.append(client_id)
-    first = min(start for start, _ in blocks)
+    segments = _segments(*blocks)
     return client.rpc(
         "complete_task",
         {
@@ -176,8 +178,8 @@ def _complete_blocks(
             "p_client_id": client_id,
             "p_duration_seconds": sum(seconds for _, seconds in blocks),
             "p_completed_on": date.today().isoformat(),
-            "p_started_at": _at(first),
-            "p_segments": _segments(*blocks),
+            "p_started_at": segments[0]["started_at"],
+            "p_segments": segments,
         },
     ).execute()
 
@@ -377,6 +379,10 @@ def test_blocks_that_do_not_add_up_are_rejected(authenticated_clients, seeded):
     client_a, _b, user_a_id, _b_id = authenticated_clients
     task_id = seeded(user_a_id)
 
+    # 900 + 500 is 100 seconds short of p_duration_seconds; everything else
+    # (including p_started_at) is valid, so only the sum check can refuse it.
+    segments = _segments((-25 * HOUR, 900), (-24 * HOUR, 500))
+
     def call():
         return client_a.rpc(
             "complete_task",
@@ -385,8 +391,8 @@ def test_blocks_that_do_not_add_up_are_rejected(authenticated_clients, seeded):
                 "p_client_id": str(uuid.uuid4()),
                 "p_duration_seconds": TIMER,
                 "p_completed_on": date.today().isoformat(),
-                "p_started_at": _at(-25 * HOUR),
-                "p_segments": _segments((-25 * HOUR, 900), (-24 * HOUR, 500)),
+                "p_started_at": segments[0]["started_at"],
+                "p_segments": segments,
             },
         ).execute()
 

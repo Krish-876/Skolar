@@ -55,6 +55,9 @@ SELECT pg_temp.ok(
     to_regprocedure('public.complete_task(uuid, uuid, integer, date, timestamptz)') IS NULL,
     'the 5-argument signature is gone');
 SELECT pg_temp.ok(
+    to_regclass('public.activity_log_user_started_idx') IS NOT NULL,
+    'the overlap check has its (user_id, started_at) index');
+SELECT pg_temp.ok(
     has_function_privilege('authenticated', 'public.complete_task(uuid, uuid, integer, date, timestamptz, jsonb)', 'EXECUTE'),
     'authenticated can call complete_task');
 SELECT pg_temp.ok(
@@ -83,6 +86,9 @@ INSERT INTO public.users (id, email) VALUES
 --   ...10 1500 s, first block 80 days old
 --   ...11 1500 s, old 5-argument call
 --   ...12 1500 s, A's task that B tries to complete
+--   ...13 1500 s, old call with completed_on four days back
+--   ...14 1500 s, old call overlapping ...13, same completed_on
+--   ...15 1500 s, a block overlapping a block of ...10 (which started 80 days ago)
 INSERT INTO public.tasks (id, user_id, week_start, planned_for, topic, title, timer_seconds, priority, reason, status, origin) VALUES
     ('a1000000-0000-0000-0000-00000000000a', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date - 2, 'Maths', 'a', 2700, 1, 'r', 'pending', 'student'),
     ('a1000000-0000-0000-0000-00000000000b', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date - 1, 'Physics', 'b', 1500, 1, 'r', 'pending', 'student'),
@@ -96,7 +102,10 @@ INSERT INTO public.tasks (id, user_id, week_start, planned_for, topic, title, ti
     ('a1000000-0000-0000-0000-000000000009', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'invalid', 1500, 1, 'r', 'pending', 'student'),
     ('a1000000-0000-0000-0000-000000000010', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'old blocks', 1500, 1, 'r', 'pending', 'student'),
     ('a1000000-0000-0000-0000-000000000011', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'old call', 1500, 1, 'r', 'pending', 'student'),
-    ('a1000000-0000-0000-0000-000000000012', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'not B''s', 1500, 1, 'r', 'pending', 'student');
+    ('a1000000-0000-0000-0000-000000000012', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'not B''s', 1500, 1, 'r', 'pending', 'student'),
+    ('a1000000-0000-0000-0000-000000000013', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'old date 1', 1500, 1, 'r', 'pending', 'student'),
+    ('a1000000-0000-0000-0000-000000000014', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'old date 2', 1500, 1, 'r', 'pending', 'student'),
+    ('a1000000-0000-0000-0000-000000000015', 'aaaaaaaa-0000-0000-0000-0000000000b1', current_date - 7, current_date, 'Maths', 'late overlap', 1500, 1, 'r', 'pending', 'student');
 
 -- Stands in for Supabase's default table grants, which a local stack built
 -- from the baseline dump lacks (rolled back with everything else). RLS still
@@ -260,6 +269,25 @@ SELECT pg_temp.ok(
                          1500, current_date, now() - interval '80 days',
                          jsonb_build_array(pg_temp.seg('80 days', 900), pg_temp.seg('10 hours', 600))) ->> 'status' = 'done',
     'a first block 80 days old is accepted when the latest is recent');
+
+-- ---- candidates are found by start time, not by completed_on -------------
+-- completed_on is the client's word. Two old calls 3 h and 2 h 50 min ago
+-- (overlapping), both claiming a date four days back: the second is refused.
+SELECT pg_temp.ok(
+    public.complete_task('a1000000-0000-0000-0000-000000000013', 'c1000000-0000-0000-0000-000000000013',
+                         1500, current_date - 4, now() - interval '3 hours') ->> 'status' = 'done',
+    'an old call with completed_on four days back completes');
+SELECT pg_temp.expect_error(
+    $q$SELECT public.complete_task('a1000000-0000-0000-0000-000000000014', gen_random_uuid(), 1500,
+        current_date - 4, now() - interval '2 hours 50 minutes')$q$,
+    'TK005', '%overlaps%');
+-- A session whose first block was 80 days ago is still a candidate for its
+-- recent blocks: ...10 has a block 10 h ago (600 s), and this one overlaps it.
+SELECT pg_temp.expect_error(
+    $q$SELECT public.complete_task('a1000000-0000-0000-0000-000000000015', gen_random_uuid(), 1500, current_date,
+        now() - interval '9 hours 58 minutes',
+        jsonb_build_array(pg_temp.seg('9 hours 58 minutes', 900), pg_temp.seg('8 hours', 600)))$q$,
+    'TK005', '%overlaps%');
 
 -- ---- other checks are unchanged ------------------------------------------
 SELECT pg_temp.expect_error(

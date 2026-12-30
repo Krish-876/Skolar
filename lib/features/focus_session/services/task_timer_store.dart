@@ -4,9 +4,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/models/pending_completion.dart';
 
+/// A task-timer record could not be written, or saved blocks could not be
+/// read. Callers must not treat the data as saved (or as absent).
+class TaskTimerStorageException implements Exception {
+  final String message;
+  const TaskTimerStorageException(this.message);
+
+  @override
+  String toString() => 'TaskTimerStorageException: $message';
+}
+
 /// Local persistence for task timers: the block that is running (so a
 /// restart can tell it was interrupted), the saved blocks of unfinished
 /// tasks, finished tasks waiting to sync, and the run of blocks on one topic.
+///
+/// Writes of completions and saved blocks throw [TaskTimerStorageException]
+/// when the platform reports that nothing was written.
 class TaskTimerStore {
   const TaskTimerStore();
 
@@ -48,7 +61,7 @@ class TaskTimerStore {
     final list = _decode(prefs.getString(_pendingKey))
       ..removeWhere((c) => c.clientId == completion.clientId)
       ..add(completion);
-    await prefs.setString(_pendingKey, _encode(list));
+    await _write(prefs, _pendingKey, _encode(list));
   }
 
   Future<void> removePending(String clientId) async {
@@ -58,7 +71,9 @@ class TaskTimerStore {
     await prefs.setString(_pendingKey, _encode(list));
   }
 
-  /// Saved blocks of every unfinished task, by task id.
+  /// Saved blocks of every unfinished task, by task id. Throws
+  /// [TaskTimerStorageException] when the saved blocks exist but cannot be
+  /// read, so a caller never mistakes them for "nothing saved".
   Future<Map<String, TaskProgress>> loadAllProgress() async {
     final prefs = await SharedPreferences.getInstance();
     return _decodeProgress(prefs.getString(_progressKey));
@@ -71,7 +86,7 @@ class TaskTimerStore {
     final prefs = await SharedPreferences.getInstance();
     final all = _decodeProgress(prefs.getString(_progressKey))
       ..[progress.taskId] = progress;
-    await prefs.setString(_progressKey, _encodeProgress(all));
+    await _write(prefs, _progressKey, _encodeProgress(all));
   }
 
   /// Forgets the saved blocks of [taskIds]: only for tasks that are done
@@ -83,7 +98,7 @@ class TaskTimerStore {
     final all = _decodeProgress(prefs.getString(_progressKey));
     if (!all.keys.any(ids.contains)) return;
     all.removeWhere((id, _) => ids.contains(id));
-    await prefs.setString(_progressKey, _encodeProgress(all));
+    await _write(prefs, _progressKey, _encodeProgress(all));
   }
 
   /// Records one finished block on [topicKey] and returns how many blocks in
@@ -124,15 +139,27 @@ class TaskTimerStore {
   static String _encode(List<PendingCompletion> list) =>
       jsonEncode(list.map((c) => c.toJson()).toList());
 
+  static Future<void> _write(
+    SharedPreferences prefs,
+    String key,
+    String value,
+  ) async {
+    if (!await prefs.setString(key, value)) {
+      throw TaskTimerStorageException('could not write $key');
+    }
+  }
+
   /// Entries are decoded one by one so a corrupt entry loses only itself,
-  /// never the saved blocks of other tasks.
+  /// never the saved blocks of other tasks. A record that cannot be read at
+  /// all throws: treating it as empty would let the next save overwrite
+  /// every task's blocks.
   static Map<String, TaskProgress> _decodeProgress(String? raw) {
     if (raw == null) return {};
     final Map<String, dynamic> map;
     try {
       map = jsonDecode(raw) as Map<String, dynamic>;
     } catch (_) {
-      return {};
+      throw const TaskTimerStorageException('saved blocks are unreadable');
     }
     final out = <String, TaskProgress>{};
     map.forEach((id, value) {

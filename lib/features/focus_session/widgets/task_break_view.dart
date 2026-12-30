@@ -55,123 +55,232 @@ class TaskBreakView extends StatelessWidget {
     final progress = plannedSeconds <= 0
         ? 0.0
         : (savedSeconds / plannedSeconds).clamp(0.0, 1.0);
+    return _ScrollableScreen(
+      children: [
+        Text(
+          'Block saved',
+          key: const Key('task-break-title'),
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        if (taskTitle != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            taskTitle!,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ],
+        const SizedBox(height: 20),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: progress,
+            minHeight: 8,
+            backgroundColor: AppTheme.white.withValues(alpha: 0.08),
+            color: AppTheme.accentPurple,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          taskProgressLabel(savedSeconds, plannedSeconds),
+          key: const Key('task-break-progress'),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const Spacer(),
+        Center(
+          child: Text(
+            onBreak ? _clock(breakSecondsLeft) : 'Break over',
+            style: Theme.of(context).textTheme.displaySmall?.copyWith(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            onBreak
+                ? 'Take a break. You can leave the app; your progress '
+                      'is saved.'
+                : 'Start the next block when you are ready.',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.textSecondary,
+            ),
+          ),
+        ),
+        const Spacer(),
+        if (suggestion != null) ...[
+          _SuggestionCard(
+            task: suggestion!,
+            onSwitch: onSwitch,
+            onDismiss: onDismissSuggestion,
+          ),
+          const SizedBox(height: 16),
+        ],
+        ElevatedButton(
+          key: const Key('task-break-next'),
+          onPressed: onNextBlock,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.accentPurple,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+          ),
+          child: Text(
+            'Start next block (${(nextBlockSeconds / 60).ceil()} min)',
+            style: const TextStyle(
+              fontFamily: 'GoogleSans',
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          key: const Key('task-break-stop'),
+          onPressed: onStop,
+          child: const Text(
+            'Stop here',
+            style: TextStyle(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A full screen whose content scrolls when it does not fit (long titles,
+/// small screens, large text), so its buttons stay reachable. [Spacer]s in
+/// [children] share out any extra height.
+class _ScrollableScreen extends StatelessWidget {
+  const _ScrollableScreen({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
     return Material(
       color: AppTheme.background,
       child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Block saved',
-                key: const Key('task-break-title'),
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontFamily: 'GoogleSans',
-                  color: AppTheme.textPrimary,
-                  fontWeight: FontWeight.w700,
+        child: CustomScrollView(
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
                 ),
               ),
-              if (taskTitle != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  taskTitle!,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 8,
-                  backgroundColor: AppTheme.white.withValues(alpha: 0.08),
-                  color: AppTheme.accentPurple,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                taskProgressLabel(savedSeconds, plannedSeconds),
-                key: const Key('task-break-progress'),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  fontFamily: 'GoogleSans',
-                  color: AppTheme.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const Spacer(),
-              Center(
-                child: Text(
-                  onBreak ? _clock(breakSecondsLeft) : 'Break over',
-                  style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Center(
-                child: Text(
-                  onBreak
-                      ? 'Take a break. You can leave the app; your progress '
-                            'is saved.'
-                      : 'Start the next block when you are ready.',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ),
-              const Spacer(),
-              if (suggestion != null) ...[
-                _SuggestionCard(
-                  task: suggestion!,
-                  onSwitch: onSwitch,
-                  onDismiss: onDismissSuggestion,
-                ),
-                const SizedBox(height: 16),
-              ],
-              ElevatedButton(
-                key: const Key('task-break-next'),
-                onPressed: onNextBlock,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.accentPurple,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(28),
-                  ),
-                ),
-                child: Text(
-                  'Start next block (${(nextBlockSeconds / 60).ceil()} min)',
-                  style: const TextStyle(
-                    fontFamily: 'GoogleSans',
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                key: const Key('task-break-stop'),
-                onPressed: onStop,
-                child: const Text(
-                  'Stop here',
-                  style: TextStyle(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textSecondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+}
+
+/// Shown instead of the timer when a task's saved blocks could not be read,
+/// or a finished block could not be saved: nothing is presented as saved,
+/// and the student can try again or leave.
+class TaskTimerProblemView extends StatelessWidget {
+  const TaskTimerProblemView({
+    super.key,
+    required this.title,
+    required this.message,
+    required this.retryLabel,
+    required this.onRetry,
+    required this.leaveLabel,
+    required this.onLeave,
+    this.busy = false,
+  });
+
+  final String title;
+  final String message;
+  final String retryLabel;
+  final VoidCallback onRetry;
+  final String leaveLabel;
+  final VoidCallback onLeave;
+
+  /// A retry is in progress: both buttons are disabled.
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    return _ScrollableScreen(
+      children: [
+        Text(
+          title,
+          key: const Key('task-problem-title'),
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          message,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        const Spacer(),
+        ElevatedButton(
+          key: const Key('task-problem-retry'),
+          onPressed: busy ? null : onRetry,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.accentPurple,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+          ),
+          child: Text(
+            retryLabel,
+            style: const TextStyle(
+              fontFamily: 'GoogleSans',
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          key: const Key('task-problem-leave'),
+          onPressed: busy ? null : onLeave,
+          child: Text(
+            leaveLabel,
+            style: const TextStyle(
+              fontFamily: 'GoogleSans',
+              color: AppTheme.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -210,6 +319,8 @@ class _SuggestionCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   task.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     fontFamily: 'GoogleSans',
                     color: AppTheme.textPrimary,

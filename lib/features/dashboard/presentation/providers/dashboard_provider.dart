@@ -59,7 +59,7 @@ final dashboardDataSourceProvider = Provider<DashboardDataSource>((ref) {
   final store = ref.read(taskTimerStoreProvider);
   return DashboardSupabaseDataSource(
     Supabase.instance.client,
-    savedBlockTaskIds: () async => (await store.loadAllProgress()).keys.toSet(),
+    locallyHeldTaskIds: () => locallyHeldTaskIds(store),
     forgetSavedBlocks: store.removeProgress,
   );
 });
@@ -122,6 +122,14 @@ final taskTimerStoreProvider = Provider<TaskTimerStore>(
   (ref) => const TaskTimerStore(),
 );
 
+/// Tasks this device holds work for: saved blocks, or a completion still
+/// waiting to sync. An earlier-day task stays listed for either.
+Future<Set<String>> locallyHeldTaskIds(TaskTimerStore store) async {
+  final pending = (await store.loadPending()).map((c) => c.taskId);
+  final saved = (await store.loadAllProgress()).keys;
+  return {...saved, ...pending};
+}
+
 /// Saved timer blocks of unfinished tasks on this device, by task id: the
 /// task list shows "25 of 45 min" from it. Refreshed with
 /// [DashboardPlanNotifier.reloadSavedBlocks] whenever the store changes.
@@ -163,6 +171,9 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
 
   @override
   Future<DashboardPlan> build() async {
+    // invalidateSelf (pull-to-refresh) rebuilds this same instance after
+    // running onDispose: without this, later updates would all be skipped.
+    _disposed = false;
     ref.onDispose(() {
       _disposed = true;
       _retryTimer?.cancel();

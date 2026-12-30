@@ -44,10 +44,16 @@ class BlockResult {
   /// queued locally and the saved blocks are gone.
   final PendingCompletion? completion;
 
+  /// False when writing to the device failed: the block is held in memory
+  /// only ([LocalTaskTimer.hasUnsavedBlock]) until [LocalTaskTimer.retrySave]
+  /// succeeds, and must not be shown as saved.
+  final bool saved;
+
   const BlockResult({
     required this.segment,
     required this.savedSeconds,
     this.completion,
+    this.saved = true,
   });
 }
 
@@ -105,10 +111,14 @@ class LocalTaskTimer {
 
   static const _drift = Duration(seconds: 1);
 
+  /// `complete_task` refuses a total over a day (activity_log's own limit).
+  static const _maxTotalSeconds = 86400;
+
   DateTime? _startedAt;
   int _blockSeconds = 0;
   bool _running = false;
   bool _away = false;
+  bool _unsaved = false;
   Duration _awayAccounted = Duration.zero;
 
   /// True from [start] until [finishBlock] / [reset], including while away.
@@ -131,6 +141,10 @@ class LocalTaskTimer {
   /// The saved blocks already cover the task (its timer may have been
   /// shortened since): [completeSaved] finishes it without another block.
   bool get isCovered => remainingSeconds == 0;
+
+  /// A finished block could not be written to the device: it is counted
+  /// here but not saved. No new block starts until [retrySave] succeeds.
+  bool get hasUnsavedBlock => _unsaved;
 
   /// Length of the running block, or of the next one when none is running.
   int get blockSeconds =>
@@ -163,7 +177,7 @@ class LocalTaskTimer {
   /// the timer is running. A no-op when a block is running or nothing is
   /// left to do.
   Future<void> start() {
-    if (_running || isCovered) return Future.value();
+    if (_running || isCovered || _unsaved) return Future.value();
     _blockSeconds = nextTaskBlockSeconds(remainingSeconds);
     _clock
       ..stop()
@@ -203,7 +217,8 @@ class LocalTaskTimer {
   /// Ends a block that reached its length and saves it, *before* forgetting
   /// the running marker, so a crash in between can only lose the marker.
   /// When the blocks now cover the task, the completion is queued instead
-  /// (and the saved blocks removed, after it is queued).
+  /// (and the saved blocks removed, after it is queued). If writing fails,
+  /// the result says `saved: false` and the block waits for [retrySave].
   ///
   /// Returns null (and discards the block) when the monotonic clock says it
   /// has not actually run its length, e.g. the countdown fired early.
@@ -224,25 +239,22 @@ class LocalTaskTimer {
       } catch (_) {}
       return null;
     }
+    // Overshoot (the countdown fired late) is recorded, but never past the
+    // server's limit for the whole task.
+    final allowance = max(_blockSeconds, _maxTotalSeconds - savedSeconds);
     final segment = TaskSegment(
       startedAt: _startedAt!,
-      seconds: max(_blockSeconds, elapsed.inSeconds),
+      seconds: max(_blockSeconds, min(elapsed.inSeconds, allowance)),
     );
     _segments.add(segment);
+    _unsaved = true;
 
     PendingCompletion? completion;
-    if (isCovered) {
-      completion = _completion();
-      await _store.addPending(completion);
-      try {
-        await _store.removeProgress([taskId]);
-      } catch (_) {}
-    } else {
-      try {
-        await _store.saveProgress(_progress());
-      } catch (_) {
-        // Storage failed: the block is still counted for this screen.
-      }
+    var saved = true;
+    try {
+      completion = await _persist();
+    } catch (_) {
+      saved = false;
     }
     try {
       await _store.clearActive();
@@ -251,7 +263,34 @@ class LocalTaskTimer {
       segment: segment,
       savedSeconds: savedSeconds,
       completion: completion,
+      saved: saved,
     );
+  }
+
+  /// Writes a block that [finishBlock] could not save. Returns the queued
+  /// completion when the blocks cover the task, otherwise null. Throws when
+  /// writing fails again; the block stays held in memory.
+  Future<PendingCompletion?> retrySave() async {
+    if (!_unsaved) return null;
+    return _persist();
+  }
+
+  /// Saves the blocks, or queues the completion when they cover the task.
+  Future<PendingCompletion?> _persist() async {
+    if (isCovered) {
+      final completion = _completion();
+      await _store.addPending(completion);
+      _unsaved = false;
+      try {
+        await _store.removeProgress([taskId]);
+      } catch (_) {
+        // Forgotten on the next plan load (the task will be done).
+      }
+      return completion;
+    }
+    await _store.saveProgress(_progress());
+    _unsaved = false;
+    return null;
   }
 
   /// Queues the completion of a task whose saved blocks already cover it
@@ -303,8 +342,14 @@ class LocalTaskTimer {
     final leftover = await store.loadActive();
     if (leftover == null) return null;
     await store.clearActive();
-    final saved = await store.loadProgress(leftover.taskId);
-    return (taskId: leftover.taskId, savedSeconds: saved?.savedSeconds ?? 0);
+    var savedSeconds = 0;
+    try {
+      savedSeconds =
+          (await store.loadProgress(leftover.taskId))?.savedSeconds ?? 0;
+    } catch (_) {
+      // Unreadable: only the message loses the number.
+    }
+    return (taskId: leftover.taskId, savedSeconds: savedSeconds);
   }
 
   /// Lets tests simulate a fresh process.

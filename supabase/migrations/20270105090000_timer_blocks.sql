@@ -21,6 +21,10 @@
 --   * The overlap check compares the actual blocks with the actual blocks of
 --     earlier sessions (a row without segments is one interval), so a task
 --     paused while another task was done in the gap is accepted.
+--   * The overlap check narrows its candidates by started_at, which it can
+--     bound from the blocks themselves, instead of by completed_on: that date
+--     comes from the client and nothing ties it to when the session ran. A new
+--     index on (user_id, started_at) serves it.
 --   * A missed task can be completed when p_segments is given: the student
 --     did the work in blocks before the planner marked it missed, and the
 --     blocks are kept on the device whatever the task's status. Without
@@ -44,6 +48,12 @@ ALTER TABLE public.activity_log
 COMMENT ON COLUMN public.activity_log.segments IS
     'Blocks of a task session, [{started_at, seconds}] sorted by start, as '
     'written by complete_task. NULL: one interval from started_at.';
+
+-- For complete_task's overlap check, which looks up a user's sessions by
+-- start time. Rows without a start are never compared.
+CREATE INDEX IF NOT EXISTS activity_log_user_started_idx
+    ON public.activity_log (user_id, started_at)
+    WHERE started_at IS NOT NULL;
 
 -- 2. complete_task gains p_segments. Dropped first so the 5-argument version
 -- does not stay callable next to the new one.
@@ -74,6 +84,7 @@ DECLARE
     v_segments jsonb;
     v_first timestamptz;
     v_last timestamptz;
+    v_end timestamptz;
     v_sum bigint;
     v_bad integer;
 BEGIN
@@ -236,6 +247,12 @@ BEGIN
             jsonb_build_object('started_at', p_started_at, 'seconds', v_duration));
     END IF;
 
+    -- When the last block of this call ends.
+    SELECT max((e ->> 'started_at')::timestamptz
+               + make_interval(secs => (e ->> 'seconds')::integer))
+    INTO v_end
+    FROM jsonb_array_elements(v_segments) e;
+
     -- 6. No overlap with another session of this user that has a recorded
     -- start. Each block of this call is compared with each block of the
     -- other session: its segments when it has them (only rows written by
@@ -243,13 +260,17 @@ BEGIN
     -- otherwise the one interval [started_at, started_at + duration].
     -- Strict inequalities: back to back is fine.
     --
-    -- Date filter: a session that overlaps one of these blocks ended after
-    -- that block started, so its device-local completed_on is no earlier than
-    -- the UTC date of the first block minus one day (time zones down to
-    -- UTC-12). There is no upper bound: completed_on is never more than a day
-    -- ahead of the server anyway. The (user_id, completed_on) index narrows
-    -- the scan. A per-user advisory lock serialises concurrent completions so
-    -- two overlapping ones cannot both pass.
+    -- Candidates are narrowed by started_at only; completed_on is the
+    -- client's word and is not tied to when the session ran. Every interval
+    -- of a session lies within [started_at, started_at + span], where span is
+    -- at most a day for a row without segments (duration_seconds <= 86400)
+    -- and under 90 days and 5 minutes for a row with segments (complete_task
+    -- refused a first block more than 90 days old and any block ending in the
+    -- future). So a session can only overlap [v_first, v_end] if it started
+    -- before v_end and less than 91 days before v_first. The
+    -- (user_id, started_at) index serves this. A per-user advisory lock
+    -- serialises concurrent completions so two overlapping ones cannot both
+    -- pass.
     PERFORM pg_advisory_xact_lock(hashtextextended('complete_task:' || v_user_id::text, 0));
 
     IF EXISTS (
@@ -280,7 +301,8 @@ BEGIN
             ) seg
             WHERE al.user_id = v_user_id
               AND al.started_at IS NOT NULL
-              AND al.completed_on >= (v_first AT TIME ZONE 'UTC')::date - 1
+              AND al.started_at < v_end
+              AND al.started_at > v_first - interval '91 days'
         )
         SELECT 1
         FROM mine m

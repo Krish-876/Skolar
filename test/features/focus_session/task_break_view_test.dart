@@ -125,6 +125,77 @@ void main() {
       await pump(tester);
       expect(find.byKey(const Key('task-break-suggestion')), findsNothing);
     });
+
+    testWidgets(
+      'a very long title on a small screen with large text: actions reachable',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final long = List.filled(100, 'Revise heaps').join(' ');
+        final taps = <String>[];
+        await tester.pumpWidget(
+          _wrap(
+            TaskBreakView(
+              taskTitle: long,
+              savedSeconds: 25 * 60,
+              plannedSeconds: 45 * 60,
+              nextBlockSeconds: 20 * 60,
+              breakSecondsLeft: 120,
+              onNextBlock: () => taps.add('next'),
+              onStop: () => taps.add('stop'),
+              suggestion: DashboardTask(
+                id: 'task-b',
+                title: long,
+                subject: 'Physics',
+                timerDuration: const Duration(minutes: 30),
+              ),
+              onSwitch: () {},
+              onDismissSuggestion: () {},
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+        for (final key in ['task-break-next', 'task-break-stop']) {
+          await tester.ensureVisible(find.byKey(Key(key)));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(Key(key)));
+        }
+        expect(taps, ['next', 'stop']);
+      },
+    );
+  });
+
+  group('problem view', () {
+    testWidgets('retry and leave; both disabled while busy', (tester) async {
+      final taps = <String>[];
+      Future<void> pump({required bool busy}) => tester.pumpWidget(
+        _wrap(
+          TaskTimerProblemView(
+            title: 'Block not saved yet',
+            message: 'This block (25 min) couldn\'t be saved on this phone.',
+            retryLabel: 'Save again',
+            onRetry: () => taps.add('retry'),
+            leaveLabel: 'Leave without this block',
+            onLeave: () => taps.add('leave'),
+            busy: busy,
+          ),
+        ),
+      );
+      await pump(busy: false);
+      expect(find.text('Block not saved yet'), findsOneWidget);
+      expect(find.text('Block saved'), findsNothing);
+      await tester.tap(find.byKey(const Key('task-problem-retry')));
+      await tester.tap(find.byKey(const Key('task-problem-leave')));
+      expect(taps, ['retry', 'leave']);
+
+      await pump(busy: true);
+      await tester.tap(find.byKey(const Key('task-problem-retry')));
+      await tester.tap(find.byKey(const Key('task-problem-leave')));
+      expect(taps, ['retry', 'leave']);
+    });
   });
 
   test('topic key: study topic first, else the topic text', () {

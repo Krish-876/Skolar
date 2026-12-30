@@ -115,8 +115,7 @@ _setup(_Server s) {
       dashboardDataSourceProvider.overrideWithValue(
         DashboardSupabaseDataSource(
           client,
-          savedBlockTaskIds: () async =>
-              (await _store.loadAllProgress()).keys.toSet(),
+          locallyHeldTaskIds: () => locallyHeldTaskIds(_store),
           forgetSavedBlocks: _store.removeProgress,
         ),
       ),
@@ -440,6 +439,54 @@ void main() {
         expect((await _store.loadAllProgress()).keys, ['task-missed']);
       },
     );
+
+    test(
+      'an earlier task whose completion is still queued stays listed',
+      () async {
+        // The last block queued the completion and removed the saved blocks;
+        // the server is unreachable, so the task is still pending there.
+        await _store.addPending(
+          PendingCompletion(
+            taskId: 'task-old',
+            clientId: 'uuid-old',
+            startedAt: DateTime.utc(2026, 12, 20, 9),
+            durationSeconds: 1500,
+            completedOn: '2026-12-29',
+          ),
+        );
+        final s = _Server()
+          ..offline = true
+          ..planRows = [_row('pending')]
+          ..savedTaskRows = [
+            _row('pending', id: 'task-old', plannedFor: '2026-12-20'),
+          ];
+        final t = _setup(s);
+        final plan = await t.container.read(dashboardPlanProvider.future);
+
+        expect(plan.tasks.map((t) => t.id), ['task-1', 'task-old']);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          t.container.read(pendingCompletionTaskIdsProvider),
+          contains('task-old'),
+          reason: 'shown as "Saved, will sync"',
+        );
+      },
+    );
+
+    test('saved minutes still update after a pull-to-refresh', () async {
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      final notifier = t.container.read(dashboardPlanProvider.notifier);
+      await t.container.read(dashboardPlanProvider.future);
+      await notifier.refresh();
+
+      await _store.saveProgress(_progress('task-1'));
+      await notifier.reloadSavedBlocks();
+      expect(
+        t.container.read(savedTaskBlocksProvider)['task-1']?.savedSeconds,
+        1500,
+      );
+    });
 
     test('no saved blocks: no extra query', () async {
       final s = _Server()..planRows = [_row('pending')];

@@ -29,6 +29,7 @@ import '../controllers/task_blocks.dart';
 import '../data/models/focus_task_args.dart';
 import '../data/models/pending_completion.dart';
 import '../services/focus_preferences_service.dart';
+import '../services/task_timer_store.dart';
 import '../widgets/task_break_view.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart'
     show DashboardTask;
@@ -155,6 +156,23 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   /// What the "you left the app" snackbar says for a task block (which only
   /// loses the current block).
   String? _taskExitMessage;
+
+  /// The task's saved blocks could not be read, or a finished block could
+  /// not be saved: the problem screen is shown instead of the timer or the
+  /// break, with a retry. Null otherwise.
+  _TaskProblem? _taskProblem;
+  bool _taskProblemBusy = false;
+  String? _taskProblemTaskId;
+
+  /// This page's PiP listener, so dispose only clears it while it is still
+  /// this page's (the next task's page may have installed its own).
+  late final void Function(bool) _pipListener;
+
+  /// The page handed over to another task's timer: the shared state (system
+  /// bars, dock, PiP, notifications, sound, wakelock) was released before
+  /// the switch, and dispose must not touch it again, since by then it can
+  /// belong to the next page.
+  bool _handedOff = false;
   bool _tutorialDontShowAgain = true;
   static const double _trackHorizontalPadding = 6.0;
   static const double _knobSize = 48.0;
@@ -166,11 +184,12 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     super.initState();
     FocusNotificationService.init();
     FocusPipService.init();
-    FocusPipService.onPipModeChanged = (inPip) {
+    _pipListener = (inPip) {
       if (mounted) {
         setState(() => _isInPipMode = inPip);
       }
     };
+    FocusPipService.onPipModeChanged = _pipListener;
     _controller = FocusTimerController(vsync: this);
     _zenAnimController = AnimationController(
       vsync: this,
@@ -292,15 +311,31 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   /// Loads the task's saved blocks and starts its next block. When the saved
   /// blocks already cover the task (its timer was shortened since), the task
   /// is completed straight away instead.
+  ///
+  /// If the saved blocks cannot be read, nothing starts: starting from zero
+  /// would give the task a new client id and the next save would replace
+  /// the blocks already saved. The problem screen offers a retry instead.
   Future<void> _openTask(String taskId) async {
     final store = ref.read(taskTimerStoreProvider);
     TaskProgress? progress;
     try {
       progress = await store.loadProgress(taskId);
     } catch (_) {
-      // Storage unavailable: start without saved blocks.
+      if (!mounted) return;
+      setState(() {
+        _taskProblem = _TaskProblem.load;
+        _taskProblemTaskId = taskId;
+        _taskProblemBusy = false;
+      });
+      return;
     }
     if (!mounted) return;
+    if (_taskProblem != null) {
+      setState(() {
+        _taskProblem = null;
+        _taskProblemBusy = false;
+      });
+    }
     final planned =
         widget.initialDuration?.inSeconds ?? _controller.totalSeconds;
     final task = LocalTaskTimer(
@@ -356,24 +391,32 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     _suggestion = null;
   }
 
+  /// Gives back the state this page shares with the rest of the app: system
+  /// bars, dock, PiP, notifications, sound, wakelock.
+  void _releaseSharedState() {
+    FocusWakelockService.disable();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    FocusPipService.setPipEnabled(false);
+    if (identical(FocusPipService.onPipModeChanged, _pipListener)) {
+      FocusPipService.onPipModeChanged = null;
+    }
+    FocusNotificationService.cancelAll();
+    FocusSoundService.stop();
+    ref.read(dockVisibilityProvider.notifier).state = true;
+  }
+
   @override
   void dispose() {
     _task?.reset();
     _breakTicker?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    FocusWakelockService.disable();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _grace.cancel();
-    FocusPipService.setPipEnabled(false);
-    FocusPipService.onPipModeChanged = null;
-    FocusNotificationService.cancelAll();
-    FocusSoundService.stop();
+    if (!_handedOff) _releaseSharedState();
     _zenAnimController.dispose();
     _startRollController.dispose();
     _entryWipeController.dispose();
     _exitWipeController.dispose();
     _controller.dispose();
-    ref.read(dockVisibilityProvider.notifier).state = true;
     super.dispose();
   }
 
@@ -544,6 +587,37 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       );
       return;
     }
+    if (!result.saved) {
+      // Not written to the phone: never shown as saved. The block is held
+      // on this screen until a retry succeeds.
+      if (!mounted) return;
+      setState(() {
+        _taskProblem = _TaskProblem.save;
+        _taskProblemBusy = false;
+      });
+      return;
+    }
+    await _afterBlockSaved(
+      timer,
+      result.completion,
+      thisTask,
+      tasksBefore,
+      plan: plan,
+      store: store,
+    );
+  }
+
+  /// A finished block is on the phone (saved, or queued as the completion):
+  /// counts it towards the topic run, then completes the task or starts the
+  /// break.
+  Future<void> _afterBlockSaved(
+    LocalTaskTimer timer,
+    PendingCompletion? completion,
+    DashboardTask? thisTask,
+    List<DashboardTask>? tasksBefore, {
+    required DashboardPlanNotifier plan,
+    required TaskTimerStore store,
+  }) async {
     unawaited(plan.reloadSavedBlocks());
 
     var run = 0;
@@ -556,7 +630,6 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       } catch (_) {}
     }
 
-    final completion = result.completion;
     if (completion != null) {
       _task = null;
       if (mounted) await _deliverCompletion(completion, tasksBefore);
@@ -564,6 +637,65 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     }
     if (!mounted) return;
     _startTaskBreak(suggestion: run >= 2 ? _suggestionAfter(thisTask!) : null);
+  }
+
+  /// The problem screen's retry: reads the saved blocks again, or saves the
+  /// held block again.
+  Future<void> _retryTaskProblem() async {
+    final problem = _taskProblem;
+    if (problem == null || _taskProblemBusy) return;
+    setState(() => _taskProblemBusy = true);
+    if (problem == _TaskProblem.load) {
+      final taskId = _taskProblemTaskId;
+      if (taskId != null) await _openTask(taskId);
+      return;
+    }
+    final timer = _task;
+    if (timer == null) return;
+    final tasksBefore = ref.read(dashboardPlanProvider).valueOrNull?.tasks;
+    final thisTask = tasksBefore
+        ?.where((t) => t.id == timer.taskId)
+        .firstOrNull;
+    PendingCompletion? completion;
+    try {
+      completion = await timer.retrySave();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _taskProblemBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Still not saved. Check your phone\'s free space.'),
+          duration: Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _taskProblem = null;
+      _taskProblemBusy = false;
+    });
+    await _afterBlockSaved(
+      timer,
+      completion,
+      thisTask,
+      tasksBefore,
+      plan: ref.read(dashboardPlanProvider.notifier),
+      store: ref.read(taskTimerStoreProvider),
+    );
+  }
+
+  /// The problem screen's "leave": for a block that was not saved, this
+  /// discards it (the blocks saved before stay); a failed read changes
+  /// nothing.
+  void _leaveTaskProblem() {
+    _task?.reset();
+    _task = null;
+    setState(() {
+      _taskProblem = null;
+      _taskProblemBusy = false;
+    });
+    if (context.canPop()) context.pop();
   }
 
   void _startTaskBreak({DashboardTask? suggestion}) {
@@ -624,12 +756,18 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
 
   /// Switches to the suggested task: this page closes (saved blocks stay)
   /// and the dashboard opens the other task's timer.
+  ///
+  /// The next page starts before this one is disposed (the pop completes
+  /// before the exit transition ends), so the shared state is released now
+  /// and dispose leaves it alone.
   void _switchToSuggestion() {
     final next = _suggestion;
     if (next == null) return;
     setState(_endTaskBreak);
     _task = null;
     if (context.canPop()) {
+      _releaseSharedState();
+      _handedOff = true;
       context.pop(FocusTaskArgs(taskId: next.id, duration: next.timerDuration));
     }
   }
@@ -1220,6 +1358,8 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
                   _buildTutorialBottomBar(),
                   if (_breakEndsAt != null && _task != null)
                     Positioned.fill(child: _buildTaskBreak()),
+                  if (_taskProblem != null)
+                    Positioned.fill(child: _buildTaskProblem()),
                 ],
               ),
             ),
@@ -2316,6 +2456,27 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     );
   }
 
+  Widget _buildTaskProblem() {
+    final load = _taskProblem == _TaskProblem.load;
+    final minutes = ((_task?.savedSegments.lastOrNull?.seconds ?? 0) / 60)
+        .round();
+    return TaskTimerProblemView(
+      key: const Key('task-problem'),
+      title: load ? 'Couldn\'t open your saved blocks' : 'Block not saved yet',
+      message: load
+          ? 'Your saved progress on this task couldn\'t be read from this '
+                'phone, so the timer hasn\'t started. Nothing was changed.'
+          : 'This block ($minutes min) couldn\'t be saved on this phone. It '
+                'is kept on this screen: try again before you leave, or it '
+                'will be lost. Blocks saved earlier are safe.',
+      retryLabel: load ? 'Try again' : 'Save again',
+      onRetry: _retryTaskProblem,
+      leaveLabel: load ? 'Go back' : 'Leave without this block',
+      onLeave: _leaveTaskProblem,
+      busy: _taskProblemBusy,
+    );
+  }
+
   Widget _buildTaskBreak() {
     final task = _task!;
     final title = ref
@@ -2891,4 +3052,13 @@ class _ChunkyButtonState extends State<_ChunkyButton> {
       ),
     );
   }
+}
+
+/// Why the task problem screen is shown.
+enum _TaskProblem {
+  /// The task's saved blocks could not be read.
+  load,
+
+  /// A finished block could not be saved.
+  save,
 }

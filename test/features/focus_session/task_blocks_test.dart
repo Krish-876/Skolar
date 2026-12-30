@@ -3,6 +3,9 @@
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Comes with shared_preferences; used to make writes fail.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:Skolar/features/focus_session/controllers/exit_grace_period.dart';
 import 'package:Skolar/features/focus_session/controllers/focus_timer_controller.dart';
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
@@ -43,6 +46,26 @@ class _FakeClock implements ElapsedClock {
       _accumulated + (_mark == null ? Duration.zero : _time.now - _mark!);
 }
 
+/// Prefs whose writes report failure (setString returns false) while
+/// [failing] is set, like a full disk.
+class _FlakyPrefs extends InMemorySharedPreferencesStore {
+  _FlakyPrefs() : super.empty();
+  bool failing = false;
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (failing) return false;
+    return super.setValue(valueType, key, value);
+  }
+}
+
+_FlakyPrefs _useFlakyPrefs() {
+  final prefs = _FlakyPrefs();
+  SharedPreferences.setMockInitialValues({}); // drops the cached instance
+  SharedPreferencesStorePlatform.instance = prefs;
+  return prefs;
+}
+
 const _store = TaskTimerStore();
 const _min = 60;
 
@@ -55,12 +78,15 @@ final _monday = DateTime(2026, 12, 29, 9);
 /// One device "process": a timer for task-a over a fake monotonic clock and a
 /// wall clock that starts at [start].
 class _Device {
-  _Device({required DateTime start, TaskProgress? progress})
-    : wall = start,
-      timer = null {
+  _Device({
+    required DateTime start,
+    TaskProgress? progress,
+    int plannedSeconds = _planned,
+  }) : wall = start,
+       timer = null {
     timer = LocalTaskTimer(
       taskId: 'task-a',
-      plannedSeconds: _planned,
+      plannedSeconds: plannedSeconds,
       progress: progress,
       store: _store,
       clockFactory: () => _FakeClock(time),
@@ -329,4 +355,129 @@ void main() {
       expect(old.toJson().containsKey('segments'), isFalse);
     });
   });
+  group('saving can fail', () {
+    test(
+      'a write that returns false is not "saved"; a retry saves it',
+      () async {
+        final prefs = _useFlakyPrefs();
+        final d = _Device(start: _monday);
+        await d.t.start();
+        d.elapse(const Duration(minutes: 25));
+        prefs.failing = true;
+        final r = await d.t.finishBlock();
+
+        expect(r!.saved, isFalse);
+        expect(r.completion, isNull);
+        expect(d.t.hasUnsavedBlock, isTrue);
+        expect(d.t.savedSeconds, 25 * _min, reason: 'held in memory');
+        await d.t.start();
+        expect(
+          d.t.isRunning,
+          isFalse,
+          reason: 'no new block while one is unsaved',
+        );
+        await expectLater(d.t.retrySave(), throwsA(isA<Exception>()));
+        expect(d.t.hasUnsavedBlock, isTrue);
+
+        prefs.failing = false;
+        expect(await d.t.retrySave(), isNull);
+        expect(d.t.hasUnsavedBlock, isFalse);
+        final saved = await _store.loadProgress('task-a');
+        expect(saved!.clientId, 'uuid-a');
+        expect(saved.savedSeconds, 25 * _min);
+      },
+    );
+
+    test(
+      'the last block: a failed queue write is retried into the completion',
+      () async {
+        final prefs = _useFlakyPrefs();
+        final d = _Device(start: _monday);
+        await d.runBlock();
+        d.elapse(const Duration(minutes: 5));
+        await d.t.start();
+        d.elapse(const Duration(minutes: 20));
+        prefs.failing = true;
+        final r = await d.t.finishBlock();
+        expect(r!.saved, isFalse);
+        expect(r.completion, isNull);
+
+        prefs.failing = false;
+        final c = await d.t.retrySave();
+        expect(c!.durationSeconds, _planned);
+        expect(c.segments, hasLength(2));
+        expect((await _store.loadPending()).single.clientId, 'uuid-a');
+        expect(await _store.loadProgress('task-a'), isNull);
+      },
+    );
+
+    test(
+      'unreadable saved blocks are an error, never "nothing saved"',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'task_timer.progress': 'not json',
+        });
+        await expectLater(
+          _store.loadProgress('task-a'),
+          throwsA(isA<TaskTimerStorageException>()),
+        );
+        // A save would otherwise overwrite every task's blocks.
+        final d = _Device(start: _monday);
+        final r = await d.runBlock();
+        expect(r!.saved, isFalse);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('task_timer.progress'), 'not json');
+      },
+    );
+
+    test(
+      'an interrupted block is still reported when blocks are unreadable',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'task_timer.progress': 'not json',
+        });
+        await _store.saveActive(
+          ActiveTaskTimer(
+            taskId: 'task-a',
+            clientId: 'uuid-a',
+            startedAt: _monday.toUtc(),
+            plannedSeconds: 25 * _min,
+          ),
+        );
+        final r = await LocalTaskTimer.recoverInterrupted(_store);
+        expect(r, (taskId: 'task-a', savedSeconds: 0));
+      },
+    );
+  });
+
+  test(
+    "a late block never takes the task past the server's one-day limit",
+    () async {
+      // A 24-hour task with 23 h 45 min saved: the last block is 15 minutes.
+      final d = _Device(
+        start: _monday,
+        progress: TaskProgress(
+          taskId: 'task-a',
+          clientId: 'uuid-a',
+          segments: [
+            TaskSegment(
+              startedAt: _monday.subtract(const Duration(days: 2)).toUtc(),
+              seconds: 85500,
+            ),
+          ],
+        ),
+        plannedSeconds: 86400,
+      );
+      expect(d.t.blockSeconds, 900);
+      await d.t.start();
+      d.elapse(const Duration(seconds: 1000)); // the countdown fired late
+      final c = (await d.t.finishBlock())!.completion!;
+      expect(c.segments!.last.seconds, 900);
+      expect(c.durationSeconds, 86400);
+      expect(
+        c.durationSeconds,
+        c.segments!.fold<int>(0, (sum, s) => sum + s.seconds),
+      );
+    },
+  );
 }
