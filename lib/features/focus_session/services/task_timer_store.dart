@@ -90,7 +90,7 @@ class TaskTimerStore {
   }
 
   /// Forgets the saved blocks of [taskIds]: only for tasks that are done
-  /// (or whose completion is queued) or dropped.
+  /// or dropped, or that the student chose to start over.
   Future<void> removeProgress(Iterable<String> taskIds) async {
     final ids = taskIds.toSet();
     if (ids.isEmpty) return;
@@ -98,6 +98,33 @@ class TaskTimerStore {
     final all = _decodeProgress(prefs.getString(_progressKey));
     if (!all.keys.any(ids.contains)) return;
     all.removeWhere((id, _) => ids.contains(id));
+    await _write(prefs, _progressKey, _encodeProgress(all));
+  }
+
+  /// The server accepted the completion [clientId] of [taskId]: its saved
+  /// blocks are no longer needed. Blocks saved under another client id (the
+  /// task was started over since) are kept.
+  Future<void> forgetCompletedProgress(String taskId, String clientId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final all = _decodeProgress(prefs.getString(_progressKey));
+    if (all[taskId]?.clientId != clientId) return;
+    all.remove(taskId);
+    await _write(prefs, _progressKey, _encodeProgress(all));
+  }
+
+  /// The server refused the completion [clientId] of [taskId] for good: its
+  /// saved blocks are kept, marked with [message], so they are not sent
+  /// again until the student starts the task over.
+  Future<void> markProgressRejected(
+    String taskId,
+    String clientId,
+    String message,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    final all = _decodeProgress(prefs.getString(_progressKey));
+    final progress = all[taskId];
+    if (progress == null || progress.clientId != clientId) return;
+    all[taskId] = progress.withRejection(message);
     await _write(prefs, _progressKey, _encodeProgress(all));
   }
 

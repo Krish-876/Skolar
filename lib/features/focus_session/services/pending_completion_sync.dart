@@ -36,7 +36,9 @@ class SyncReport {
 
 /// Sends locally saved finished timers to the server, oldest first, always
 /// with the client id they were created with. A record leaves the queue only
-/// when the server has it or has refused it for good.
+/// when the server has it or has refused it for good. The task's saved
+/// blocks are forgotten only once the server has the completion; after a
+/// final refusal they are kept, marked as refused.
 class PendingCompletionSync {
   PendingCompletionSync(this._store, this._send);
 
@@ -80,9 +82,23 @@ class PendingCompletionSync {
         case SendOutcome.synced:
           await _store.removePending(c.clientId);
           synced.add(c);
+          try {
+            await _store.forgetCompletedProgress(c.taskId, c.clientId);
+          } catch (_) {
+            // Forgotten on a later plan load: the task is done.
+          }
         case SendOutcome.rejected:
+          final message = result.message ?? '';
+          // Marked before the record leaves the queue, so the blocks can
+          // never be left unmarked and resubmitted.
+          try {
+            await _store.markProgressRejected(c.taskId, c.clientId, message);
+          } catch (_) {
+            remaining.add(c);
+            continue;
+          }
           await _store.removePending(c.clientId);
-          rejected.add((completion: c, message: result.message ?? ''));
+          rejected.add((completion: c, message: message));
         case SendOutcome.retry:
           remaining.add(c);
       }

@@ -92,7 +92,8 @@ class LocalTaskTimer {
        _awayClock = (clockFactory ?? StopwatchClock.new)(),
        _now = now ?? DateTime.now,
        clientId = progress?.clientId ?? (newId ?? const Uuid().v4)(),
-       _segments = [...?progress?.segments];
+       _segments = [...?progress?.segments],
+       _rejectedMessage = progress?.rejectedMessage;
 
   final String taskId;
 
@@ -108,6 +109,7 @@ class LocalTaskTimer {
   final ElapsedClock _awayClock;
   final DateTime Function() _now;
   final List<TaskSegment> _segments;
+  String? _rejectedMessage;
 
   static const _drift = Duration(seconds: 1);
 
@@ -141,6 +143,12 @@ class LocalTaskTimer {
   /// The saved blocks already cover the task (its timer may have been
   /// shortened since): [completeSaved] finishes it without another block.
   bool get isCovered => remainingSeconds == 0;
+
+  /// Why the server refused the completion made of the saved blocks, or
+  /// null. Refused blocks are kept but not sent again: the student starts
+  /// the task over ([discardSaved]) or leaves it.
+  String? get rejectedMessage => _rejectedMessage;
+  bool get rejected => _rejectedMessage != null;
 
   /// A finished block could not be written to the device: it is counted
   /// here but not saved. No new block starts until [retrySave] succeeds.
@@ -177,7 +185,7 @@ class LocalTaskTimer {
   /// the timer is running. A no-op when a block is running or nothing is
   /// left to do.
   Future<void> start() {
-    if (_running || isCovered || _unsaved) return Future.value();
+    if (_running || isCovered || _unsaved || rejected) return Future.value();
     _blockSeconds = nextTaskBlockSeconds(remainingSeconds);
     _clock
       ..stop()
@@ -216,9 +224,10 @@ class LocalTaskTimer {
 
   /// Ends a block that reached its length and saves it, *before* forgetting
   /// the running marker, so a crash in between can only lose the marker.
-  /// When the blocks now cover the task, the completion is queued instead
-  /// (and the saved blocks removed, after it is queued). If writing fails,
-  /// the result says `saved: false` and the block waits for [retrySave].
+  /// When the blocks now cover the task, the completion is queued as well.
+  /// The saved blocks stay until the server accepts it, or the task is done
+  /// or dropped, so a refusal never loses them. If writing fails, the result
+  /// says `saved: false` and the block waits for [retrySave].
   ///
   /// Returns null (and discards the block) when the monotonic clock says it
   /// has not actually run its length, e.g. the countdown fired early.
@@ -275,38 +284,48 @@ class LocalTaskTimer {
     return _persist();
   }
 
-  /// Saves the blocks, or queues the completion when they cover the task.
+  /// Saves the blocks, then queues the completion when they cover the task.
+  /// Both writes are idempotent (same client id), so a retry after either
+  /// one failed is safe.
   Future<PendingCompletion?> _persist() async {
-    if (isCovered) {
-      final completion = _completion();
-      await _store.addPending(completion);
-      _unsaved = false;
-      try {
-        await _store.removeProgress([taskId]);
-      } catch (_) {
-        // Forgotten on the next plan load (the task will be done).
-      }
-      return completion;
-    }
     await _store.saveProgress(_progress());
+    PendingCompletion? completion;
+    if (isCovered) {
+      completion = _completion();
+      await _store.addPending(completion);
+    }
     _unsaved = false;
-    return null;
-  }
-
-  /// Queues the completion of a task whose saved blocks already cover it
-  /// ([isCovered]). Null when they do not, or when there are none.
-  Future<PendingCompletion?> completeSaved() async {
-    if (_running || !isCovered || _segments.isEmpty) return null;
-    final completion = _completion();
-    await _store.addPending(completion);
-    try {
-      await _store.removeProgress([taskId]);
-    } catch (_) {}
     return completion;
   }
 
-  TaskProgress _progress() =>
-      TaskProgress(taskId: taskId, clientId: clientId, segments: _segments);
+  /// Queues the completion of a task whose saved blocks already cover it
+  /// ([isCovered]). Null when they do not, when there are none, or when the
+  /// server already refused them ([rejectedMessage]): those are only ever
+  /// discarded by the student ([discardSaved]). Throws when the queue
+  /// cannot be written; the saved blocks are untouched.
+  Future<PendingCompletion?> completeSaved() async {
+    if (_running || !isCovered || _segments.isEmpty || rejected) return null;
+    final completion = _completion();
+    await _store.addPending(completion);
+    return completion;
+  }
+
+  /// The student chose to start the task over: its saved blocks are
+  /// discarded. Throws when that cannot be written.
+  Future<void> discardSaved() async {
+    if (_running) return;
+    await _store.removeProgress([taskId]);
+    _segments.clear();
+    _rejectedMessage = null;
+    _unsaved = false;
+  }
+
+  TaskProgress _progress() => TaskProgress(
+    taskId: taskId,
+    clientId: clientId,
+    segments: _segments,
+    rejectedMessage: _rejectedMessage,
+  );
 
   PendingCompletion _completion() {
     final local = _now();

@@ -106,24 +106,41 @@ class TaskProgress {
   final String clientId;
   final List<TaskSegment> segments;
 
+  /// Set when the server refused the completion made of these blocks for
+  /// good (the reason to show). The blocks are kept, but are never sent
+  /// again on their own: the student decides to start the task over.
+  final String? rejectedMessage;
+
   const TaskProgress({
     required this.taskId,
     required this.clientId,
     required this.segments,
+    this.rejectedMessage,
   });
 
   int get savedSeconds => segments.fold(0, (sum, s) => sum + s.seconds);
+
+  bool get rejected => rejectedMessage != null;
 
   TaskProgress withSegment(TaskSegment segment) => TaskProgress(
     taskId: taskId,
     clientId: clientId,
     segments: [...segments, segment],
+    rejectedMessage: rejectedMessage,
+  );
+
+  TaskProgress withRejection(String message) => TaskProgress(
+    taskId: taskId,
+    clientId: clientId,
+    segments: segments,
+    rejectedMessage: message,
   );
 
   Map<String, dynamic> toJson() => {
     'taskId': taskId,
     'clientId': clientId,
     'segments': segments.map((s) => s.toJson()).toList(),
+    if (rejectedMessage != null) 'rejectedMessage': rejectedMessage,
   };
 
   factory TaskProgress.fromJson(Map<String, dynamic> json) => TaskProgress(
@@ -132,5 +149,6 @@ class TaskProgress {
     segments: (json['segments'] as List<dynamic>)
         .map((e) => TaskSegment.fromJson(e as Map<String, dynamic>))
         .toList(),
+    rejectedMessage: json['rejectedMessage'] as String?,
   );
 }

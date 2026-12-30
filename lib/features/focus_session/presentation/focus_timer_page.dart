@@ -345,9 +345,33 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       store: store,
     );
     _task = task;
+    if (task.rejected) {
+      // The server refused these blocks for good: they are never resent on
+      // their own. The student starts over or leaves them.
+      setState(() {
+        _taskProblem = _TaskProblem.rejected;
+        _taskProblemTaskId = taskId;
+        _taskProblemBusy = false;
+      });
+      return;
+    }
     if (task.isCovered) {
       final tasksBefore = ref.read(dashboardPlanProvider).valueOrNull?.tasks;
-      final completion = await task.completeSaved();
+      final PendingCompletion? completion;
+      try {
+        completion = await task.completeSaved();
+      } catch (_) {
+        // Not queued; the saved blocks are untouched. Retrying reads them
+        // again and queues the completion again (same client id).
+        _task = null;
+        if (!mounted) return;
+        setState(() {
+          _taskProblem = _TaskProblem.complete;
+          _taskProblemTaskId = taskId;
+          _taskProblemBusy = false;
+        });
+        return;
+      }
       _task = null;
       if (completion != null && mounted) {
         await _deliverCompletion(completion, tasksBefore);
@@ -645,7 +669,30 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     final problem = _taskProblem;
     if (problem == null || _taskProblemBusy) return;
     setState(() => _taskProblemBusy = true);
-    if (problem == _TaskProblem.load) {
+    if (problem == _TaskProblem.rejected) {
+      final taskId = _taskProblemTaskId;
+      final task = _task;
+      if (taskId == null || task == null) return;
+      try {
+        await task.discardSaved();
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _taskProblemBusy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Couldn\'t clear the old blocks. Try again.'),
+            duration: Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+      _task = null;
+      unawaited(ref.read(dashboardPlanProvider.notifier).reloadSavedBlocks());
+      // No saved blocks now: a fresh timer with a new client id.
+      await _openTask(taskId);
+      return;
+    }
+    if (problem == _TaskProblem.load || problem == _TaskProblem.complete) {
       final taskId = _taskProblemTaskId;
       if (taskId != null) await _openTask(taskId);
       return;
@@ -2457,21 +2504,49 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   }
 
   Widget _buildTaskProblem() {
-    final load = _taskProblem == _TaskProblem.load;
+    final problem = _taskProblem!;
     final minutes = ((_task?.savedSegments.lastOrNull?.seconds ?? 0) / 60)
         .round();
+    final saved = ((_task?.savedSeconds ?? 0) / 60).round();
+    final (title, message, retry, leave) = switch (problem) {
+      _TaskProblem.load => (
+        'Couldn\'t open your saved blocks',
+        'Your saved progress on this task couldn\'t be read from this phone, '
+            'so the timer hasn\'t started. Nothing was changed.',
+        'Try again',
+        'Go back',
+      ),
+      _TaskProblem.save => (
+        'Block not saved yet',
+        'This block ($minutes min) couldn\'t be saved on this phone. It is '
+            'kept on this screen: try again before you leave, or it will be '
+            'lost. Blocks saved earlier are safe.',
+        'Save again',
+        'Leave without this block',
+      ),
+      _TaskProblem.complete => (
+        'Task not saved as done yet',
+        'Your saved blocks already cover this task, but finishing it '
+            'couldn\'t be saved on this phone. Your blocks are safe.',
+        'Try again',
+        'Go back',
+      ),
+      _TaskProblem.rejected => (
+        'These blocks can\'t finish the task',
+        '${_task?.rejectedMessage ?? ''}\n\nStarting over discards the '
+            '$saved min saved on this phone and starts a new timer for this '
+            'task.',
+        'Start over',
+        'Go back',
+      ),
+    };
     return TaskTimerProblemView(
       key: const Key('task-problem'),
-      title: load ? 'Couldn\'t open your saved blocks' : 'Block not saved yet',
-      message: load
-          ? 'Your saved progress on this task couldn\'t be read from this '
-                'phone, so the timer hasn\'t started. Nothing was changed.'
-          : 'This block ($minutes min) couldn\'t be saved on this phone. It '
-                'is kept on this screen: try again before you leave, or it '
-                'will be lost. Blocks saved earlier are safe.',
-      retryLabel: load ? 'Try again' : 'Save again',
+      title: title,
+      message: message.trim(),
+      retryLabel: retry,
       onRetry: _retryTaskProblem,
-      leaveLabel: load ? 'Go back' : 'Leave without this block',
+      leaveLabel: leave,
       onLeave: _leaveTaskProblem,
       busy: _taskProblemBusy,
     );
@@ -3061,4 +3136,10 @@ enum _TaskProblem {
 
   /// A finished block could not be saved.
   save,
+
+  /// Saved blocks cover the task, but its completion could not be queued.
+  complete,
+
+  /// The server refused the completion made of the saved blocks for good.
+  rejected,
 }

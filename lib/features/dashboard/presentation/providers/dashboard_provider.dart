@@ -283,6 +283,10 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     if (_disposed) return report;
 
     await _publishPending();
+    if (report.synced.isNotEmpty || report.rejected.isNotEmpty) {
+      // Saved blocks were forgotten (accepted) or marked refused.
+      unawaited(reloadSavedBlocks());
+    }
     if (report.synced.isNotEmpty && _latestSyncedPlan != null) {
       state = AsyncData(_latestSyncedPlan!);
       ref

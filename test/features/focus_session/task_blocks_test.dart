@@ -11,6 +11,7 @@ import 'package:Skolar/features/focus_session/controllers/focus_timer_controller
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
 import 'package:Skolar/features/focus_session/controllers/task_blocks.dart';
 import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
+import 'package:Skolar/features/focus_session/services/pending_completion_sync.dart';
 import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 
 class _Time {
@@ -178,9 +179,9 @@ void main() {
       ]);
       expect((await _store.loadPending()).single.segments, c.segments);
       expect(
-        await _store.loadProgress('task-a'),
-        isNull,
-        reason: 'the blocks now live in the queued completion',
+        (await _store.loadProgress('task-a'))!.segments,
+        c.segments,
+        reason: 'kept, with the last block, until the server accepts it',
       );
     });
 
@@ -307,7 +308,10 @@ void main() {
       final c = await d.t.completeSaved();
       expect(c!.durationSeconds, 50 * _min);
       expect(c.segments, progress.segments);
-      expect(await _store.loadProgress('task-a'), isNull);
+      expect(
+        (await _store.loadProgress('task-a'))!.segments,
+        progress.segments,
+      );
       expect((await _store.loadPending()).single.clientId, 'uuid-a');
     });
   });
@@ -407,7 +411,7 @@ void main() {
         expect(c!.durationSeconds, _planned);
         expect(c.segments, hasLength(2));
         expect((await _store.loadPending()).single.clientId, 'uuid-a');
-        expect(await _store.loadProgress('task-a'), isNull);
+        expect((await _store.loadProgress('task-a'))!.segments, hasLength(2));
       },
     );
 
@@ -480,4 +484,99 @@ void main() {
       );
     },
   );
+
+  group('saved blocks and the server\'s answer', () {
+    Future<_Device> finishTask() async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      d.elapse(const Duration(minutes: 5));
+      await d.runBlock();
+      return d;
+    }
+
+    PendingCompletionSync sync(SendResult answer) =>
+        PendingCompletionSync(_store, (_) async => answer);
+
+    test('accepted: the saved blocks are forgotten', () async {
+      await finishTask();
+      final r = await sync(const SendResult.synced()).flush();
+      expect(r.synced, hasLength(1));
+      expect(await _store.loadProgress('task-a'), isNull);
+      expect(await _store.loadPending(), isEmpty);
+    });
+
+    test('no answer: the saved blocks and the completion stay', () async {
+      await finishTask();
+      await sync(const SendResult.retry()).flush();
+      expect((await _store.loadProgress('task-a'))!.rejected, isFalse);
+      expect(await _store.loadPending(), hasLength(1));
+    });
+
+    test(
+      'refused for good: the blocks are kept, marked, never resent',
+      () async {
+        await finishTask();
+        final r = await sync(
+          const SendResult.rejected('Latest block is more than 7 days ago'),
+        ).flush();
+        expect(r.rejected, hasLength(1));
+        expect(await _store.loadPending(), isEmpty);
+        final kept = (await _store.loadProgress('task-a'))!;
+        expect(kept.savedSeconds, _planned);
+        expect(kept.rejectedMessage, 'Latest block is more than 7 days ago');
+
+        // Tapping the task again: nothing is queued, nothing starts.
+        final again = _Device(start: _monday, progress: kept);
+        expect(again.t.rejected, isTrue);
+        expect(await again.t.completeSaved(), isNull);
+        await again.t.start();
+        expect(again.t.isRunning, isFalse);
+        expect(await _store.loadPending(), isEmpty);
+
+        // Starting over is the student's choice, and only then are they gone.
+        await again.t.discardSaved();
+        expect(await _store.loadProgress('task-a'), isNull);
+      },
+    );
+
+    test(
+      'a stale answer never forgets blocks saved after a start-over',
+      () async {
+        await finishTask();
+        await _store.saveProgress(
+          TaskProgress(
+            taskId: 'task-a',
+            clientId: 'uuid-new',
+            segments: [TaskSegment(startedAt: _monday.toUtc(), seconds: 60)],
+          ),
+        );
+        await sync(const SendResult.synced()).flush();
+        expect((await _store.loadProgress('task-a'))!.clientId, 'uuid-new');
+      },
+    );
+
+    test(
+      'covered blocks whose queue write fails are kept for a retry',
+      () async {
+        final progress = TaskProgress(
+          taskId: 'task-a',
+          clientId: 'uuid-a',
+          segments: [
+            TaskSegment(startedAt: _monday.toUtc(), seconds: 50 * _min),
+          ],
+        );
+        final prefs = _useFlakyPrefs();
+        await _store.saveProgress(progress);
+        final d = _Device(start: _monday, progress: progress);
+        prefs.failing = true;
+        await expectLater(
+          d.t.completeSaved(),
+          throwsA(isA<TaskTimerStorageException>()),
+        );
+        prefs.failing = false;
+        expect((await _store.loadProgress('task-a'))!.savedSeconds, 50 * _min);
+        expect((await d.t.completeSaved())!.durationSeconds, 50 * _min);
+      },
+    );
+  });
 }
