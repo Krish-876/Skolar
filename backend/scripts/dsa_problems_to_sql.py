@@ -2,7 +2,7 @@
 
 The CSV has the columns topic,title,url,kind (a header row with those names is
 optional); kind is "new" or "revision". The output is one INSERT into
-public.dsa_problems (see supabase/migrations/20270106090000_dsa_daily_tasks.sql)
+public.dsa_problems (see supabase/migrations/20270107090000_dsa_daily_tasks.sql)
 that you run yourself, for example in the Supabase SQL editor. Nothing is sent
 anywhere and nothing is written to the repository.
 
@@ -146,7 +146,7 @@ SELECT '{uid}', base.last + v.n, v.topic, v.title, v.url, v.kind
 ON CONFLICT (user_id, url_key) DO UPDATE SET kind = 'new'
  WHERE dsa_problems.kind = 'revision' AND EXCLUDED.kind = 'new' AND dsa_problems.status = 'todo';
 COMMIT;
-"""
+"""  # noqa: S608 - written to a file the student runs by hand, never executed here; uid is a parsed UUID and every text value goes through _literal
 
 
 def report(duplicates: list[Duplicate], out: TextIO) -> None:

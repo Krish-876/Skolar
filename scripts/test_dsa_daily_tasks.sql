@@ -1,5 +1,5 @@
 -- ============================================================
--- Daily DSA tasks (20270106090000_dsa_daily_tasks.sql): plan_today,
+-- Daily DSA tasks (20270107090000_dsa_daily_tasks.sql): plan_today,
 -- record_problem_result, start_topic_check, the drop trigger, the url key,
 -- the table rules and RLS.
 --
