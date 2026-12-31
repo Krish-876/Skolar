@@ -57,15 +57,17 @@ final activityLogServiceProvider = Provider<ActivityLogService>(
 /// Kept as a separate Provider so tests can override it with a
 /// DashboardDummyDataSource without touching anything else.
 final dashboardDataSourceProvider = Provider<DashboardDataSource>((ref) {
-  final store = ref.read(taskTimerStoreProvider);
+  // The store is read on each call: it follows the signed-in account.
+  TaskTimerStore store() => ref.read(taskTimerStoreProvider);
   return DashboardSupabaseDataSource(
     Supabase.instance.client,
-    locallyHeldTaskIds: () => locallyHeldTaskIds(store),
-    // Done or dropped: saved blocks and refused ones go. Blocks still
-    // waiting to be reported stay and are sent: they count either way.
+    locallyHeldTaskIds: () => locallyHeldTaskIds(store()),
+    // Done or dropped: saved blocks and refused ones go (unsent blocks are
+    // queued first, and still sent: they count either way).
     forgetSavedBlocks: (ids) async {
-      await store.removeProgress(ids);
-      await store.forgetRefusedBlocks(ids);
+      final s = store();
+      await s.removeProgress(ids);
+      await s.forgetRefusedBlocks(ids);
     },
   );
 });
@@ -123,9 +125,20 @@ final debugTaskSectionStateProvider = StateProvider<DebugTaskSectionState>(
 /// had swiped to.
 final dashboardRefreshSignalProvider = StateProvider<int>((ref) => 0);
 
-/// Local persistence for task timers. Overridable in tests.
+/// Local persistence for task timers, for the signed-in account only: other
+/// accounts' records on this device are kept but never read, shown or sent.
+/// A new store is made when the account changes. Overridable in tests.
 final taskTimerStoreProvider = Provider<TaskTimerStore>(
-  (ref) => const TaskTimerStore(),
+  (ref) => TaskTimerStore.forAccount(ref.watch(signedInUserIdProvider)),
+);
+
+/// The account whose session the Supabase client is using right now (null
+/// when signed out). Read synchronously before and after every send, so a
+/// record is never sent, nor its answer applied, under another account.
+/// Overridable in tests.
+final liveUserIdProvider = Provider<String? Function()>(
+  (ref) =>
+      () => Supabase.instance.client.auth.currentUser?.id,
 );
 
 /// Tasks this device holds work for: saved blocks, or a completion still
@@ -171,24 +184,53 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
   PendingCompletionSync? _sync;
   PendingBlockSync? _blockSync;
 
-  PendingCompletionSync get _syncer => _sync ??= PendingCompletionSync(
-    ref.read(taskTimerStoreProvider),
-    _sendCompletion,
-  );
+  /// The signed-in account's queue. A new one after an account change; a
+  /// pass still running for the previous account finishes on its own and
+  /// stops sending as soon as that account is no longer signed in.
+  PendingCompletionSync get _syncer {
+    final store = ref.read(taskTimerStoreProvider);
+    final current = _sync;
+    if (current != null && current.userId == store.userId) return current;
+    return _sync = PendingCompletionSync(
+      store,
+      _sendCompletion,
+      stillCurrent: _isCurrent(store),
+    );
+  }
 
-  PendingBlockSync get _blockSyncer => _blockSync ??= PendingBlockSync(
-    ref.read(taskTimerStoreProvider),
-    _sendBlock,
-  );
+  PendingBlockSync get _blockSyncer {
+    final store = ref.read(taskTimerStoreProvider);
+    final current = _blockSync;
+    if (current != null && current.userId == store.userId) return current;
+    return _blockSync = PendingBlockSync(
+      store,
+      _sendBlock,
+      stillCurrent: _isCurrent(store),
+    );
+  }
+
+  /// Whether [store]'s account is the one the client is signed in as now.
+  bool Function() _isCurrent(TaskTimerStore store) {
+    final live = ref.read(liveUserIdProvider);
+    return () => store.userId != null && live() == store.userId;
+  }
 
   @override
   Future<DashboardPlan> build() async {
     // invalidateSelf (pull-to-refresh) rebuilds this same instance after
     // running onDispose: without this, later updates would all be skipped.
     _disposed = false;
+    // Another account: a new plan, its own saved blocks and its own queue.
+    // listen + invalidateSelf, not watch: a sync still running for the old
+    // account may use ref until it notices the change and stops.
+    ref.listen<String?>(signedInUserIdProvider, (previous, next) {
+      if (previous != next) ref.invalidateSelf();
+    });
     ref.onDispose(() {
       _disposed = true;
       _retryTimer?.cancel();
+      // Cleared, or `??=` in syncPending would never start a new one.
+      _retryTimer = null;
     });
     final result = await ref.read(_getDashboardPlanProvider)(const NoParams());
     final plan = result.fold(
@@ -295,9 +337,14 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
       ),
     );
     return result.fold(
-      (failure) => failure is TaskRejectedFailure
-          ? SendResult.rejected(failure.message)
-          : const SendResult.retry(),
+      (failure) => switch (failure) {
+        // Queued before completions had an account: "not this account's
+        // task", never a reason to drop it.
+        TaskNotOwnedFailure() when c.ownerId == null =>
+          const SendResult.notOwner(),
+        TaskRejectedFailure() => SendResult.rejected(failure.message),
+        _ => const SendResult.retry(),
+      },
       (plan) {
         _latestSyncedPlan = plan;
         return const SendResult.synced();
@@ -344,15 +391,23 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
   /// Final refusals are shown once via [taskActionErrorProvider] unless
   /// [surfaceRejections] is false (the caller reports them itself).
   Future<SyncReport> syncPending({bool surfaceRejections = true}) async {
+    final syncer = _syncer;
+    final blockSyncer = _blockSyncer;
+    final stillCurrent = _isCurrent(ref.read(taskTimerStoreProvider));
     await _publishPending();
     BlockSyncReport blocks;
     try {
-      blocks = await _blockSyncer.flush();
+      blocks = await blockSyncer.flush();
     } catch (_) {
       blocks = const BlockSyncReport(); // local storage unavailable
     }
-    final report = (await _syncer.flush()).withRefusedBlocks(blocks.refused);
+    final report = (await syncer.flush()).withRefusedBlocks(blocks.refused);
     if (_disposed) return report;
+    if (!stillCurrent()) {
+      // The account changed during the pass: nothing of it is shown to the
+      // new account (its own sync runs when its plan loads).
+      return report;
+    }
 
     await _publishPending();
     if (report.synced.isNotEmpty ||

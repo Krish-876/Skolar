@@ -13,13 +13,28 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart'
+    show SignedInUserId, signedInUserIdProvider;
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
 import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
 import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-const _store = TaskTimerStore();
+/// The signed-in account in these tests, and its records.
+const _me = 'user-1';
+const _store = TaskTimerStore.forAccount(_me);
+
+/// The signed-in account, which a test can switch ([_Account.set]).
+class _Account extends SignedInUserId {
+  _Account(this._first);
+  final String? _first;
+
+  @override
+  String? build() => _first;
+
+  void set(String? id) => state = id;
+}
 
 /// Prefs whose writes report failure (setString returns false) while
 /// [failing] is set, or only for keys containing [failingKey].
@@ -90,6 +105,9 @@ class _Server {
 
   /// When set, only this RPC answers with [rpcErrorCode].
   String? rpcErrorOnly;
+
+  /// Runs while an RPC is in flight (e.g. the account changes meanwhile).
+  void Function()? duringRpc;
   List<Map<String, dynamic>> planRows = [];
 
   /// Answer to the query for tasks this device has saved blocks for
@@ -105,6 +123,7 @@ class _Server {
       rpcBodies.add(jsonDecode(r.body) as Map<String, dynamic>);
       final name = r.url.pathSegments.last;
       rpcNames.add(name);
+      duringRpc?.call();
       final fails =
           rpcErrorCode != null &&
           (rpcErrorOnly == null || rpcErrorOnly == name);
@@ -165,7 +184,7 @@ const _stats = ProgressStats(
   int Function() statsBuilds,
   int Function() forecastBuilds,
 })
-_setup(_Server s) {
+_setup(_Server s, {String? user = _me, String? Function()? live}) {
   var builds = 0;
   var forecasts = 0;
   final client = SupabaseClient(
@@ -173,14 +192,23 @@ _setup(_Server s) {
     'anon-key',
     httpClient: MockClient(s.handle),
   );
-  final container = ProviderContainer(
+  late final ProviderContainer container;
+  container = ProviderContainer(
     overrides: [
       dashboardDataSourceProvider.overrideWithValue(
         DashboardSupabaseDataSource(
           client,
-          locallyHeldTaskIds: () => locallyHeldTaskIds(_store),
-          forgetSavedBlocks: _store.removeProgress,
+          locallyHeldTaskIds: () =>
+              locallyHeldTaskIds(container.read(taskTimerStoreProvider)),
+          forgetSavedBlocks: (ids) =>
+              container.read(taskTimerStoreProvider).removeProgress(ids),
         ),
+      ),
+      signedInUserIdProvider.overrideWith(() => _Account(user)),
+      // The client's live session: the signed-in account unless a test
+      // says otherwise (an account switch the auth stream has not told yet).
+      liveUserIdProvider.overrideWithValue(
+        live ?? () => container.read(signedInUserIdProvider),
       ),
       progressStatsProvider.overrideWith((ref) async {
         builds++;
@@ -388,6 +416,148 @@ void main() {
         t.container.read(taskActionErrorProvider),
         contains('current block was discarded'),
       );
+    });
+  });
+
+  group('records belong to the account that made them', () {
+    const a = TaskTimerStore.forAccount('user-a');
+    const b = TaskTimerStore.forAccount('user-b');
+
+    _Account account(ProviderContainer c) =>
+        c.read(signedInUserIdProvider.notifier) as _Account;
+
+    /// Signs [id] in and lets its plan load and its startup sync run.
+    Future<void> signIn(ProviderContainer c, String? id) async {
+      account(c).set(id);
+      if (id != null) await c.read(dashboardPlanProvider.future);
+      await pumpEventQueue();
+    }
+
+    /// A 25-min block account A did offline: saved and waiting to be sent.
+    Future<void> blockOfA() async {
+      final seg = TaskSegment(
+        startedAt: DateTime.utc(2026, 12, 29, 9),
+        seconds: 1500,
+        id: 'block-a',
+        day: '2026-12-29',
+      );
+      await a.saveProgress(
+        TaskProgress(taskId: 'task-a', clientId: 'uuid-a', segments: [seg]),
+      );
+      await a.addBlock(
+        PendingBlock(blockId: 'block-a', taskId: 'task-a', segment: seg),
+      );
+    }
+
+    test('A saves offline, signs out, B syncs, A signs back in: the block is '
+        'still sent and counted', () async {
+      final s = _Server()..offline = true;
+      final t = _setup(s, user: 'user-a');
+      await signIn(t.container, 'user-a');
+      await blockOfA();
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+      expect(await a.loadBlocks(), hasLength(1), reason: 'offline: kept');
+
+      await signIn(t.container, null); // sign-out clears nothing
+      s.offline = false;
+      s.rpcNames.clear();
+      s.tableQueries.clear();
+      await signIn(t.container, 'user-b');
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+      expect(s.rpcNames, isEmpty, reason: "B never sends A's block");
+      expect(
+        s.tableQueries.where((q) => q.queryParameters.containsKey('id')),
+        isEmpty,
+        reason: "B's plan does not ask for A's tasks",
+      );
+      expect(t.container.read(savedTaskBlocksProvider), isEmpty);
+      expect(await b.loadBlocks(), isEmpty);
+      expect(await a.loadBlocks(), hasLength(1), reason: 'A\'s, untouched');
+      expect(await a.loadProgress('task-a'), isNotNull);
+
+      await signIn(t.container, 'user-a');
+      expect(s.rpcNames, ['log_task_block']);
+      expect(s.rpcBodies.single['p_block_id'], 'block-a');
+      expect(s.rpcBodies.single['p_completed_on'], '2026-12-29');
+      expect(await a.loadBlocks(), isEmpty);
+      expect((await a.loadProgress('task-a'))!.segments.single.logged, isTrue);
+      expect(
+        t.container.read(savedTaskBlocksProvider)['task-a']!.savedSeconds,
+        1500,
+      );
+    });
+
+    test('the account changes while a block is in flight: the answer is not '
+        'applied and the block is kept', () async {
+      final s = _Server()
+        ..rpcErrorCode =
+            '42501' // what B's session gets for A's task
+        ..rpcErrorOnly = 'log_task_block';
+      final t = _setup(s, user: 'user-a');
+      await signIn(t.container, 'user-a');
+      await blockOfA();
+      s.duringRpc = () => account(t.container).set('user-b');
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+
+      final kept = await a.loadBlocks();
+      expect(kept.single.blockId, 'block-a');
+      expect(kept.single.refused, isNull, reason: 'never refused for good');
+      expect((await a.loadProgress('task-a'))!.refusedSegments, isEmpty);
+      expect(t.container.read(taskActionErrorProvider), isNull);
+    });
+
+    test('the live session already changed: nothing of A is sent', () async {
+      final s = _Server();
+      String? live = 'user-b'; // switched; the auth stream not heard yet
+      final t = _setup(s, user: 'user-a', live: () => live);
+      await signIn(t.container, 'user-a');
+      await blockOfA();
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+      expect(s.rpcNames, isEmpty);
+      expect(await a.loadBlocks(), hasLength(1));
+    });
+
+    test('an unowned queued completion that gets 42501 is kept for other '
+        'accounts, never deleted or refused', () async {
+      // Queued before completions had an account.
+      const device = TaskTimerStore();
+      await device.addPending(_pending());
+      final s = _Server()
+        ..rpcErrorCode = '42501'
+        ..rpcErrorMessage = 'not your task';
+      final t = _setup(s, user: 'user-b');
+      await signIn(t.container, 'user-b');
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending();
+      expect(report.rejected, isEmpty);
+      expect(t.container.read(taskActionErrorProvider), isNull);
+      final stored = (await device.loadPending()).single;
+      expect(stored.clientId, 'uuid-1');
+      expect(stored.notOwnedBy, ['user-b']);
+
+      // B does not try it again; A still does, and it goes through.
+      s.rpcNames.clear();
+      await t.container.read(dashboardPlanProvider.notifier).syncPending();
+      expect(s.rpcNames, isEmpty);
+      s
+        ..rpcErrorCode = null
+        ..planRows = [_row('done')];
+      await signIn(t.container, 'user-a');
+      expect(s.rpcNames, ['complete_task']);
+      expect(await device.loadPending(), isEmpty);
+    });
+
+    test('an owned completion that gets 42501 is refused as before', () async {
+      final s = _Server()..rpcErrorCode = '42501';
+      final t = _setup(s, user: 'user-a');
+      await signIn(t.container, 'user-a');
+      await a.addPending(_pending());
+      final report = await t.container
+          .read(dashboardPlanProvider.notifier)
+          .syncPending(surfaceRejections: false);
+      expect(report.rejected.single.completion.clientId, 'uuid-1');
+      expect(await a.loadPending(), isEmpty);
     });
   });
 

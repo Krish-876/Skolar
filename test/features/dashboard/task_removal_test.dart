@@ -211,6 +211,9 @@ class _Harness {
     studyTopicsRepositoryProvider.overrideWithValue(topics),
     studentGoalsRepositoryProvider.overrideWithValue(goals),
     signedInUserIdProvider.overrideWith(_User.new),
+    liveUserIdProvider.overrideWithValue(
+      () => container.read(signedInUserIdProvider),
+    ),
   ];
 }
 
@@ -774,7 +777,8 @@ void main() {
     testWidgets('a deleted task\'s saved timer blocks are forgotten', (
       tester,
     ) async {
-      const store = TaskTimerStore();
+      // The signed-in account's records (_User is 'user-a').
+      const store = TaskTimerStore.forAccount('user-a');
       TaskProgress saved(String taskId) => TaskProgress(
         taskId: taskId,
         clientId: 'c-$taskId',
@@ -889,6 +893,9 @@ void main() {
       expect(h.source.log, contains('remove:student-1'));
 
       h.signInAs('user-b');
+      // The new account's own plan loads; only what the stale answer does
+      // is checked below.
+      await tester.pumpAndSettle();
       h.source.log.clear();
       gate.complete();
       await tester.pumpAndSettle();
@@ -904,9 +911,9 @@ void main() {
       final gate = h.source.removeGate = Completer<void>();
       await _delete(tester, 'Lab report', 'Delete task');
       await tester.pump(const Duration(seconds: 5));
-      final statsBefore = h.statsBuilds;
-
       h.signInAs(null);
+      await tester.pumpAndSettle(); // the account change itself reloads
+      final statsBefore = h.statsBuilds;
       h.source.log.clear();
       gate.complete();
       await tester.pumpAndSettle();

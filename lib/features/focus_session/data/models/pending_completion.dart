@@ -30,6 +30,16 @@ class PendingCompletion {
   /// interval from [startedAt].
   final List<TaskSegment>? segments;
 
+  /// The account that finished the task (its user id). Null for a
+  /// completion queued before records were tied to an account: any account
+  /// may try it, and one that the server says does not own the task is
+  /// listed in [notOwnedBy] and never tries it again.
+  final String? ownerId;
+
+  /// Accounts the server answered "not your task" (42501) for an unowned
+  /// completion. The completion is kept for the others, never deleted.
+  final List<String> notOwnedBy;
+
   const PendingCompletion({
     required this.taskId,
     required this.clientId,
@@ -37,7 +47,21 @@ class PendingCompletion {
     required this.durationSeconds,
     required this.completedOn,
     this.segments,
+    this.ownerId,
+    this.notOwnedBy = const [],
   });
+
+  PendingCompletion copyWith({String? ownerId, List<String>? notOwnedBy}) =>
+      PendingCompletion(
+        taskId: taskId,
+        clientId: clientId,
+        startedAt: startedAt,
+        durationSeconds: durationSeconds,
+        completedOn: completedOn,
+        segments: segments,
+        ownerId: ownerId ?? this.ownerId,
+        notOwnedBy: notOwnedBy ?? this.notOwnedBy,
+      );
 
   Map<String, dynamic> toJson() => {
     'taskId': taskId,
@@ -46,6 +70,8 @@ class PendingCompletion {
     'durationSeconds': durationSeconds,
     'completedOn': completedOn,
     if (segments != null) 'segments': segments!.map((s) => s.toJson()).toList(),
+    if (ownerId != null) 'ownerId': ownerId,
+    if (notOwnedBy.isNotEmpty) 'notOwnedBy': notOwnedBy,
   };
 
   factory PendingCompletion.fromJson(Map<String, dynamic> json) =>
@@ -58,6 +84,10 @@ class PendingCompletion {
         segments: (json['segments'] as List<dynamic>?)
             ?.map((e) => TaskSegment.fromJson(e as Map<String, dynamic>))
             .toList(),
+        ownerId: json['ownerId'] as String?,
+        notOwnedBy: [
+          ...?(json['notOwnedBy'] as List<dynamic>?)?.cast<String>(),
+        ],
       );
 }
 
@@ -73,18 +103,31 @@ class ActiveTaskTimer {
   /// Length of this block.
   final int plannedSeconds;
 
+  /// The account running it (its user id).
+  final String? ownerId;
+
   const ActiveTaskTimer({
     required this.taskId,
     required this.clientId,
     required this.startedAt,
     required this.plannedSeconds,
+    this.ownerId,
   });
+
+  ActiveTaskTimer withOwner(String? ownerId) => ActiveTaskTimer(
+    taskId: taskId,
+    clientId: clientId,
+    startedAt: startedAt,
+    plannedSeconds: plannedSeconds,
+    ownerId: ownerId,
+  );
 
   Map<String, dynamic> toJson() => {
     'taskId': taskId,
     'clientId': clientId,
     'startedAt': startedAt.toUtc().toIso8601String(),
     'plannedSeconds': plannedSeconds,
+    if (ownerId != null) 'ownerId': ownerId,
   };
 
   factory ActiveTaskTimer.fromJson(Map<String, dynamic> json) =>
@@ -93,6 +136,7 @@ class ActiveTaskTimer {
         clientId: json['clientId'] as String,
         startedAt: DateTime.parse(json['startedAt'] as String).toUtc(),
         plannedSeconds: json['plannedSeconds'] as int,
+        ownerId: json['ownerId'] as String?,
       );
 }
 
@@ -111,12 +155,27 @@ class TaskProgress {
   /// again on their own: the student decides to start the task over.
   final String? rejectedMessage;
 
+  /// The account that saved these blocks (its user id).
+  final String? ownerId;
+
   const TaskProgress({
     required this.taskId,
     required this.clientId,
     required this.segments,
     this.rejectedMessage,
+    this.ownerId,
   });
+
+  /// A copy with other [segments] (and optionally an owner); everything else
+  /// is kept.
+  TaskProgress copyWith({List<TaskSegment>? segments, String? ownerId}) =>
+      TaskProgress(
+        taskId: taskId,
+        clientId: clientId,
+        segments: segments ?? this.segments,
+        rejectedMessage: rejectedMessage,
+        ownerId: ownerId ?? this.ownerId,
+      );
 
   /// Seconds that count toward the task: every block the server did not
   /// refuse.
@@ -132,18 +191,15 @@ class TaskProgress {
 
   bool get rejected => rejectedMessage != null;
 
-  TaskProgress withSegment(TaskSegment segment) => TaskProgress(
-    taskId: taskId,
-    clientId: clientId,
-    segments: [...segments, segment],
-    rejectedMessage: rejectedMessage,
-  );
+  TaskProgress withSegment(TaskSegment segment) =>
+      copyWith(segments: [...segments, segment]);
 
   TaskProgress withRejection(String message) => TaskProgress(
     taskId: taskId,
     clientId: clientId,
     segments: segments,
     rejectedMessage: message,
+    ownerId: ownerId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -151,6 +207,7 @@ class TaskProgress {
     'clientId': clientId,
     'segments': segments.map((s) => s.toJson()).toList(),
     if (rejectedMessage != null) 'rejectedMessage': rejectedMessage,
+    if (ownerId != null) 'ownerId': ownerId,
   };
 
   factory TaskProgress.fromJson(Map<String, dynamic> json) => TaskProgress(
@@ -160,6 +217,7 @@ class TaskProgress {
         .map((e) => TaskSegment.fromJson(e as Map<String, dynamic>))
         .toList(),
     rejectedMessage: json['rejectedMessage'] as String?,
+    ownerId: json['ownerId'] as String?,
   );
 }
 
@@ -174,11 +232,16 @@ class PendingBlock {
   final TaskSegment segment;
   final String? refused;
 
+  /// The account that did the block (its user id). Only that account ever
+  /// sends it.
+  final String? ownerId;
+
   const PendingBlock({
     required this.blockId,
     required this.taskId,
     required this.segment,
     this.refused,
+    this.ownerId,
   });
 
   PendingBlock withRefusal(String message) => PendingBlock(
@@ -186,6 +249,15 @@ class PendingBlock {
     taskId: taskId,
     segment: segment,
     refused: message,
+    ownerId: ownerId,
+  );
+
+  PendingBlock withOwner(String? ownerId) => PendingBlock(
+    blockId: blockId,
+    taskId: taskId,
+    segment: segment,
+    refused: refused,
+    ownerId: ownerId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -193,6 +265,7 @@ class PendingBlock {
     'taskId': taskId,
     'segment': segment.toJson(),
     if (refused != null) 'refused': refused,
+    if (ownerId != null) 'ownerId': ownerId,
   };
 
   factory PendingBlock.fromJson(Map<String, dynamic> json) => PendingBlock(
@@ -200,5 +273,6 @@ class PendingBlock {
     taskId: json['taskId'] as String,
     segment: TaskSegment.fromJson(json['segment'] as Map<String, dynamic>),
     refused: json['refused'] as String?,
+    ownerId: json['ownerId'] as String?,
   );
 }

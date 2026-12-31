@@ -290,6 +290,12 @@ class LocalTaskTimer {
     } catch (_) {
       saved = false;
     }
+    if (saved) {
+      // A block refused by a sync while this one ran no longer counts:
+      // re-read before deciding the task is covered and building the
+      // completion from these blocks.
+      await _adoptStored();
+    }
     if (saved && isCovered) {
       try {
         completion = await _queueCompletion();
@@ -318,6 +324,7 @@ class LocalTaskTimer {
   Future<PendingCompletion?> retrySave() async {
     if (!_unsaved) return null;
     await _saveBlock(_segments.last);
+    await _adoptStored(); // a refusal since the failed save no longer counts
     if (!isCovered) {
       onBlockSaved?.call();
       return null;

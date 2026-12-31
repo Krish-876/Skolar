@@ -16,6 +16,7 @@ import '../datasources/dashboard_supabase_datasource.dart'
         AddTaskException,
         RemoveTaskException,
         TaskBlockException,
+        TaskCompletionError,
         TaskCompletionException;
 
 class DashboardRepositoryImpl implements DashboardRepository {
@@ -94,7 +95,11 @@ class DashboardRepositoryImpl implements DashboardRepository {
       );
       return Right(dto.toEntity());
     } on TaskCompletionException catch (e) {
-      return Left(TaskRejectedFailure(e.message));
+      return Left(
+        e.error == TaskCompletionError.notFound
+            ? TaskNotOwnedFailure(e.message)
+            : TaskRejectedFailure(e.message),
+      );
     } on PostgrestException catch (e) {
       // The server answered, so the connection is fine: don't blame it.
       debugPrint('complete_task failed: code=${e.code} message=${e.message}');

@@ -29,6 +29,7 @@ import '../controllers/task_blocks.dart';
 import '../data/models/focus_task_args.dart';
 import '../data/models/pending_completion.dart';
 import '../services/focus_preferences_service.dart';
+import '../services/pending_completion_sync.dart';
 import '../services/task_timer_store.dart';
 import '../widgets/task_break_view.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart'
@@ -849,6 +850,9 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
   /// already saved on the phone; it is sent now, and if that fails it stays
   /// queued and is retried with the same UUID, shown as "Saved, will sync"
   /// until it goes through.
+  ///
+  /// A completion another pass handled first is told apart with
+  /// [completionFate].
   Future<void> _deliverCompletion(
     PendingCompletion completion,
     List<DashboardTask>? tasksBefore,
@@ -858,15 +862,45 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     final topicQuestion = ref.read(finishedTopicQuestionProvider.notifier);
     final celebration = ref.read(streakCelebrationProvider);
     final router = GoRouter.of(context);
+    final store = ref.read(taskTimerStoreProvider);
     final finishedTask = tasksBefore
         ?.where((t) => t.id == completion.taskId)
         .firstOrNull;
     unawaited(plan.reloadSavedBlocks());
 
     final report = await plan.syncPending(surfaceRejections: false);
-    final refused = report.refusedBlocks
+    var refused = report.refusedBlocks
         .where((r) => r.block.taskId == completion.taskId)
         .toList();
+    var rejected = report.rejected
+        .where((r) => r.completion.clientId == completion.clientId)
+        .toList();
+    var synced = report.synced.any((c) => c.clientId == completion.clientId);
+    if (refused.isEmpty && rejected.isEmpty && !synced) {
+      // Another pass (a block's background sync) may have handled it first:
+      // what left the queue tells which. Never "Saved, will sync" for a
+      // completion that is no longer queued.
+      final fate = await completionFate(store, completion);
+      switch (fate) {
+        case CompletionWithdrawn(:final segment):
+          refused = [
+            (
+              block: PendingBlock(
+                blockId: segment.id ?? '',
+                taskId: completion.taskId,
+                segment: segment,
+              ),
+              message: segment.refused ?? '',
+            ),
+          ];
+        case CompletionRejected(:final message):
+          rejected = [(completion: completion, message: message)];
+        case CompletionAccepted():
+          synced = true;
+        case CompletionWaiting():
+          break;
+      }
+    }
     if (refused.isNotEmpty) {
       // A block was not counted, so the task is not finished after all; the
       // dashboard shows why (taskActionErrorProvider).
@@ -885,9 +919,6 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       if (mounted && context.canPop()) context.pop();
       return;
     }
-    final rejected = report.rejected
-        .where((r) => r.completion.clientId == completion.clientId)
-        .toList();
     if (rejected.isNotEmpty) {
       messenger.showSnackBar(
         SnackBar(
@@ -898,7 +929,6 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
       );
       return;
     }
-    final synced = report.synced.any((c) => c.clientId == completion.clientId);
     messenger.showSnackBar(
       SnackBar(
         content: Text(synced ? 'Task completed.' : 'Saved, will sync'),

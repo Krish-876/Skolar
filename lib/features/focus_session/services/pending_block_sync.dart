@@ -30,9 +30,18 @@ class BlockSyncReport {
 /// (where it stops counting toward the task); a completion already queued
 /// with it is withdrawn, since the task is no longer covered.
 class PendingBlockSync {
-  PendingBlockSync(this._store, this._send);
+  /// [stillCurrent]: as for [PendingCompletionSync], so a block is only ever
+  /// sent, and its answer applied, while its own account is signed in.
+  PendingBlockSync(this._store, this._send, {bool Function()? stillCurrent})
+    : _stillCurrent = stillCurrent ?? _always;
+
+  static bool _always() => true;
 
   final TaskTimerStore _store;
+  final bool Function() _stillCurrent;
+
+  /// The account this outbox works for.
+  String? get userId => _store.userId;
   final Future<SendResult> Function(PendingBlock block) _send;
   Future<BlockSyncReport>? _running;
 
@@ -64,11 +73,19 @@ class PendingBlockSync {
     final remaining = <PendingBlock>[];
     for (final b in await _store.loadBlocks()) {
       if (b.refused != null) continue;
+      if (!_stillCurrent()) {
+        remaining.add(b);
+        continue;
+      }
       final SendResult result;
       try {
         result = await _send(b);
       } catch (_) {
         remaining.add(b);
+        continue;
+      }
+      if (!_stillCurrent()) {
+        remaining.add(b); // answer may be for another session: resent later
         continue;
       }
       switch (result.outcome) {
@@ -91,7 +108,7 @@ class PendingBlockSync {
             continue;
           }
           refused.add((block: b, message: message));
-        case SendOutcome.retry:
+        case SendOutcome.retry || SendOutcome.notOwner:
           remaining.add(b);
       }
     }

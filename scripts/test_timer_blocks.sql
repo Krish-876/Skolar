@@ -49,6 +49,16 @@ LANGUAGE sql AS $$
     SELECT ((now() - p_ago + make_interval(secs => p_seconds)) AT TIME ZONE 'UTC')::date
 $$;
 
+-- How long before now() "Monday" minute p_min falls: 10:00 UTC three days
+-- ago, plus p_min. Both Monday blocks end on that one UTC date whatever the
+-- time of day the test runs (relative hours could straddle midnight), and
+-- no other fixture block ends on it.
+CREATE FUNCTION pg_temp.mon(p_min integer) RETURNS interval
+LANGUAGE sql AS $$
+    SELECT now() - ((((now() AT TIME ZONE 'UTC')::date - 3) + time '10:00'
+                     + make_interval(mins => p_min)) AT TIME ZONE 'UTC')
+$$;
+
 -- log_task_block for a block that started p_ago before now(), on its UTC day.
 CREATE FUNCTION pg_temp.log(p_id uuid, p_task uuid, p_ago interval, p_seconds integer) RETURNS text
 LANGUAGE sql AS $$
@@ -380,26 +390,26 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"cccccccc-0000-0000-0000-0000000000b3","role":"authenticated"}', true),
        set_config('request.jwt.claim.sub', 'cccccccc-0000-0000-0000-0000000000b3', true);
 
--- ---- Monday / Wednesday: 50 min two days ago, 25 min today ---------------
--- The first two blocks were done two days ago and sent only now (offline):
--- they keep their own day.
-SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c1', '54 hours', 1500) = 'logged', 'block 1 logged');
-SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c2', 'c1000000-0000-0000-0000-0000000000c1', '53 hours', 1500) = 'logged', 'block 2 logged');
+-- ---- Monday / Wednesday: 50 min three days ago, 25 min today -------------
+-- The first two blocks were done three days ago (10:00 and 11:00 UTC) and
+-- sent only now (offline): they keep their own day.
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c1', pg_temp.mon(0), 1500) = 'logged', 'block 1 logged');
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c2', 'c1000000-0000-0000-0000-0000000000c1', pg_temp.mon(60), 1500) = 'logged', 'block 2 logged');
 SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c3', 'c1000000-0000-0000-0000-0000000000c1', '1 hour', 1500) = 'logged', 'block 3 logged');
 
 -- Retry of the same block (same id), and the same block under a new id.
-SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c1', '54 hours', 1500) = 'already_logged',
+SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c1', 'c1000000-0000-0000-0000-0000000000c1', pg_temp.mon(0), 1500) = 'already_logged',
     'the same block id again is already logged');
-SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c1', '54 hours', 1500) = 'already_logged',
+SELECT pg_temp.ok(pg_temp.log(gen_random_uuid(), 'c1000000-0000-0000-0000-0000000000c1', pg_temp.mon(0), 1500) = 'already_logged',
     'the same block under another id is already logged');
 
 -- The task is completed from its logged blocks: marked done, nothing added.
 SELECT pg_temp.ok(
     public.complete_task('c1000000-0000-0000-0000-0000000000c1', 'd1000000-0000-0000-0000-0000000000c1',
-        4500, current_date, now() - interval '54 hours',
+        4500, current_date, now() - pg_temp.mon(0),
         jsonb_build_array(
-            pg_temp.seg('54 hours', 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c1', 'day', pg_temp.end_day('54 hours', 1500)),
-            pg_temp.seg('53 hours', 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c2', 'day', pg_temp.end_day('53 hours', 1500)),
+            pg_temp.seg(pg_temp.mon(0), 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c1', 'day', pg_temp.end_day(pg_temp.mon(0), 1500)),
+            pg_temp.seg(pg_temp.mon(60), 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c2', 'day', pg_temp.end_day(pg_temp.mon(60), 1500)),
             pg_temp.seg('1 hour', 1500) || jsonb_build_object('id', 'b1000000-0000-0000-0000-0000000000c3', 'day', pg_temp.end_day('1 hour', 1500))))
     ->> 'status' = 'done',
     'the task is completed from its logged blocks');
@@ -412,18 +422,18 @@ SELECT pg_temp.ok(
     'the task is done');
 SELECT pg_temp.ok(
     public.complete_task('c1000000-0000-0000-0000-0000000000c1', 'd1000000-0000-0000-0000-0000000000c1',
-        4500, current_date, now() - interval '54 hours',
-        jsonb_build_array(pg_temp.seg('54 hours', 1500), pg_temp.seg('53 hours', 1500), pg_temp.seg('1 hour', 1500)))
+        4500, current_date, now() - pg_temp.mon(0),
+        jsonb_build_array(pg_temp.seg(pg_temp.mon(0), 1500), pg_temp.seg(pg_temp.mon(60), 1500), pg_temp.seg('1 hour', 1500)))
     ->> 'status' = 'already_completed',
     'a retry of that completion is already completed');
 SELECT pg_temp.ok(pg_temp.log('b1000000-0000-0000-0000-0000000000c3', 'c1000000-0000-0000-0000-0000000000c1', '1 hour', 1500) = 'already_logged',
     'a block report arriving after the completion adds nothing');
 
--- Monday 50, Wednesday 25 (two days apart here), one task studied each day.
+-- Monday 50, Wednesday 25 (three days apart here), one task studied each day.
 SELECT pg_temp.ok(
     (SELECT counted_focus_seconds = 3000 AND sessions = 1
      FROM public.get_activity_daily(current_date - 10, current_date + 1)
-     WHERE day = pg_temp.end_day('54 hours', 1500))
+     WHERE day = pg_temp.end_day(pg_temp.mon(0), 1500))
     AND (SELECT counted_focus_seconds >= 1500
          FROM public.get_activity_daily(current_date - 10, current_date + 1)
          WHERE day = pg_temp.end_day('1 hour', 1500)),

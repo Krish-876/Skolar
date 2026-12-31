@@ -522,8 +522,17 @@ void main() {
 
     test('no answer: the saved blocks and the completion stay', () async {
       await finishTask();
-      await sync(const SendResult.retry()).flush();
-      expect((await _store.loadProgress('task-a'))!.rejected, isFalse);
+      await logBlocks(); // else the completion waits and is never sent
+      var sent = 0;
+      final r = await PendingCompletionSync(_store, (_) async {
+        sent++;
+        return const SendResult.retry();
+      }).flush();
+      expect(sent, 1, reason: 'the completion was actually tried');
+      expect(r.remaining, hasLength(1));
+      final kept = (await _store.loadProgress('task-a'))!;
+      expect(kept.rejected, isFalse);
+      expect(kept.savedSeconds, _planned);
       expect(await _store.loadPending(), hasLength(1));
     });
 
@@ -850,6 +859,264 @@ void main() {
         final s = blockSync((_) => const SendResult.synced());
         await s.sync.flush();
         expect(s.calls.single.blockId, 'block-1');
+      },
+    );
+  });
+
+  group('closing a task never loses a block', () {
+    // Saved, but never queued: the app stopped between the two writes.
+    Future<void> savedNotQueued() => _store.saveProgress(
+      TaskProgress(
+        taskId: 'task-a',
+        clientId: 'uuid-a',
+        segments: [
+          TaskSegment(
+            startedAt: _monday.toUtc(),
+            seconds: 25 * _min,
+            id: 'block-1',
+            day: '2026-12-29',
+          ),
+        ],
+      ),
+    );
+
+    test(
+      'saved blocks not yet queued are queued before they are forgotten',
+      () async {
+        await savedNotQueued();
+        expect(await _store.loadBlocks(), isEmpty);
+        // The task is dropped (or done) before any sync queued the block.
+        await _store.removeProgress({'task-a'});
+        expect(await _store.loadProgress('task-a'), isNull);
+        final queued = (await _store.loadBlocks()).single;
+        expect(queued.blockId, 'block-1');
+        expect(queued.segment.day, '2026-12-29');
+      },
+    );
+
+    test('if queuing them fails, nothing is forgotten', () async {
+      final prefs = _useFlakyPrefs();
+      await savedNotQueued();
+      prefs.failingKey = 'task_timer.blocks';
+      await expectLater(
+        _store.removeProgress({'task-a'}),
+        throwsA(isA<TaskTimerStorageException>()),
+      );
+      prefs.failingKey = null;
+      expect((await _store.loadProgress('task-a'))!.savedSeconds, 25 * _min);
+    });
+
+    test('blocks already sent are not queued again', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      await PendingBlockSync(
+        _store,
+        (_) async => const SendResult.synced(),
+      ).flush();
+      await _store.removeProgress({'task-a'});
+      expect(await _store.loadBlocks(), isEmpty);
+    });
+  });
+
+  group('a block refused meanwhile', () {
+    test('a failed last save, then an earlier block refused: Save again does '
+        'not complete the task with it', () async {
+      final prefs = _useFlakyPrefs();
+      final d = _Device(start: _monday);
+      await d.runBlock(); // block-1, 25 min
+      d.elapse(const Duration(minutes: 5));
+      await d.t.start();
+      d.elapse(const Duration(minutes: 20));
+      prefs.failing = true;
+      expect((await d.t.finishBlock())!.saved, isFalse);
+      prefs.failing = false;
+
+      // A background sync refuses block-1 before the retry.
+      await _store.markBlock('task-a', 'block-1', refused: 'It overlaps.');
+      expect(await d.t.retrySave(), isNull, reason: 'not covered any more');
+      expect(await _store.loadPending(), isEmpty);
+      expect(d.t.savedSeconds, 20 * _min);
+      expect(d.t.isCovered, isFalse);
+    });
+
+    test('refused while the last block ran: no completion with it', () async {
+      final d = _Device(start: _monday);
+      await d.runBlock();
+      d.elapse(const Duration(minutes: 5));
+      await d.t.start();
+      d.elapse(const Duration(minutes: 20));
+      await _store.markBlock('task-a', 'block-1', refused: 'It overlaps.');
+      final r = (await d.t.finishBlock())!;
+      expect(r.completion, isNull);
+      expect(r.savedSeconds, 20 * _min);
+    });
+  });
+
+  group('what became of a completion', () {
+    Future<PendingCompletion> finished() async {
+      final d = _Device(start: _monday, plannedSeconds: 25 * _min);
+      return (await d.runBlock())!.completion!;
+    }
+
+    test('still queued: waiting', () async {
+      final c = await finished();
+      expect(await completionFate(_store, c), isA<CompletionWaiting>());
+    });
+
+    test('withdrawn for a refused block: that block and its reason', () async {
+      final c = await finished();
+      await PendingBlockSync(
+        _store,
+        (_) async => const SendResult.rejected('It overlaps.'),
+      ).flush();
+      final fate = await completionFate(_store, c);
+      expect(fate, isA<CompletionWithdrawn>());
+      expect((fate as CompletionWithdrawn).segment.refused, 'It overlaps.');
+    });
+
+    test('refused for good: the reason', () async {
+      final c = await finished();
+      await PendingBlockSync(
+        _store,
+        (_) async => const SendResult.synced(),
+      ).flush();
+      await PendingCompletionSync(
+        _store,
+        (_) async => const SendResult.rejected('Dropped.'),
+      ).flush();
+      final fate = await completionFate(_store, c);
+      expect((fate as CompletionRejected).message, 'Dropped.');
+    });
+
+    test('accepted by another pass', () async {
+      final c = await finished();
+      await PendingBlockSync(
+        _store,
+        (_) async => const SendResult.synced(),
+      ).flush();
+      await PendingCompletionSync(
+        _store,
+        (_) async => const SendResult.synced(),
+      ).flush();
+      expect(await completionFate(_store, c), isA<CompletionAccepted>());
+    });
+  });
+
+  group('one account per record', () {
+    const a = TaskTimerStore.forAccount('user-a');
+    const b = TaskTimerStore.forAccount('user-b');
+    const signedOut = TaskTimerStore.forAccount(null);
+    final seg = TaskSegment(
+      startedAt: _monday.toUtc(),
+      seconds: 1500,
+      id: 'block-1',
+      day: '2026-12-29',
+    );
+    PendingCompletion done(String clientId) => PendingCompletion(
+      taskId: 'task-$clientId',
+      clientId: clientId,
+      startedAt: _monday.toUtc(),
+      durationSeconds: 1500,
+      completedOn: '2026-12-29',
+    );
+
+    test('each account sees and changes only its own records', () async {
+      await a.saveProgress(
+        TaskProgress(taskId: 'task-a', clientId: 'c-a', segments: [seg]),
+      );
+      await a.addBlock(
+        PendingBlock(blockId: 'block-1', taskId: 'task-a', segment: seg),
+      );
+      await a.addPending(done('c-a'));
+      await a.saveActive(
+        ActiveTaskTimer(
+          taskId: 'task-a',
+          clientId: 'c-a',
+          startedAt: _monday.toUtc(),
+          plannedSeconds: 1500,
+        ),
+      );
+
+      expect(await b.loadAllProgress(), isEmpty);
+      expect(await b.loadBlocks(), isEmpty);
+      expect(await b.loadPending(), isEmpty);
+      expect(await b.loadActive(), isNull);
+      expect(await signedOut.loadPending(), isEmpty);
+
+      // B's removals and cleanups leave A's records alone.
+      await b.removeProgress({'task-a'});
+      await b.removeBlock('block-1');
+      await b.removePending('c-a');
+      await b.clearActive();
+      await b.forgetRefusedBlocks({'task-a'});
+      expect((await a.loadProgress('task-a'))!.ownerId, 'user-a');
+      expect((await a.loadBlocks()).single.ownerId, 'user-a');
+      expect((await a.loadPending()).single.ownerId, 'user-a');
+      expect((await a.loadActive())!.ownerId, 'user-a');
+      await expectLater(
+        b.saveProgress(
+          TaskProgress(taskId: 'task-a', clientId: 'c-b', segments: [seg]),
+        ),
+        throwsA(isA<TaskTimerStorageException>()),
+        reason: "B can never overwrite A's saved blocks",
+      );
+    });
+
+    test('signed out, nothing is written', () async {
+      await expectLater(
+        signedOut.addPending(done('c-x')),
+        throwsA(isA<TaskTimerStorageException>()),
+      );
+      expect(await const TaskTimerStore().loadPending(), isEmpty);
+    });
+
+    test('an unowned completion: any account may try it until the server '
+        'says it is not theirs; never deleted for that', () async {
+      await const TaskTimerStore().addPending(done('legacy'));
+      expect((await a.loadPending()).single.clientId, 'legacy');
+      expect((await b.loadPending()).single.clientId, 'legacy');
+
+      final r = await PendingCompletionSync(
+        b,
+        (_) async => const SendResult.notOwner(),
+      ).flush();
+      expect(r.rejected, isEmpty);
+      expect(await b.loadPending(), isEmpty, reason: 'B stops trying it');
+      expect((await a.loadPending()).single.clientId, 'legacy');
+      expect((await const TaskTimerStore().loadPending()).single.notOwnedBy, [
+        'user-b',
+      ]);
+    });
+
+    test(
+      'an account change mid-pass stops sending and applies no answer',
+      () async {
+        await a.addBlock(
+          PendingBlock(blockId: 'block-1', taskId: 'task-a', segment: seg),
+        );
+        await a.addBlock(
+          PendingBlock(
+            blockId: 'block-2',
+            taskId: 'task-a',
+            segment: TaskSegment(
+              startedAt: _monday.add(const Duration(hours: 1)).toUtc(),
+              seconds: 1500,
+              id: 'block-2',
+              day: '2026-12-29',
+            ),
+          ),
+        );
+        var signedIn = 'user-a';
+        final sent = <String>[];
+        final r = await PendingBlockSync(a, (block) async {
+          sent.add(block.blockId);
+          signedIn = 'user-b'; // switched while this one was in flight
+          return const SendResult.rejected('not found');
+        }, stillCurrent: () => signedIn == 'user-a').flush();
+        expect(sent, ['block-1'], reason: 'nothing more sent after the switch');
+        expect(r.refused, isEmpty);
+        expect(r.remaining, hasLength(2));
+        expect((await a.loadBlocks()).every((x) => x.refused == null), isTrue);
       },
     );
   });
