@@ -100,6 +100,86 @@ class ProgressStats {
   double get hoursThisSemester => focusSecondsThisSemester / 3600.0;
 }
 
+/// One finished block of a task timer: when it started (UTC) and how long the
+/// stopwatch ran. A task's blocks go to `complete_task` as `p_segments`.
+class TaskSegment {
+  final DateTime startedAt;
+  final int seconds;
+
+  /// The block's client id: `log_task_block`'s idempotency key and the
+  /// `activity_log` row's id. Null only for blocks saved by an app version
+  /// that did not report blocks one by one.
+  final String? id;
+
+  /// Device-local date the block ended (`yyyy-MM-dd`): the day it counts on.
+  final String? day;
+
+  /// The server has this block (`log_task_block` accepted it).
+  final bool logged;
+
+  /// Why the server refused this block for good, or null. A refused block is
+  /// kept on the device but does not count toward its task.
+  final String? refused;
+
+  const TaskSegment({
+    required this.startedAt,
+    required this.seconds,
+    this.id,
+    this.day,
+    this.logged = false,
+    this.refused,
+  });
+
+  /// Saved but not yet accepted or refused by the server.
+  bool get pending => id != null && !logged && refused == null;
+
+  TaskSegment withState({bool? logged, String? refused}) => TaskSegment(
+    startedAt: startedAt,
+    seconds: seconds,
+    id: id,
+    day: day,
+    logged: logged ?? this.logged,
+    refused: refused ?? this.refused,
+  );
+
+  /// How the block is stored on the device.
+  Map<String, dynamic> toJson() => {
+    ...toRpcJson(),
+    if (logged) 'logged': true,
+    if (refused != null) 'refused': refused,
+  };
+
+  /// How the block is sent in `complete_task`'s `p_segments`.
+  Map<String, dynamic> toRpcJson() => {
+    'started_at': startedAt.toUtc().toIso8601String(),
+    'seconds': seconds,
+    if (id != null) 'id': id,
+    if (day != null) 'day': day,
+  };
+
+  factory TaskSegment.fromJson(Map<String, dynamic> json) => TaskSegment(
+    startedAt: DateTime.parse(json['started_at'] as String).toUtc(),
+    seconds: json['seconds'] as int,
+    id: json['id'] as String?,
+    day: json['day'] as String?,
+    logged: json['logged'] == true,
+    refused: json['refused'] as String?,
+  );
+
+  /// The same block: same start and length (id, day and state aside).
+  @override
+  bool operator ==(Object other) =>
+      other is TaskSegment &&
+      other.startedAt == startedAt &&
+      other.seconds == seconds;
+
+  @override
+  int get hashCode => Object.hash(startedAt, seconds);
+
+  @override
+  String toString() => 'TaskSegment($startedAt, ${seconds}s)';
+}
+
 /// One item in a Nova-generated plan.
 class DashboardTask {
   final String id;
@@ -115,6 +195,10 @@ class DashboardTask {
   final String? studyTopicId;
   final String? studyTopicName;
 
+  /// Planned for an earlier day (or marked missed) and listed today only
+  /// because this device has saved blocks for it.
+  final bool carriedOver;
+
   const DashboardTask({
     required this.id,
     required this.title,
@@ -124,7 +208,14 @@ class DashboardTask {
     this.fromNova = false,
     this.studyTopicId,
     this.studyTopicName,
+    this.carriedOver = false,
   });
+
+  /// What "two blocks in a row on one topic" compares: the study topic, or
+  /// the task's topic text when no study topic is linked.
+  String get topicKey => studyTopicId != null
+      ? 'study:$studyTopicId'
+      : 'topic:${subject.trim().toLowerCase()}';
 
   DashboardTask copyWith({bool? completed}) => DashboardTask(
     id: id,
@@ -135,6 +226,7 @@ class DashboardTask {
     fromNova: fromNova,
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
+    carriedOver: carriedOver,
   );
 }
 

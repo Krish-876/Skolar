@@ -1977,8 +1977,24 @@ def _capacity(config: Sequence[Mapping[str, Any]], user_id: str) -> dict[int, in
     return None
 
 
-def _task_minutes(task: Mapping[str, Any]) -> int:
-    return max(1, math.ceil((_int(task.get("timer_seconds")) or 60) / 60))
+def _task_minutes(task: Mapping[str, Any], logged_seconds: int = 0) -> int:
+    """The task's timer in minutes, less [logged_seconds] already logged for it (timer blocks of a
+    task not finished yet), never below 1."""
+    remaining = max(0, (_int(task.get("timer_seconds")) or 60) - logged_seconds)
+    return max(1, math.ceil(remaining / 60))
+
+
+def _logged_by_task(activity: Sequence[Mapping[str, Any]], uid: str) -> dict[str, int]:
+    """Seconds logged per task, every day: a task's timer blocks count on the day each was done,
+    before the task is finished. The plan reserves only what is left of a pending task, so time
+    already in today's focused minutes is not counted again."""
+    out: dict[str, int] = {}
+    for a in activity:
+        tid = _uuid(a.get("task_id"))
+        if tid is None or _uuid(a.get("user_id")) != uid:
+            continue
+        out[str(tid)] = out.get(str(tid), 0) + min(86400, max(0, _int(a.get("duration_seconds")) or 0))
+    return out
 
 
 def build_week_plan(
@@ -2007,6 +2023,7 @@ def build_week_plan(
         if _uuid(a.get("user_id")) == uid and _date(a.get("completed_on")) == today:
             focused_today += min(86400, max(0, _int(a.get("duration_seconds")) or 0))
     focused_today_min = focused_today // 60
+    logged = _logged_by_task(raw.activity, uid)
 
     choice = choose_topics(raw, uid, today)
     by_id = {t.id: t for t in choice.topics}
@@ -2052,7 +2069,8 @@ def build_week_plan(
         is_student = t.get("origin") != "nova"
         topic_id = _uuid(t.get("study_topic_id"))
         tid = str(_uuid(t.get("id")))
-        fixed.append(ExistingTask(tid, topic_id if topic_id in by_id else None, day, _task_minutes(t), is_student))
+        minutes = _task_minutes(t, logged.get(tid, 0))
+        fixed.append(ExistingTask(tid, topic_id if topic_id in by_id else None, day, minutes, is_student))
         fixed_rows[tid] = t
     base_setup = PlanSetup(today, stated, tuple(fixed), focused_today_min, minutes_left_today(local_now))
 
@@ -2083,7 +2101,8 @@ def build_week_plan(
         for t in pending_nova:
             key = goal_task_key(t)
             if key in keys and t["_day"] == today:
-                held_today[str(key)] = held_today.get(str(key), 0) + _task_minutes(t)
+                left = _task_minutes(t, logged.get(str(_uuid(t.get("id"))), 0))
+                held_today[str(key)] = held_today.get(str(key), 0) + left
         elapsed = elapsed_block_minutes(base_setup, stated)
         free: dict[date, int] = {}
         for i in range(HORIZON_DAYS):

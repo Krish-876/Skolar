@@ -1,3 +1,4 @@
+import '../../domain/entities/dashboard_entity.dart' show TaskSegment;
 import '../dtos/dashboard_dto.dart';
 
 abstract class DashboardDataSource {
@@ -7,6 +8,8 @@ abstract class DashboardDataSource {
   /// Completes [taskId] after its local timer ran to the end, then returns the
   /// refreshed plan. [startedAt] and [durationSeconds] are what the device
   /// measured; [completedOn] is the device-local date it finished on.
+  /// [segments] are the task's timer blocks (`p_segments`); null for a
+  /// completion queued before blocks existed, sent as one interval.
   /// [clientId] is the idempotency key: reuse it on retry.
   Future<DashboardPlanDto> completeTask({
     required String taskId,
@@ -14,6 +17,20 @@ abstract class DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
+  });
+
+  /// Reports one finished timer block of [taskId] through `log_task_block`,
+  /// so it counts on [day] (the device-local date it ended). [blockId] is
+  /// the idempotency key: reuse it on retry. Returns normally when the
+  /// server has the block (logged, already logged, or past the 2x cap).
+  /// Throws [TaskBlockException] when it refuses the block for good.
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
   });
 
   /// Creates a task through the `add_task` RPC and returns the refreshed plan.
@@ -90,12 +107,22 @@ class DashboardDummyDataSource implements DashboardDataSource {
   }
 
   @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  }) async {}
+
+  @override
   Future<DashboardPlanDto> completeTask({
     required String taskId,
     required String clientId,
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   }) async {
     await Future.delayed(const Duration(milliseconds: 150));
     final index = _tasks.indexWhere((t) => t.id == taskId);

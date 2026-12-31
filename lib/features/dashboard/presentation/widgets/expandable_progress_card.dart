@@ -1306,19 +1306,38 @@ class _ExpandedContentState extends State<_ExpandedContent> {
 class _TodaysTasks extends ConsumerWidget {
   const _TodaysTasks();
 
-  /// Tapping a task starts its timer right away: the timer screen opens and
-  /// starts a local stopwatch, with no network call. A second tap while a task
-  /// timer is open is ignored.
-  void _startTask(BuildContext context, WidgetRef ref, DashboardTask task) {
+  /// Tapping a task starts its timer right away: the timer screen opens,
+  /// loads the task's saved blocks and starts the next block on a local
+  /// stopwatch, with no network call. A second tap while a task timer is open
+  /// is ignored. The timer screen closes with a [FocusTaskArgs] when the
+  /// student switches to another task from a break: that one opens next.
+  void _startTask(BuildContext context, WidgetRef ref, DashboardTask task) =>
+      _openTimer(context, ref, task.id, task.timerDuration);
+
+  void _openTimer(
+    BuildContext context,
+    WidgetRef ref,
+    String taskId,
+    Duration duration,
+  ) {
     if (ref.read(activeTaskTimerProvider) != null) return;
-    ref.read(activeTaskTimerProvider.notifier).state = task.id;
+    ref.read(activeTaskTimerProvider.notifier).state = taskId;
     context
-        .push(
+        .push<Object?>(
           AppRoutes.focusSession,
-          extra: FocusTaskArgs(taskId: task.id, duration: task.timerDuration),
+          extra: FocusTaskArgs(taskId: taskId, duration: duration),
         )
-        .whenComplete(
-          () => ref.read(activeTaskTimerProvider.notifier).state = null,
+        .then(
+          (result) {
+            ref.read(activeTaskTimerProvider.notifier).state = null;
+            ref.read(dashboardPlanProvider.notifier).reloadSavedBlocks();
+            if (result is FocusTaskArgs && context.mounted) {
+              _openTimer(context, ref, result.taskId, result.duration);
+            }
+          },
+          onError: (Object _) {
+            ref.read(activeTaskTimerProvider.notifier).state = null;
+          },
         );
   }
 
@@ -1333,6 +1352,7 @@ class _TodaysTasks extends ConsumerWidget {
     });
     final planAsync = ref.watch(dashboardPlanProvider);
     final syncing = ref.watch(pendingCompletionTaskIdsProvider);
+    final saved = ref.watch(savedTaskBlocksProvider);
     final removed = ref.watch(taskRemovalProvider);
     return planAsync.when(
       loading: () => const Center(
@@ -1417,6 +1437,13 @@ class _TodaysTasks extends ConsumerWidget {
                   task: t,
                   onStart: (task) => _startTask(context, ref, task),
                   syncing: syncing.contains(t.id),
+                  savedSeconds: saved[t.id]?.savedSeconds ?? 0,
+                  refusedSeconds:
+                      saved[t.id]?.refusedSegments.fold<int>(
+                        0,
+                        (sum, s) => sum + s.seconds,
+                      ) ??
+                      0,
                 ),
               )
               .toList(),

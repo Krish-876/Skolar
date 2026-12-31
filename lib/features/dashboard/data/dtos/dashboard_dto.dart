@@ -154,6 +154,9 @@ class DashboardTaskDto {
   final String? studyTopicId;
   final String? studyTopicName;
 
+  /// From an earlier day, listed because this device has saved blocks for it.
+  final bool carriedOver;
+
   const DashboardTaskDto({
     required this.id,
     required this.title,
@@ -163,6 +166,7 @@ class DashboardTaskDto {
     this.fromNova = false,
     this.studyTopicId,
     this.studyTopicName,
+    this.carriedOver = false,
   });
 
   factory DashboardTaskDto.fromJson(Map<String, dynamic> json) =>
@@ -191,6 +195,7 @@ class DashboardTaskDto {
     fromNova: fromNova,
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
+    carriedOver: carriedOver,
   );
 }
 

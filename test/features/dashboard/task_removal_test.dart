@@ -20,6 +20,8 @@ import 'package:Skolar/features/dashboard/presentation/providers/task_removal_pr
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
+import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
+import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 import 'package:Skolar/features/study_topics/domain/entities/study_topic.dart';
 import 'package:Skolar/features/study_topics/domain/repositories/study_topics_repository.dart';
 import 'package:Skolar/features/study_topics/presentation/providers/study_topics_provider.dart';
@@ -124,6 +126,16 @@ class _FakeSource implements DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
   }) => throw UnimplementedError();
 
   @override
@@ -199,6 +211,9 @@ class _Harness {
     studyTopicsRepositoryProvider.overrideWithValue(topics),
     studentGoalsRepositoryProvider.overrideWithValue(goals),
     signedInUserIdProvider.overrideWith(_User.new),
+    liveUserIdProvider.overrideWithValue(
+      () => container.read(signedInUserIdProvider),
+    ),
   ];
 }
 
@@ -759,6 +774,31 @@ void main() {
       expect(h.source.skipFlags, [false, false]);
     });
 
+    testWidgets('a deleted task\'s saved timer blocks are forgotten', (
+      tester,
+    ) async {
+      // The signed-in account's records (_User is 'user-a').
+      const store = TaskTimerStore.forAccount('user-a');
+      TaskProgress saved(String taskId) => TaskProgress(
+        taskId: taskId,
+        clientId: 'c-$taskId',
+        segments: [
+          TaskSegment(startedAt: DateTime.utc(2026, 12, 28, 9), seconds: 1500),
+        ],
+      );
+      await store.saveProgress(saved('student-1'));
+      // Another task's blocks must survive the deletion.
+      final other = saved('other-task');
+      await store.saveProgress(other);
+      await _pump(tester, [_student]);
+      await _delete(tester, 'Lab report', 'Delete task');
+      await _waitOut(tester);
+      expect(await store.loadProgress('student-1'), isNull);
+      final kept = await store.loadProgress('other-task');
+      expect(kept?.clientId, other.clientId);
+      expect(kept?.segments, other.segments);
+    });
+
     testWidgets('a refusal from the server (finished elsewhere) brings it '
         'back with the reason', (tester) async {
       final h = await _pump(tester, [_student]);
@@ -853,6 +893,9 @@ void main() {
       expect(h.source.log, contains('remove:student-1'));
 
       h.signInAs('user-b');
+      // The new account's own plan loads; only what the stale answer does
+      // is checked below.
+      await tester.pumpAndSettle();
       h.source.log.clear();
       gate.complete();
       await tester.pumpAndSettle();
@@ -868,9 +911,9 @@ void main() {
       final gate = h.source.removeGate = Completer<void>();
       await _delete(tester, 'Lab report', 'Delete task');
       await tester.pump(const Duration(seconds: 5));
-      final statsBefore = h.statsBuilds;
-
       h.signInAs(null);
+      await tester.pumpAndSettle(); // the account change itself reloads
+      final statsBefore = h.statsBuilds;
       h.source.log.clear();
       gate.complete();
       await tester.pumpAndSettle();

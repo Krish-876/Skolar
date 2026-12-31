@@ -317,11 +317,15 @@ def test_migration_is_additive_safe_to_run_twice_and_touches_no_student_rows():
     assert not re.search(r"\b(year|branch|semester|enrolled|user_subjects)\b", words, re.I)
 
 
-def test_migration_is_newer_than_every_other_one():
-    # Only migrations that build on this seed come after it (the level check needs its topics).
+def test_migration_comes_after_its_tables_and_before_what_builds_on_it():
+    # Later, unrelated migrations may follow it. What matters is the order with
+    # the migration that creates the tables it seeds and with the level check,
+    # which needs its topics.
+    names = {p.name for p in (ROOT / "supabase" / "migrations").glob("*.sql")}
+    creates_tables = "20261222120000_study_topics_and_apply_study_plan.sql"
     builds_on_it = {"20270103090000_level_check.sql"}
-    others = [p.name for p in (ROOT / "supabase" / "migrations").glob("*.sql") if p != SEED]
-    assert SEED.name > max(n for n in others if n not in builds_on_it)
+    assert creates_tables in names and builds_on_it <= names
+    assert creates_tables < SEED.name
     assert all(n > SEED.name for n in builds_on_it)
 
 

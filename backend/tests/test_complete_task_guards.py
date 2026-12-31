@@ -17,6 +17,11 @@ against a disposable project only. Not run in CI:
     cd backend
     pytest tests/test_complete_task_guards.py
 
+Task timers in blocks (20270105090000_timer_blocks.sql) add log_task_block
+(one activity_log row per block, on the block's own day) and p_segments; the
+block tests at the end call them through PostgREST as a client does. The full
+set of rules is in scripts/test_timer_blocks.sql.
+
 These tests use the real clock, so they pick start times far enough apart
 (hours) that one test's session can never overlap another's, and they cannot
 pin an exact boundary such as "started exactly 5 minutes ahead". The boundary
@@ -102,6 +107,13 @@ def seeded(service_client: Client):
     yield _seed
 
     errors: list[Exception] = []
+    for task_id in task_ids:
+        # Block rows have their own ids; deleting the task would only null
+        # their task_id.
+        try:
+            service_client.table("activity_log").delete().eq("task_id", task_id).execute()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
     for log_id in log_ids:
         try:
             service_client.table("activity_log").delete().eq("id", log_id).execute()
@@ -142,6 +154,40 @@ def _complete(
             "p_duration_seconds": duration,
             "p_completed_on": date.today().isoformat(),
             "p_started_at": _at(started),
+        },
+    ).execute()
+
+
+def _segments(*blocks: tuple[float, int]) -> list[dict]:
+    """[(start seconds from now, length), ...] as p_segments, sorted by start.
+    Each start is read from the clock once: pass segments[0]["started_at"] as
+    p_started_at, never a second reading (the server wants them equal)."""
+    return [{"started_at": _at(start), "seconds": seconds} for start, seconds in sorted(blocks)]
+
+
+def _complete_blocks(
+    client: Client,
+    task_id: str,
+    blocks: list[tuple[float, int]],
+    *,
+    client_id: str | None = None,
+    logged: list[str] | None = None,
+):
+    """Call complete_task the way the block timer does: every block in
+    p_segments, p_started_at the first block's start."""
+    client_id = client_id or str(uuid.uuid4())
+    if logged is not None:
+        logged.append(client_id)
+    segments = _segments(*blocks)
+    return client.rpc(
+        "complete_task",
+        {
+            "p_task_id": task_id,
+            "p_client_id": client_id,
+            "p_duration_seconds": sum(seconds for _, seconds in blocks),
+            "p_completed_on": date.today().isoformat(),
+            "p_started_at": segments[0]["started_at"],
+            "p_segments": segments,
         },
     ).execute()
 
@@ -292,3 +338,112 @@ def test_old_four_argument_signature_is_gone(authenticated_clients, seeded):
 
     with pytest.raises(APIError):
         call()
+
+
+def test_blocks_around_another_session_are_accepted(authenticated_clients, service_client: Client, seeded):
+    """Task B done between the two blocks of task A: A's span covers B, but no
+    block overlaps it."""
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_a = seeded(user_a_id)
+    task_b = seeded(user_a_id)
+
+    _complete(client_a, task_b, started=-19 * HOUR, logged=seeded.logged)
+
+    client_id = str(uuid.uuid4())
+    ok = _complete_blocks(
+        client_a, task_a, [(-20 * HOUR, 900), (-17 * HOUR, 600)], client_id=client_id, logged=seeded.logged
+    )
+    assert ok.data == {"success": True, "status": "done"}
+
+    rows = (
+        service_client.table("activity_log")
+        .select("kind, duration_seconds")
+        .eq("task_id", task_a)
+        .order("started_at")
+        .execute()
+        .data
+    )
+    assert rows == [{"kind": "block", "duration_seconds": 900}, {"kind": "block", "duration_seconds": 600}]
+
+
+def test_a_block_overlapping_another_session_is_rejected(authenticated_clients, seeded):
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    first = seeded(user_a_id)
+    second = seeded(user_a_id)
+
+    _complete(client_a, first, started=-21 * HOUR, logged=seeded.logged)
+    code = _reject_code(
+        lambda: _complete_blocks(client_a, second, [(-21 * HOUR + 600, 900), (-18 * HOUR, 600)], logged=seeded.logged)
+    )
+    assert code == "TK005"
+
+
+def test_a_missed_task_completes_from_blocks(authenticated_clients, seeded):
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_id = seeded(user_a_id, status="missed")
+
+    assert _reject_code(lambda: _complete(client_a, task_id, started=-23 * HOUR, logged=seeded.logged)) == "TK002"
+    ok = _complete_blocks(client_a, task_id, [(-23 * HOUR, 900), (-22 * HOUR, 600)], logged=seeded.logged)
+    assert ok.data["status"] == "done"
+
+
+def test_blocks_that_do_not_add_up_are_rejected(authenticated_clients, seeded):
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_id = seeded(user_a_id)
+
+    # 900 + 500 is 100 seconds short of p_duration_seconds; everything else
+    # (including p_started_at) is valid, so only the sum check can refuse it.
+    segments = _segments((-25 * HOUR, 900), (-24 * HOUR, 500))
+
+    def call():
+        return client_a.rpc(
+            "complete_task",
+            {
+                "p_task_id": task_id,
+                "p_client_id": str(uuid.uuid4()),
+                "p_duration_seconds": TIMER,
+                "p_completed_on": date.today().isoformat(),
+                "p_started_at": segments[0]["started_at"],
+                "p_segments": segments,
+            },
+        ).execute()
+
+    assert _reject_code(call) == "TK005"
+
+
+def _log_block(client: Client, task_id: str, start: float, seconds: int, *, block_id: str | None = None):
+    """Report one block the way the timer does, on its UTC end date (the
+    server accepts the day within one of that)."""
+    started = datetime.now(timezone.utc) + timedelta(seconds=start)
+    return client.rpc(
+        "log_task_block",
+        {
+            "p_block_id": block_id or str(uuid.uuid4()),
+            "p_task_id": task_id,
+            "p_started_at": started.isoformat(),
+            "p_seconds": seconds,
+            "p_completed_on": (started + timedelta(seconds=seconds)).date().isoformat(),
+        },
+    ).execute()
+
+
+def test_blocks_logged_one_by_one_count_once(authenticated_clients, service_client: Client, seeded):
+    """Each block is its own row on its own day; a retry of the same block and
+    the task's completion add nothing."""
+    client_a, _b, user_a_id, _b_id = authenticated_clients
+    task_id = seeded(user_a_id)
+    block_id = str(uuid.uuid4())
+
+    assert _log_block(client_a, task_id, -50 * HOUR, 900, block_id=block_id).data["status"] == "logged"
+    assert _log_block(client_a, task_id, -50 * HOUR, 900, block_id=block_id).data["status"] == "already_logged"
+    assert _log_block(client_a, task_id, -2 * HOUR, 600).data["status"] == "logged"
+
+    rows = service_client.table("activity_log").select("kind, duration_seconds").eq("task_id", task_id).execute().data
+    assert sorted(r["duration_seconds"] for r in rows) == [600, 900]
+    assert {r["kind"] for r in rows} == {"block"}
+
+
+def test_a_block_of_another_students_task_is_refused(authenticated_clients, seeded):
+    client_a, _b, _a_id, user_b_id = authenticated_clients
+    task_id = seeded(user_b_id)
+    assert _reject_code(lambda: _log_block(client_a, task_id, -3 * HOUR, 600)) == "42501"

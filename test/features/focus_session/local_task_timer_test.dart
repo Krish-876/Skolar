@@ -34,6 +34,12 @@ class _FakeClock implements ElapsedClock {
   }
 
   @override
+  void reset() {
+    _accumulated = Duration.zero;
+    if (_mark != null) _mark = _time.now;
+  }
+
+  @override
   Duration get elapsed =>
       _accumulated + (_mark == null ? Duration.zero : _time.now - _mark!);
 }
@@ -123,31 +129,28 @@ void main() {
       });
     });
 
-    test(
-      'not returned in time: it resets to 0 and the progress is lost',
-      () async {
-        late _Harness h;
-        fakeAsync((async) {
-          h = _Harness(async);
-          h.timer.start();
-          h.elapse(const Duration(seconds: 600));
+    test('not returned in time: the block resets to 0 and is lost', () async {
+      late _Harness h;
+      fakeAsync((async) {
+        h = _Harness(async);
+        h.timer.start();
+        h.elapse(const Duration(seconds: 600));
 
-          h.minimize();
-          h.elapse(_grace - _ms);
-          expect(h.graceExpired, isFalse, reason: 'still inside the window');
-          h.elapse(_ms); // the window is now exactly used up
-          expect(h.graceExpired, isTrue);
+        h.minimize();
+        h.elapse(_grace - _ms);
+        expect(h.graceExpired, isFalse, reason: 'still inside the window');
+        h.elapse(_ms); // the window is now exactly used up
+        expect(h.graceExpired, isTrue);
 
-          expect(h.timer.isRunning, isFalse);
-          expect(h.timer.runningTime, Duration.zero);
-          async.flushMicrotasks();
-        });
-        // Nothing to complete, and nothing left to resume after a restart.
-        expect(await h.timer.finish(), isNull);
-        expect(await _store.loadPending(), isEmpty);
-        expect(await _store.loadActive(), isNull);
-      },
-    );
+        expect(h.timer.isRunning, isFalse);
+        expect(h.timer.runningTime, Duration.zero);
+        async.flushMicrotasks();
+      });
+      // Nothing to complete, and nothing left to resume after a restart.
+      expect((await h.timer.finishBlock())?.completion, isNull);
+      expect(await _store.loadPending(), isEmpty);
+      expect(await _store.loadActive(), isNull);
+    });
 
     test('reopening after the window does not bring the timer back', () {
       fakeAsync((async) {
@@ -182,7 +185,7 @@ void main() {
       final wall = h.wallElapsed;
       expect(wall, const Duration(seconds: _planned) + away);
 
-      final done = await h.timer.finish();
+      final done = (await h.timer.finishBlock())?.completion;
       expect(done, isNotNull);
       expect(done!.durationSeconds, _planned, reason: 'running time only');
       expect(done.durationSeconds, lessThan(wall.inSeconds));
@@ -203,7 +206,7 @@ void main() {
         h.elapse(const Duration(seconds: _planned - 900));
         async.flushMicrotasks();
       });
-      final done = await h.timer.finish();
+      final done = (await h.timer.finishBlock())?.completion;
       expect(done!.durationSeconds, _planned);
     });
 
@@ -215,7 +218,7 @@ void main() {
         h.elapse(const Duration(seconds: _planned));
         async.flushMicrotasks();
       });
-      final done = await h.timer.finish();
+      final done = (await h.timer.finishBlock())?.completion;
       expect(done!.startedAt, DateTime(2026, 12, 21, 9, 30).toUtc());
       expect(done.startedAt.isUtc, isTrue);
       expect(done.completedOn, '2026-12-21');
@@ -249,7 +252,7 @@ void main() {
       );
       await t.start();
       time.advance(const Duration(seconds: _planned));
-      final done = await t.finish();
+      final done = (await t.finishBlock())?.completion;
 
       expect(done!.durationSeconds, _planned);
       final pending = await _store.loadPending();
@@ -268,7 +271,7 @@ void main() {
       );
       await t.start();
       time.advance(const Duration(seconds: _planned - 2));
-      expect(await t.finish(), isNull);
+      expect((await t.finishBlock())?.completion, isNull);
       expect(await _store.loadPending(), isEmpty);
       expect(await _store.loadActive(), isNull);
     });
@@ -285,7 +288,7 @@ void main() {
       time.advance(
         const Duration(seconds: _planned) - const Duration(milliseconds: 5),
       );
-      final done = await t.finish();
+      final done = (await t.finishBlock())?.completion;
       expect(done!.durationSeconds, _planned);
     });
 
@@ -300,9 +303,12 @@ void main() {
             plannedSeconds: _planned,
           ),
         );
-        expect(await LocalTaskTimer.recoverInterrupted(_store), isTrue);
+        expect(await LocalTaskTimer.recoverInterrupted(_store), (
+          taskId: 'task-1',
+          savedSeconds: 0,
+        ));
         expect(await _store.loadActive(), isNull);
-        expect(await LocalTaskTimer.recoverInterrupted(_store), isFalse);
+        expect(await LocalTaskTimer.recoverInterrupted(_store), isNull);
       },
     );
   });

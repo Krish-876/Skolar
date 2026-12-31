@@ -3,6 +3,11 @@
 tests/fixtures/planner_null_stage_golden.json holds build_week_plan(...).as_response() for each
 scenario, produced by the planner as it was BEFORE knowledge levels were added (master at 071be85).
 Every id here is fixed, so the output is deterministic whatever order tests run in.
+
+"fixed_tasks_reuse_and_activity" and "everything" were regenerated when timer blocks started to count
+before a task is finished: they log 30 minutes on a pending 40-minute task for today, which the planner
+used to count twice (as focused time on the topic and as the task's full 40 minutes reserved). It now
+reserves the 10 minutes left, so those two plans changed; the others did not.
 """
 
 from __future__ import annotations
