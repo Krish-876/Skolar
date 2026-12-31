@@ -7,6 +7,9 @@ import 'package:Skolar/features/placement/presentation/providers/placement_provi
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Comes with shared_preferences; used to make writes fail.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
@@ -17,6 +20,57 @@ import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _store = TaskTimerStore();
+
+/// Prefs whose writes report failure (setString returns false) while
+/// [failing] is set, or only for keys containing [failingKey].
+class _FailingPrefs extends InMemorySharedPreferencesStore {
+  _FailingPrefs() : super.empty();
+  bool failing = false;
+  String? failingKey;
+
+  static _FailingPrefs install() {
+    final prefs = _FailingPrefs();
+    SharedPreferences.setMockInitialValues({}); // drops the cached instance
+    SharedPreferencesStorePlatform.instance = prefs;
+    return prefs;
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    if (failing) return false;
+    if (failingKey != null && key.contains(failingKey!)) return false;
+    return super.setValue(valueType, key, value);
+  }
+}
+
+/// A monotonic clock the test moves by hand.
+class _Clock implements ElapsedClock {
+  _Clock(this._now);
+  final Duration Function() _now;
+  Duration _total = Duration.zero;
+  Duration? _mark;
+
+  @override
+  void start() => _mark ??= _now();
+
+  @override
+  void stop() {
+    if (_mark != null) {
+      _total += _now() - _mark!;
+      _mark = null;
+    }
+  }
+
+  @override
+  void reset() {
+    _total = Duration.zero;
+    if (_mark != null) _mark = _now();
+  }
+
+  @override
+  Duration get elapsed =>
+      _total + (_mark == null ? Duration.zero : _now() - _mark!);
+}
 
 PendingCompletion _pending({String clientId = 'uuid-1'}) => PendingCompletion(
   taskId: 'task-1',
@@ -334,6 +388,116 @@ void main() {
         t.container.read(taskActionErrorProvider),
         contains('current block was discarded'),
       );
+    });
+  });
+
+  group('a saved block is reported at once', () {
+    // The timer screen opens task timers through openTaskTimer and only
+    // calls start/finishBlock/retrySave; nothing here calls syncPending.
+    late Duration mono;
+    late DateTime wall;
+
+    LocalTaskTimer open(DashboardPlanNotifier n, {int planned = 2700}) =>
+        n.openTaskTimer(
+          taskId: 'task-1',
+          plannedSeconds: planned,
+          clockFactory: () => _Clock(() => mono),
+          now: () => wall,
+        );
+
+    Future<void> runBlock(LocalTaskTimer t) async {
+      await t.start();
+      final d = Duration(seconds: t.blockSeconds);
+      mono += d;
+      wall = wall.add(d);
+    }
+
+    /// The plan is loaded and its startup sync is over: nothing was sent.
+    Future<DashboardPlanNotifier> ready(_Server s, ProviderContainer c) async {
+      await c.read(dashboardPlanProvider.future);
+      await pumpEventQueue();
+      expect(s.rpcNames, isEmpty);
+      return c.read(dashboardPlanProvider.notifier);
+    }
+
+    setUp(() {
+      mono = Duration.zero;
+      wall = DateTime(2026, 12, 29, 9);
+    });
+
+    test('a block before the last is sent when it finishes', () async {
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      final n = await ready(s, t.container);
+      final timer = open(n);
+
+      await runBlock(timer);
+      final r = (await timer.finishBlock())!;
+      expect(r.completion, isNull, reason: 'not the last block');
+      await pumpEventQueue();
+
+      expect(s.rpcNames, ['log_task_block']);
+      expect(s.rpcBodies.single['p_block_id'], r.segment.id);
+      expect(s.rpcBodies.single['p_completed_on'], '2026-12-29');
+      expect(s.rpcBodies.single['p_seconds'], 1500);
+      expect(await _store.loadBlocks(), isEmpty);
+      expect(
+        (await _store.loadProgress('task-1'))!.segments.single.logged,
+        isTrue,
+      );
+    });
+
+    test('a block saved by "Save again" is sent', () async {
+      final prefs = _FailingPrefs.install();
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      final n = await ready(s, t.container);
+      final timer = open(n);
+
+      await runBlock(timer);
+      prefs.failing = true;
+      expect((await timer.finishBlock())!.saved, isFalse);
+      await pumpEventQueue();
+      expect(s.rpcNames, isEmpty, reason: 'nothing saved, nothing sent');
+
+      prefs.failing = false;
+      expect(await timer.retrySave(), isNull);
+      await pumpEventQueue();
+      expect(s.rpcNames, ['log_task_block']);
+    });
+
+    test('the last block whose completion failed to queue is sent', () async {
+      final prefs = _FailingPrefs.install();
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      final n = await ready(s, t.container);
+      final timer = open(n, planned: 1500); // one block: the last
+
+      await runBlock(timer);
+      prefs.failingKey = 'task_timer.pending';
+      final r = (await timer.finishBlock())!;
+      expect(r.saved, isTrue);
+      expect(r.completionFailed, isTrue);
+      await pumpEventQueue();
+
+      // The block goes first. (SharedPreferences keeps a failed write in its
+      // in-memory copy, so the completion may follow it in this process.)
+      expect(s.rpcNames.first, 'log_task_block');
+      expect(s.rpcNames.where((n) => n == 'log_task_block'), hasLength(1));
+    });
+
+    test('the last block is left to the completion delivery', () async {
+      final s = _Server()..planRows = [_row('pending')];
+      final t = _setup(s);
+      final n = await ready(s, t.container);
+      final timer = open(n, planned: 1500);
+
+      await runBlock(timer);
+      expect((await timer.finishBlock())!.completion, isNotNull);
+      await pumpEventQueue();
+      // The timer screen syncs it in _deliverCompletion and reads that
+      // report; a second sync here could take the completion from it.
+      expect(s.rpcNames, isEmpty);
     });
   });
 

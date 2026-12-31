@@ -202,6 +202,34 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
     return plan;
   }
 
+  /// The timer of [taskId], wired to report each saved block at once
+  /// ([LocalTaskTimer.onBlockSaved] → [reportSavedBlocks]). The timer screen
+  /// opens task timers only through this.
+  LocalTaskTimer openTaskTimer({
+    required String taskId,
+    required int plannedSeconds,
+    TaskProgress? progress,
+    ElapsedClock Function()? clockFactory,
+    DateTime Function()? now,
+  }) => LocalTaskTimer(
+    taskId: taskId,
+    plannedSeconds: plannedSeconds,
+    progress: progress,
+    store: ref.read(taskTimerStoreProvider),
+    clockFactory: clockFactory,
+    now: now,
+    onBlockSaved: reportSavedBlocks,
+  );
+
+  /// A block was just saved on the device: shows it, and sends it (with
+  /// anything else waiting) in the background, so the break screen never
+  /// waits on the network.
+  void reportSavedBlocks() {
+    if (_disposed) return;
+    unawaited(reloadSavedBlocks());
+    unawaited(syncPending().then((_) {}, onError: (_) {}));
+  }
+
   /// Re-reads the saved blocks of unfinished tasks into
   /// [savedTaskBlocksProvider].
   Future<void> reloadSavedBlocks() async {

@@ -94,6 +94,7 @@ class LocalTaskTimer {
     DateTime Function()? now,
     String Function()? newId,
     String Function()? newBlockId,
+    this.onBlockSaved,
   }) : _store = store,
        _newBlockId = newBlockId ?? const Uuid().v4,
        _clock = (clockFactory ?? StopwatchClock.new)(),
@@ -104,6 +105,12 @@ class LocalTaskTimer {
        _rejectedMessage = progress?.rejectedMessage;
 
   final String taskId;
+
+  /// Called when a block is saved on the device and no completion was queued
+  /// with it (a block before the last, or the last when queuing its
+  /// completion failed), so it can be reported right away. Not called when a
+  /// completion was queued: whoever delivers that completion syncs.
+  final void Function()? onBlockSaved;
 
   /// The task's whole timer, across all blocks.
   final int plannedSeconds;
@@ -293,6 +300,7 @@ class LocalTaskTimer {
     try {
       await _store.clearActive();
     } catch (_) {}
+    if (saved && completion == null) onBlockSaved?.call();
     return BlockResult(
       segment: segment,
       savedSeconds: savedSeconds,
@@ -310,7 +318,16 @@ class LocalTaskTimer {
   Future<PendingCompletion?> retrySave() async {
     if (!_unsaved) return null;
     await _saveBlock(_segments.last);
-    return isCovered ? _queueCompletion() : null;
+    if (!isCovered) {
+      onBlockSaved?.call();
+      return null;
+    }
+    try {
+      return await _queueCompletion();
+    } catch (_) {
+      onBlockSaved?.call(); // the block is saved: report it anyway
+      rethrow;
+    }
   }
 
   /// Saves the blocks (this one included), then queues [segment] to be

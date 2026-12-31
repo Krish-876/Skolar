@@ -338,12 +338,13 @@ class FocusTimerPageState extends ConsumerState<FocusTimerPage>
     }
     final planned =
         widget.initialDuration?.inSeconds ?? _controller.totalSeconds;
-    final task = LocalTaskTimer(
-      taskId: taskId,
-      plannedSeconds: planned,
-      progress: progress,
-      store: store,
-    );
+    final task = ref
+        .read(dashboardPlanProvider.notifier)
+        .openTaskTimer(
+          taskId: taskId,
+          plannedSeconds: planned,
+          progress: progress,
+        );
     _task = task;
     if (task.rejected) {
       // The server refused these blocks for good: they are never resent on
