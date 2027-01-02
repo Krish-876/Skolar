@@ -16,6 +16,9 @@ import 'placement_widgets.dart';
 
 const placementCheckLoadError = "We couldn't load your placement check.";
 
+/// Shown while something the advice depends on is not known yet.
+const askNovaLabel = 'Tell Nova more to get better advice';
+
 /// The Placement check at the top of Home, for every student: what is coming
 /// (the usual next gate), where they stand, and one topic to do next. Loading
 /// and errors stay inside the card, so the rest of Home never waits on it.
@@ -365,6 +368,13 @@ class _BodyState extends ConsumerState<_Body> {
           ],
         ),
         if (offersStart) const _StartProgrammingLink(),
+        if (forecast.missing.isNotEmpty)
+          TextButton(
+            key: const Key('placement-check-ask-nova'),
+            style: _compactLink,
+            onPressed: () => context.push(AppRoutes.novaChat),
+            child: const Text(askNovaLabel),
+          ),
         // The season, the hours and a pace that is behind or tight are on
         // the Placement alert card.
         if (!offersStart) const SizedBox(height: 4),

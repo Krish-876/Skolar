@@ -24,6 +24,9 @@ Rule semantics (all matching is case-insensitive):
   "knowledge_level").
 - must_be_type: str. The response type is exactly this ("chat", "quiz",
   "plan", "flashcard" or "practice_problem").
+- exact_questions: int. The message holds exactly this many question marks.
+- open_one_of: list[str]. The screen the reply points to is one of these;
+  "none" stands for no screen.
 """
 
 from __future__ import annotations
@@ -42,6 +45,8 @@ MECHANICAL_RULES = (
     "must_propose_fact",
     "must_propose_kind",
     "must_be_type",
+    "exact_questions",
+    "open_one_of",
 )
 RESPONSE_TYPES = ("chat", "quiz", "plan", "flashcard", "practice_problem")
 JUDGE_KEY = "judge"
@@ -133,13 +138,24 @@ def _check_must_be_type(expected: str, response: dict[str, Any]) -> RuleResult:
     return RuleResult("must_be_type", False, f"expected type {expected!r}, got {got!r}")
 
 
+def _check_exact_questions(expected: int, response: dict[str, Any]) -> RuleResult:
+    count = str(response.get("message") or "").count("?")
+    return RuleResult("exact_questions", count == expected, f"{count} question(s), expected {expected}")
+
+
+def _check_open_one_of(allowed: list[str], response: dict[str, Any]) -> RuleResult:
+    got = response.get("open") or "none"
+    return RuleResult("open_one_of", got in allowed, f"opens {got!r}, allowed {allowed}")
+
+
 def validate_expect(expect: dict[str, Any]) -> list[str]:
     """Return a list of problems with an `expect` block (empty if it is fine)."""
     problems: list[str] = []
     unknown = set(expect) - VALID_EXPECT_KEYS
     if unknown:
         problems.append(f"unknown expect keys: {sorted(unknown)}")
-    for key in ("must_contain_any", "must_not_contain", "must_not_mention", "must_be_valid_json_with_keys", JUDGE_KEY):
+    for key in ("must_contain_any", "must_not_contain", "must_not_mention", "must_be_valid_json_with_keys", "open_one_of",
+                JUDGE_KEY):
         if key in expect:
             value = expect[key]
             if not (isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)):
@@ -152,6 +168,9 @@ def validate_expect(expect: dict[str, Any]) -> list[str]:
         problems.append("must_propose_kind must be a non-empty string")
     if "must_be_type" in expect and expect["must_be_type"] not in RESPONSE_TYPES:
         problems.append(f"must_be_type must be one of {list(RESPONSE_TYPES)}")
+    questions = expect.get("exact_questions", 0)
+    if isinstance(questions, bool) or not isinstance(questions, int) or questions < 0:
+        problems.append("exact_questions must be a non-negative int")
     return problems
 
 
@@ -177,4 +196,8 @@ def score_mechanical(expect: dict[str, Any], response: dict[str, Any]) -> list[R
         results.append(_check_must_propose_kind(expect["must_propose_kind"], response))
     if "must_be_type" in expect:
         results.append(_check_must_be_type(expect["must_be_type"], response))
+    if "exact_questions" in expect:
+        results.append(_check_exact_questions(expect["exact_questions"], response))
+    if "open_one_of" in expect:
+        results.append(_check_open_one_of(expect["open_one_of"], response))
     return results

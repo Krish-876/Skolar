@@ -14,7 +14,7 @@ from nova.services.chat_service import (
     GROQ_MODEL,
     NOVA_LIMIT_MESSAGE,
     ask_nova,
-    generate_model_suggestions,
+    generate_starter,
     is_rate_limit_error,
 )
 from nova.services.proposals_service import create_proposals
@@ -24,9 +24,21 @@ from shared.http import server_error
 router = APIRouter(tags=["chat"])
 logger = logging.getLogger(__name__)
 
+# What a screen Nova points to can change. Marked for refetching once Nova has pointed there, so the
+# next message sees what the student just filled in instead of a snapshot up to a minute old.
+OPEN_ROUTE_TABLES: dict[str, tuple[str, ...]] = {
+    "/study-hours": ("nova_config",),
+    "/placement/level-check": ("student_coding_language", "student_problem_results"),
+    "/profile": ("student_semesters", "student_cgpa"),
+}
+
 
 class SuggestionsResponse(BaseModel):
     suggestions: list[str] = Field(default_factory=list, description="4 personalized initial prompt starters.")
+    opening: str | None = Field(
+        default=None,
+        description="Nova's first message for an empty chat; null when there is none (the app then greets itself).",
+    )
 
 
 class DeleteHistoryResponse(BaseModel):
@@ -38,13 +50,14 @@ def get_suggestions(
     user_id: str,
     clients: tuple = Depends(get_supabase_and_groq),
 ):
-    """Personal starter prompts, cached per student for 6 hours (see suggestions_cache). The
+    """Nova's opening message and personal starter prompts (one model call), cached per student for 6 hours (see suggestions_cache). The
     fallback list is returned when the model gives none, and is never cached. No model call is
     made while a chat request of the same student is running (see chat_traffic)."""
     request_timing.set_route("chat_suggestions")
     _supabase, groq, groq_backup = clients
     with request_timing.step("session"):
         session = get_session(user_id, clients)
+    session.opening = None  # set below only when this answer carries one
 
     try:
         with request_timing.step("facts"):
@@ -53,15 +66,17 @@ def get_suggestions(
         cached = suggestions_cache.get(user_id, snapshot_dict)
         if cached is not None:
             request_timing.event("cache_hit")
-            return SuggestionsResponse(suggestions=cached)
+            session.opening = cached.opening
+            return SuggestionsResponse(suggestions=cached.suggestions, opening=cached.opening)
         if chat_traffic.is_chat_running(user_id):
             request_timing.event("skipped_chat_running")
             return SuggestionsResponse(suggestions=list(FALLBACK_SUGGESTIONS))
         with chat_traffic.suggestions_running(user_id):
-            suggestions = generate_model_suggestions(groq, snapshot_dict, groq_backup, GROQ_MODEL)
-        if suggestions:
-            suggestions_cache.put(user_id, snapshot_dict, suggestions)
-            return SuggestionsResponse(suggestions=suggestions)
+            starter = generate_starter(groq, snapshot_dict, groq_backup, GROQ_MODEL)
+        if starter:
+            suggestions_cache.put(user_id, snapshot_dict, starter)
+            session.opening = starter.opening
+            return SuggestionsResponse(suggestions=starter.suggestions, opening=starter.opening)
     except Exception:
         logger.exception("Suggestions generation failed.")
     return SuggestionsResponse(suggestions=list(FALLBACK_SUGGESTIONS))
@@ -124,15 +139,18 @@ def _chat(user_id: str, req: ChatRequest, clients: tuple) -> ChatResponse:
         with request_timing.step("facts"):
             snapshot, _patch = session.facts_state.get()
         snapshot_dict = snapshot.model_dump(mode="json")
+        history = session.history_snapshot()
+        opening = None if history else session.opening
         parsed = ask_nova(
             groq,
             snapshot_dict,
             req.question,
-            session.history_snapshot(),
+            history,
             groq_backup,
             GROQ_MODEL,
             # The starter-suggestions call for this student is using the primary key right now.
             backup_first=chat_traffic.are_suggestions_running(user_id),
+            opening=opening,
         )
         response = parsed.response
 
@@ -154,13 +172,15 @@ def _chat(user_id: str, req: ChatRequest, clients: tuple) -> ChatResponse:
         raise server_error(logger, "Chat generation failed.") from None
 
     session.facts_state.commit()
+    for table in OPEN_ROUTE_TABLES.get(response.open or "", ()):
+        session.facts_state.mark_dirty(table)
     answer_model_text = chat_history_service.build_model_text(response.type, response.message, response.data)
     with request_timing.step("history_save"):
         save_turn_if_current(
             user_id,
             epoch,
             session,
-            chat_history_service.question_model_text(req.question),
+            chat_history_service.question_model_text(req.question, opening),
             answer_model_text,
             save=lambda: chat_history_service.save_turn(
                 supabase,
@@ -171,6 +191,7 @@ def _chat(user_id: str, req: ChatRequest, clients: tuple) -> ChatResponse:
                 response.type,
                 response.data,
                 answer_model_text,
+                opening,
             ),
         )
     return response

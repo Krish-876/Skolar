@@ -133,8 +133,11 @@ def build_model_text(response_type: str, message: str, data: Any) -> str:
     return _clip_block("\n".join(lines), STRUCTURED_MODEL_TEXT_MAX_CHARS)
 
 
-def question_model_text(question: str) -> str:
-    return _clip_block(str(question or ""), MODEL_TEXT_MAX_CHARS)
+def question_model_text(question: str, opening: str | None = None) -> str:
+    """What the model sees of a question in later turns. ``opening`` is Nova's first message when this
+    question answers it: it has no row of its own, and an answer makes no sense without it."""
+    text = _clip_block(str(question or ""), MODEL_TEXT_MAX_CHARS)
+    return f'(Answering your opening message: "{_clip(opening, 700)}")\n{text}' if opening else text
 
 
 def _rows(result: Any) -> list[dict[str, Any]]:
@@ -151,6 +154,7 @@ def save_turn(
     response_type: str = "chat",
     data: dict[str, Any] | None = None,
     answer_model_text: str | None = None,
+    opening: str | None = None,
 ) -> bool:
     """Saves the question and the answer together (one INSERT). On failure logs a warning without
     any chat text and returns False; the caller still returns the reply."""
@@ -167,7 +171,7 @@ def save_turn(
             "content": question,
             "response_type": "chat",
             "data": None,
-            "model_text": question_model_text(question),
+            "model_text": question_model_text(question, opening),
         },
         {
             "user_id": user_id,

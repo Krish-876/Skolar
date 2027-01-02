@@ -54,6 +54,14 @@ class FactsSnapshot(BaseModel):
     # credits, exam dates, focused minutes and topics done, totals, goals, deadlines, CGPA at
     # closing, and any result added later) is all Nova knows about an old semester.
     past_semesters: list[dict] = Field(default_factory=list)
+    # The Home card's placement forecast, compact (placement_facts.placement_block); None when it
+    # failed or took too long.
+    placement: dict[str, Any] | None = None
+    # Each placement track with topics, by short name: {"DSA": {state, done (topic names), left}}.
+    tracks: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # Facts the plan depends on that the student has not given (placement_forecast_service
+    # .missing_facts); [] when none, None when they could not be checked.
+    missing: list[str] | None = None
 
     def row_count(self) -> int:
         return sum(

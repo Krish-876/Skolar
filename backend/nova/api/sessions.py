@@ -42,6 +42,7 @@ class UserSession:
     facts_state: FactsState
     history: list[ChatTurn] = field(default_factory=list)
     last_good_plan: dict | None = None
+    opening: str | None = None  # Nova's first message in the empty chat, until the student answers it
     last_used: float = field(default_factory=time.monotonic)
     history_lock: Lock = field(default_factory=Lock)
 
@@ -58,6 +59,7 @@ class UserSession:
     def forget_history(self) -> None:
         with self.history_lock:
             self.history.clear()
+            self.opening = None
 
 
 @dataclass

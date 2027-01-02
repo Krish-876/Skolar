@@ -71,6 +71,7 @@ def reply_to_dict(parsed: Any) -> dict[str, Any]:
         "message": resp.message,
         "data": resp.data,
         "suggestions": list(resp.suggestions),
+        "open": resp.open,
         "proposed_facts": [f.model_dump() for f in parsed.raw_proposed_facts],
     }
 
@@ -81,7 +82,10 @@ def judge_reply(
     """Ask an LLM to grade `reply` against plain-English criteria."""
     user_payload = {
         "student_context": scenario["snapshot"],
-        "chat_history": scenario["history"],
+        "chat_history": [
+            *([{"role": "assistant", "content": scenario["opening"]}] if scenario.get("opening") else []),
+            *scenario["history"],
+        ],
         "student_message": scenario["message"],
         "nova_reply": {"message": reply["message"], "data": reply["data"], "suggestions": reply["suggestions"]},
         "criteria": criteria,
@@ -127,6 +131,7 @@ def run_scenario(scenario: dict[str, Any], groq: Any, groq_backup: Any, model: s
                 [ChatTurn(**t) for t in scenario["history"]],
                 groq_backup=groq_backup,
                 model=model,
+                opening=scenario.get("opening"),
             )
         )
         reply = reply_to_dict(parsed)
@@ -247,10 +252,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", metavar="ID", help="run just this scenario id")
     parser.add_argument(
         "--suite",
-        choices=("default", "advisor"),
+        choices=("default", "advisor", "placement"),
         default="default",
         help="scenario suite to run; 'advisor' runs only the advisor-persona scenarios "
-        "(set NOVA_ADVISOR_PROMPT=true so the addendum is actually applied)",
+        "(set NOVA_ADVISOR_PROMPT=true so the addendum is actually applied); 'placement' runs the scenarios "
+        "on getting to know a student and saying where they stand",
     )
     parser.add_argument("--no-judge", action="store_true", help="skip the LLM judge criteria")
     parser.add_argument("--out", metavar="FILE", help="write full results (replies and rule outcomes) as JSON")
@@ -274,6 +280,10 @@ def main(argv: list[str] | None = None) -> int:
         from nova.evals.scenarios_advisor import ADVISOR_SCENARIOS
 
         pool = ADVISOR_SCENARIOS
+    elif args.suite == "placement":
+        from nova.evals.scenarios_placement import PLACEMENT_SCENARIOS
+
+        pool = PLACEMENT_SCENARIOS
     scenarios = pool
     if args.only:
         scenarios = [s for s in pool if s["id"] == args.only]

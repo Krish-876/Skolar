@@ -97,8 +97,8 @@ earlier planned design that assumed a `/nova/*` prefix — don't assume one.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/health` | Liveness check |
-| `POST` | `/chat/{user_id}` | Send a message to Nova — returns `ChatResponse{type, message, data, suggestions}` |
-| `GET` | `/chat/{user_id}/suggestions` | Initial quick-suggestion chips (cached per student for 6 hours; the fallback list is never cached) |
+| `POST` | `/chat/{user_id}` | Send a message to Nova — returns `ChatResponse{type, message, data, suggestions, open}`; `open` is null or one of `/study-hours`, `/placement/level-check`, `/profile`, shown as one button |
+| `GET` | `/chat/{user_id}/suggestions` | For an empty chat: quick-suggestion chips and `opening`, Nova's own first message or null, from one model call (cached per student for 6 hours; the fallback is never cached) |
 | `GET` | `/chat/{user_id}/history` | Saved chat, newest 50 messages oldest first (`limit`, `before` for older pages), each proposal with its real status |
 | `DELETE` | `/chat/{user_id}/history` | Delete the saved chat and the in-memory history; a reply still being generated is not saved |
 | `GET` | `/facts/{user_id}` | Raw facts snapshot for this student |
@@ -317,8 +317,10 @@ tap routes to `AppRoutes.novaChat = '/nova-chat'`), not just a dev-menu entry.
 
 Opening the chat loads the saved history (`GET /chat/{user_id}/history`) and
 rebuilds every card type, with proposal cards in their real state; if it
-fails the chat starts empty and still works. Starter suggestions are asked
-for only when there is no saved history. "Clear chat" asks for confirmation,
+fails the chat starts empty and still works. Starter suggestions and Nova's
+first message are asked for only when there is no saved history. That first
+message has no row of its own in `nova_chat_messages`: the student's answer
+keeps its text in `model_text`, so Nova still knows what was answered. "Clear chat" asks for confirmation,
 calls `DELETE /chat/{user_id}/history`, and clears the screen only when that
 succeeds. Plan requests send the student's text as `question`.
 
@@ -669,7 +671,17 @@ Derived live at reasoning/chat time by `backend/nova/services/facts_service.py`
 and `level_check` (known, likely known with the problem that confirms it, not
 for their language, part results, next part) come from
 `student_coding_language` and `student_problem_results`, and read the
-level-check content only for a student who has either. Two spec
+level-check content only for a student who has either.
+
+`placement`, `tracks` and `missing` come from `placement_facts.py`, which uses
+the same `forecast_body` as `GET /forecast/{user_id}`, so Nova and the Home
+card give the same answer. `missing` only lists the facts that are absent (open
+semester, year of study, study hours, coding language, level check result,
+CGPA, goal); the prompt leaves what to ask to Nova. If the forecast fails or
+takes longer than 2 seconds all three are left out and the chat still answers.
+The daily plan does not get them.
+
+Two spec
 fields don't exist yet: `academic_pressure` (no field, no computation
 anywhere — the `nova_config` seed row for it is unread) and `fixability`
 (only appears as prompt prose, not a distinct computed value).
@@ -715,6 +727,8 @@ rate limits.
 | `must_propose_fact` | `true`: a proposed fact was emitted; `false`: none was |
 | `must_propose_kind` | at least one proposed fact has this kind (e.g. `knowledge_level`) |
 | `must_be_type` | the response type is exactly this (`chat`, `quiz`, `plan`, `flashcard`, `practice_problem`) |
+| `exact_questions` | the message has exactly this many question marks |
+| `open_one_of` | `open` is one of these routes (`none` for no button) |
 | `judge` | plain-English criteria graded by an LLM (e.g. "gives one concrete next action") |
 
 **Adding a scenario:** append `_s(id, description, message, expect, snapshot=..., history=...)`
@@ -744,6 +758,8 @@ invented facts; never mention snapshots, schemas or table names.
 
 Advisor scenarios live in `backend/nova/evals/scenarios_advisor.py` and run
 with `NOVA_ADVISOR_PROMPT=true python -m nova.evals.run_evals --suite advisor`.
+Scenarios on getting to know a student before advising are in
+`scenarios_placement.py` (`--suite placement`).
 Without `--suite`, the default scenarios run as before. `--suite` only selects
 scenarios; it does not set the flag.
 

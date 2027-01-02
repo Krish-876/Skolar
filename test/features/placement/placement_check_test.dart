@@ -313,6 +313,10 @@ Future<void> _pump(
         builder: (_, _) => const Scaffold(body: Text('Track page')),
       ),
       GoRoute(
+        path: AppRoutes.novaChat,
+        builder: (_, _) => const Scaffold(body: Text('Nova chat page')),
+      ),
+      GoRoute(
         path: AppRoutes.levelCheck,
         builder: (_, _) => const Scaffold(body: Text('Level check page')),
       ),
@@ -937,6 +941,38 @@ void main() {
       );
       expect(find.text('Graphs: BFS and DFS'), findsOneWidget);
       expect(find.textContaining('Placement season usually'), findsOneWidget);
+    });
+
+    testWidgets('something missing: one line that opens Nova chat', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        _answering({
+          ..._year2Started,
+          'missing': ['study hours', 'goal'],
+        }),
+      );
+      final line = find.byKey(const Key('placement-check-ask-nova'));
+      expect(line, findsOneWidget);
+      expect(find.text(askNovaLabel), findsOneWidget);
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      expect(find.text('Nova chat page'), findsOneWidget);
+    });
+
+    testWidgets('nothing missing, or an older server: no such line', (
+      tester,
+    ) async {
+      for (final body in [
+        {..._year2Started, 'missing': <String>[]},
+        {..._year2Started, 'missing': null},
+        _year2Started,
+      ]) {
+        await _pump(tester, _answering(body));
+        expect(find.text('Placement check'), findsOneWidget);
+        expect(find.byKey(const Key('placement-check-ask-nova')), findsNothing);
+      }
     });
 
     testWidgets('a failed request stays in the card; Try again loads it', (

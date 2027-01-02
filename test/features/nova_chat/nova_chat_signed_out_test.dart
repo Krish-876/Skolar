@@ -70,9 +70,9 @@ class _RecordingNovaRepository implements INovaChatRepository {
   Object? sendMessageFailure;
 
   @override
-  Future<List<String>> getInitialSuggestions({required String userId}) async {
+  Future<NovaStarterEntity> getStarter({required String userId}) async {
     backendCalls++;
-    return const [];
+    return const NovaStarterEntity();
   }
 
   @override

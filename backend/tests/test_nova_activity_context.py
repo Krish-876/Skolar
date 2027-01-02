@@ -44,6 +44,7 @@ class _Query:
         self._filters: list[tuple[str, str, Any]] = []
         self._order: str | None = None
         self._limit: int | None = None
+        self._range: tuple[int, int] | None = None
         self._negate = False
 
     @property
@@ -68,6 +69,9 @@ class _Query:
     def lte(self, col: str, val: Any) -> _Query:
         return self._add("lte", col, val)
 
+    def lt(self, col: str, val: Any) -> _Query:
+        return self._add("lt", col, val)
+
     def in_(self, col: str, vals: list[Any]) -> _Query:
         return self._add("in", col, vals)
 
@@ -85,6 +89,10 @@ class _Query:
         self._limit = n
         return self
 
+    def range(self, start: int, end: int) -> _Query:
+        self._range = (start, end)
+        return self
+
     def _keep(self, row: dict[str, Any]) -> bool:
         for op, col, val in self._filters:
             have = row.get(col)
@@ -93,6 +101,8 @@ class _Query:
             if op == "gte" and str(have) < str(val):
                 return False
             if op == "lte" and str(have) > str(val):
+                return False
+            if op == "lt" and str(have) >= str(val):
                 return False
             if op == "in" and have not in val:
                 return False
@@ -113,6 +123,8 @@ class _Query:
             rows.sort(key=lambda r: str(r.get(self._order or "")))
         if self._limit is not None:
             rows = rows[: self._limit]
+        if self._range is not None:
+            rows = rows[self._range[0] : self._range[1] + 1]
         return _Result(rows)
 
 
@@ -436,7 +448,8 @@ def test_fetch_partial_rebuilds_activity_fields(monkeypatch, table):
     monkeypatch.setattr(fs, "student_today", lambda: TODAY)
     fake = _FakeSupabase({"tasks": [_task(TODAY)]})
     patch = fs.fetch_partial(fake, ME, {table}, facts_state._TABLE_TO_FIELDS)
-    assert set(patch) == {"today", "activity", "open_tasks", "study_minutes_by_weekday"}
+    assert set(patch) == {"today", "activity", "open_tasks", "study_minutes_by_weekday",
+                          "placement", "tracks", "missing"}
     assert set(patch) == set(facts_state._TABLE_TO_FIELDS[table])
     assert patch["open_tasks"][0]["title"] == "Revise joins"
 

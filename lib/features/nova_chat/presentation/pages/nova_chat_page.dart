@@ -8,12 +8,15 @@ import 'package:Skolar/core/theme/app_snackbar_theme.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/auth/presentation/widgets/mascot_state.dart';
 import 'package:Skolar/features/nova_chat/domain/entities/chat_message_entity.dart';
+import 'package:Skolar/features/nova_chat/domain/entities/proposal_entity.dart';
 import 'package:Skolar/features/nova_chat/presentation/providers/nova_chat_provider.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_chat_app_bar.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_chat_bubble.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_chat_input_dock.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_quick_suggestions.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_thinking_indicator.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import 'package:Skolar/shared/providers/global_providers.dart';
 
 class NovaChatPage extends ConsumerStatefulWidget {
@@ -105,10 +108,11 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
     final user = ref.watch(userProvider);
     // "Empty" means the user hasn't sent anything yet — the auto-seeded
     // welcome message from the assistant doesn't count, so the greeting
-    // stays up until the first real user message lands.
-    final hasUserMessage = chatState.messages.any(
-      (m) => m.role == MessageRole.user,
-    );
+    // stays up until the first real user message lands, or until Nova's own
+    // first message arrives.
+    final showsMessages =
+        chatState.hasOpening ||
+        chatState.messages.any((m) => m.role == MessageRole.user);
     final canPop = Navigator.of(context).canPop();
     final isKeyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final inShell = !canPop;
@@ -127,6 +131,14 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
           previous?.isThinking != next.isThinking) {
         _scrollToBottom();
       }
+      // An answer was saved: the placement check may say something else now.
+      final confirmed = next.proposalTurnStatus.entries.any(
+        (e) =>
+            e.value == ProposalTurnStatus.confirmed &&
+            previous?.proposalTurnStatus[e.key] ==
+                ProposalTurnStatus.submitting,
+      );
+      if (confirmed) ref.invalidate(placementForecastProvider);
     });
 
     return Scaffold(
@@ -178,7 +190,7 @@ class _NovaChatPageState extends ConsumerState<NovaChatPage> {
                 style: TextStyle(color: Colors.white70, fontSize: 16),
               ),
             )
-          else if (hasUserMessage)
+          else if (showsMessages)
             ListView.builder(
               controller: _scrollCtrl,
               padding: EdgeInsets.only(

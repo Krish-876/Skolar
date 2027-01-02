@@ -450,6 +450,8 @@ def test_parallel_snapshot_reads_the_same_queries(monkeypatch):
         "tasks", "student_knowledge",
         # The level check: the student's language and results; nothing more without either.
         "student_coding_language", "student_problem_results",
+        # The placement forecast, exactly as GET /forecast reads it.
+        "users", "nova_config", "study_topics", "tasks", "activity_log",
     ])
 
 

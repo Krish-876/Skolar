@@ -35,7 +35,8 @@ abstract class INovaChatRepository {
 
   Future<Map<String, dynamic>> getStudentFacts({required String userId});
 
-  Future<List<String>> getInitialSuggestions({required String userId});
+  /// What to show in an empty chat.
+  Future<NovaStarterEntity> getStarter({required String userId});
 
   Future<bool> checkBackendHealth();
 
