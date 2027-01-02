@@ -121,6 +121,57 @@ final _year3Behind = _forecast(
   next: _next(id: _dsa2, name: 'Graphs: BFS and DFS', state: 'active'),
 );
 
+const _asked =
+    'Most companies ask for 7+ for internships (student-reported, checked '
+    '25 Dec 2026).';
+
+Map<String, dynamic> _cgpa(
+  String status, {
+  double? current,
+  bool limits = false,
+}) => {
+  'status': status,
+  'current': current,
+  'cutoff': 7.0,
+  'basis': 'student_reported',
+  'checked_on': '2026-12-25',
+  'limits_verdict': limits,
+};
+
+Map<String, dynamic> _planned(
+  String outlook, {
+  double planned = 7,
+  List<String> because = const [],
+}) => {
+  'outlook': outlook,
+  'basis': 'planned_hours',
+  'hours_per_week_needed': 9.2,
+  'hours_per_week_needed_cautious': 15.6,
+  'hours_per_week_planned': planned,
+  'because': because,
+};
+
+/// Year 2, nothing logged, level check taken, 7 h a week set aside.
+Map<String, dynamic> _year2Planned({
+  Map<String, dynamic>? provisional,
+  Map<String, dynamic>? cgpa,
+}) => {
+  ..._forecast(
+    gate: _gate('internship', '2027-07-02'),
+    weeksToGate: 27.0,
+    needed: 9.2,
+    missing: ['dbms', 'cn', 'oop', 'aptitude'],
+    next: _next(state: 'active'),
+  ),
+  'areas_counted': ['dsa', 'os', 'programming'],
+  'provisional': provisional ?? _planned('behind'),
+  'cgpa': cgpa ?? _cgpa('meets', current: 8.25),
+};
+
+const _scope =
+    'This counts Programming, DSA and OS only. Not included: DBMS, Computer '
+    'Networks, OOP, Aptitude, projects and revision.';
+
 PlacementForecast _parse(Map<String, dynamic> json) =>
     PlacementForecast.fromJson(json);
 
@@ -522,7 +573,261 @@ void main() {
     });
   });
 
+  group('CGPA and the provisional verdict, in plain words', () {
+    PlacementForecast withCgpa(Map<String, dynamic>? c, [String o = 'safe']) =>
+        _parse({..._year2Started, 'outlook': o, 'cgpa': c});
+
+    test('the CGPA line says the cut-off, its source and where to add one', () {
+      expect(
+        cgpaLine(withCgpa(_cgpa('below', current: 6.99))),
+        'Your CGPA is 6.99, below the cut-off. $_asked',
+      );
+      expect(
+        cgpaLine(withCgpa(_cgpa('meets', current: 7))),
+        'Your CGPA is 7. $_asked',
+      );
+      expect(
+        cgpaLine(withCgpa(_cgpa('meets', current: 10))),
+        'Your CGPA is 10. $_asked',
+      );
+      expect(
+        cgpaLine(withCgpa(_cgpa('not_known'))),
+        'CGPA: not known. $_asked Once you have one, add it in Profile, on '
+        'the CGPA target card (it also asks for a target).',
+      );
+      expect(cgpaWarning(withCgpa(_cgpa('meets', current: 8))), isNull);
+      expect(cgpaWarning(withCgpa(_cgpa('not_known'))), isNotNull);
+      expect(cgpaLine(withCgpa(null)), isNull); // placements, older server
+    });
+
+    test('at risk because of the CGPA does not blame the pace', () {
+      expect(
+        outlookLine(
+          withCgpa(_cgpa('below', current: 6, limits: true), 'at_risk'),
+        ),
+        'At risk because of your CGPA, not your study pace.',
+      );
+      expect(
+        outlookLine(withCgpa(_cgpa('below', current: 6), 'at_risk')),
+        'It could be tight at your current pace.',
+      );
+    });
+
+    test('malformed or missing blocks are ignored', () {
+      for (final bad in <Object?>[
+        null,
+        'below',
+        {..._cgpa('below')}, // no CGPA to show
+        {..._cgpa('maybe', current: 6)},
+        {..._cgpa('not_known'), 'checked_on': null},
+      ]) {
+        expect(_parse({..._year2Started, 'cgpa': bad}).cgpa, isNull);
+      }
+      for (final bad in <Object?>[
+        null,
+        'likely',
+        _planned('safe'),
+        _planned('unknown'),
+        {..._planned('likely'), 'hours_per_week_planned': null},
+      ]) {
+        expect(
+          _parse({..._year1NoTrack, 'provisional': bad}).provisional,
+          isNull,
+        );
+      }
+    });
+
+    test('every provisional verdict is a first estimate with both hours', () {
+      String line(String o, [List<String> because = const []]) =>
+          provisionalLine(
+            _parse(
+              _year2Planned(provisional: _planned(o, because: because)),
+            ).provisional!,
+          );
+      final lines = [
+        line('likely'),
+        line('behind'),
+        line('at_risk'),
+        line('at_risk', ['cgpa_below']),
+        line('at_risk', ['no_placement_time']),
+        line('at_risk', ['no_placement_time', 'cgpa_below']),
+      ];
+      expect(lines.toSet(), hasLength(6));
+      for (final l in lines) {
+        expect(l, startsWith('First estimate: '));
+      }
+      expect(lines[3], contains('CGPA'));
+      expect(lines[4], contains('placement time'));
+
+      String hours(double planned) => provisionalHoursLine(
+        _parse(
+          _year2Planned(provisional: _planned('behind', planned: planned)),
+        ).provisional!,
+      );
+      expect(
+        hours(7),
+        'Needed: about 9.2 to 15.6 h a week · Set aside: 7 h a week · Short '
+        'by 2.2 h a week',
+      );
+      expect(
+        hours(12),
+        'Needed: about 9.2 to 15.6 h a week · Set aside: 12 h a week',
+      );
+    });
+
+    test('the scope names what is counted and what is not', () {
+      expect(coverageLine(_parse(_year2Planned())), _scope);
+      expect(
+        coverageLine(
+          _parse({
+            ..._year2Started,
+            'areas_counted': ['dsa', 'os', 'dbms'],
+          }),
+        ),
+        'This counts DSA, OS and DBMS only. Not included: projects and '
+        'revision.',
+      );
+    });
+
+    test('a removed alert is remembered by everything it warned about', () {
+      expect(_parse(_year3Behind).alertKey, 'behind');
+      expect(_parse(_year2Planned()).alertKey, 'unknown.planned_behind');
+      expect(
+        withCgpa(_cgpa('not_known'), 'likely').alertKey,
+        'likely.cgpa_notKnown',
+      );
+      expect(
+        withCgpa(_cgpa('below', current: 6), 'at_risk').alertKey,
+        'atRisk.cgpa_below',
+      );
+    });
+  });
+
   group('the card', () {
+    testWidgets('a provisional verdict: both hours, what it is based on, the '
+        'scope and the next step; repeated under Details', (tester) async {
+      await _pump(tester, _answering(_year2Planned()));
+      final alert = find.byKey(const Key('placement-alert-card'));
+      final check = find.byKey(const Key('placement-check-card'));
+      const verdict =
+          'First estimate: behind. The hours you planned are not enough.';
+      const hours =
+          'Needed: about 9.2 to 15.6 h a week · Set aside: 7 h a week · Short '
+          'by 2.2 h a week';
+      for (final line in [
+        verdict,
+        hours,
+        provisionalBasisLine,
+        _scope,
+        'Next: Arrays and strings',
+      ]) {
+        expect(
+          find.descendant(of: alert, matching: find.text(line)),
+          findsOneWidget,
+          reason: line,
+        );
+      }
+      expect(find.textContaining('Studied:'), findsNothing);
+      await _details(tester);
+      for (final line in [verdict, hours, provisionalBasisLine, _scope]) {
+        expect(
+          find.descendant(of: check, matching: find.text(line)),
+          findsOneWidget,
+          reason: line,
+        );
+      }
+      expect(
+        find.textContaining("We don't have enough information"),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a low or unknown CGPA is said while the outlook is unknown', (
+      tester,
+    ) async {
+      final alert = find.byKey(const Key('placement-alert-card'));
+      for (final (cgpa, text) in [
+        (_cgpa('below', current: 6.5), 'Your CGPA is 6.5, below the cut-off.'),
+        (_cgpa('not_known'), 'add it in Profile, on the CGPA target card'),
+      ]) {
+        await _pump(tester, _answering({..._year1NoTrack, 'cgpa': cgpa}));
+        expect(
+          find.descendant(of: alert, matching: find.textContaining(text)),
+          findsOneWidget,
+        );
+      }
+      await _pump(
+        tester,
+        _answering({..._year1NoTrack, 'cgpa': _cgpa('meets', current: 8)}),
+      );
+      expect(find.textContaining('CGPA'), findsNothing); // only under Details
+      await _details(tester);
+      expect(find.text('Your CGPA is 8. $_asked'), findsOneWidget);
+    });
+
+    testWidgets('a removed alert comes back when the provisional verdict or '
+        'the CGPA changes', (tester) async {
+      final alert = find.byKey(const Key('placement-alert-card'));
+      final store = _AlertStore()..removed['user-1'] = 'unknown.planned_behind';
+      await _pump(tester, _answering(_year2Planned()), alerts: store);
+      expect(alert, findsNothing);
+      await _pump(
+        tester,
+        _answering(_year2Planned(provisional: _planned('at_risk'))),
+        alerts: store,
+      );
+      expect(alert, findsOneWidget);
+      await _pump(
+        tester,
+        _answering(_year2Planned(cgpa: _cgpa('below', current: 6))),
+        alerts: store,
+      );
+      expect(alert, findsOneWidget);
+    });
+
+    testWidgets('the pop-up says the same and fits a small screen with large '
+        'text', (tester) async {
+      await _pump(
+        tester,
+        _answering(
+          _year2Planned(
+            provisional: _planned('at_risk', because: ['cgpa_below']),
+            cgpa: _cgpa('below', current: 6.5, limits: true),
+          ),
+        ),
+        popup: true,
+        size: const Size(320, 640),
+        textScale: 2,
+      );
+      expect(tester.takeException(), isNull);
+      final popup = find.byKey(const Key('placement-alert-popup'));
+      for (final text in [
+        'First estimate: at risk because of your CGPA.',
+        provisionalBasisLine,
+        'Your CGPA is 6.5, below the cut-off. $_asked',
+        _scope,
+      ]) {
+        expect(
+          find.descendant(of: popup, matching: find.text(text)),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+      final hours = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const Key('placement-alert-popup-hours')),
+          matching: find.byType(Text),
+        ),
+      );
+      final needed = (hours.textSpan! as TextSpan).children!
+          .cast<TextSpan>()
+          .firstWhere((s) => s.style?.color == AppTheme.alertRed);
+      expect(needed.text, '9.2 to 15.6 h');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(popup, findsNothing);
+    });
+
     testWidgets('year 1 with no track: start DSA with the usual flow, then '
         'the check loads again', (tester) async {
       final forecast = _answering(_year1NoTrack);

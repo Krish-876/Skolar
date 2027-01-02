@@ -1,6 +1,7 @@
 /// The student's CGPA target (a `student_cgpa` row) and the SGPA it needs
-/// this semester. Shown on the Profile page only: it is never turned into
-/// study time.
+/// this semester. Shown on the Profile page; the Placement check also compares
+/// the current CGPA with the internship cut-off. It is never turned into study
+/// time.
 library;
 
 import 'package:Skolar/features/semesters/domain/student_semester.dart';

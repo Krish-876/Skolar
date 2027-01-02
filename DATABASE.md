@@ -610,6 +610,24 @@ before.
   `scripts/test_level_check.sql` (on a database, rolled back; runs both
   migrations, this one twice).
 
+## CGPA in the Placement Check (`student_cgpa`)
+
+`student_cgpa` (`20261228090000`, one row per student, written by the app's
+CGPA target card on Profile) is also read by `GET /forecast/{user_id}` with the
+service role, which has `SELECT` only. No migration was needed. The planner
+still does not read it, and it never moves a date.
+
+- Internship gate only: most companies ask for 7+ (student-reported, checked
+  25 Dec 2026; `ForecastConfig.internship_cgpa_cutoff`). Below it the outlook
+  is never `safe` or `likely`. With no row, or no completed credits, it is
+  `not_known`: never a pass, so never `safe`.
+- Placement gate: no cut-off is known yet, so there is no check.
+- The same answer carries `provisional`, a first verdict from the stated
+  study hours (`capacity_hour_mapping`) while no placement time is recorded.
+  It needs a level-check result in `student_problem_results`, except in year 1.
+  It never gives a finish date. Rules 11 and 12 in
+  `backend/nova/services/placement_forecast.py`.
+
 ## Migrations
 
 Migrations live under `supabase/migrations/`, timestamp-prefixed, applied in

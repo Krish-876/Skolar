@@ -596,6 +596,182 @@ def test_areas_dsa_only_judges_only_dsa():
 
 
 # --------------------------------------------------------------------------- #
+# CGPA at the internship gate (rule 11)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("cgpa, status, outlook", [
+    (7.0, "meets", "safe"), (9.1, "meets", "safe"), (6.99, "below", "at_risk"), (0.0, "below", "at_risk"),
+    (None, "not_known", "likely"),
+])
+def test_cgpa_limits_a_safe_internship_verdict(cgpa, status, outlook):
+    base = forecast(fs.mon_wed_fri())
+    f = forecast(replace(fs.mon_wed_fri(), cgpa=cgpa))
+    assert f.cgpa is not None and f.cgpa.status == status and f.outlook == outlook
+    assert f.cgpa.limits_verdict == (status != "meets")
+    assert f.finish == base.finish  # a CGPA never moves a date
+    assert ({"code": "outlook_capped", "to": outlook, "because": [f"cgpa_{status}"]} in f.notes) == (status != "meets")
+    out = f.to_dict()["cgpa"]
+    assert (out["cutoff"], out["basis"], out["checked_on"]) == (7.0, "student_reported", "2026-12-25")
+    assert out["current"] == cgpa
+
+
+def test_below_7_is_never_safe_or_likely_for_any_student():
+    for make in fs.STUDENTS.values():
+        f = forecast(replace(make(), cgpa=6.5, level_checked=True, gate_kind="internship"))
+        assert f.outlook not in ("safe", "likely") and f.cgpa is not None and f.cgpa.status == "below"
+        assert f.provisional is None or f.provisional.outlook in ("at_risk", "behind")
+
+
+def test_cgpa_leaves_behind_done_and_unknown_as_they_are():
+    behind = forecast(replace(fs.heavy_coursework(), cgpa=6.0))
+    assert behind.outlook == "behind" and not behind.cgpa.limits_verdict
+    unknown = forecast(replace(fs.no_history(), cgpa=6.0))
+    assert unknown.outlook == "unknown" and unknown.cgpa.status == "below"  # still said
+    topics = fs.track()
+    for area, (n, _est) in fs.CURRICULUM.items():
+        topics = fs.done(topics, area, n, 1.0)
+    done = forecast(replace(fs.mon_wed_fri(), topics=topics, cgpa=6.0))
+    assert done.outlook == "done" and done.cgpa.status == "below" and not done.cgpa.limits_verdict
+
+
+def test_missing_areas_and_a_low_cgpa_together_are_at_risk():
+    assert forecast(replace(only_os(finished=True), cgpa=6.0)).outlook == "at_risk"
+    assert forecast(replace(only_os(), cgpa=6.0)).outlook == "at_risk"
+
+
+def test_no_cgpa_check_for_placements_or_without_a_gate():
+    f = forecast(replace(fs.third_year_3_2(), cgpa=5.0))
+    assert f.gate.kind == "placement" and f.cgpa is None and f.outlook == "safe"
+    assert forecast(replace(fs.mon_wed_fri(), cgpa=5.0, gate_kind="placement")).cgpa is None
+    assert forecast(replace(fs.mon_wed_fri(), cgpa=5.0, semesters=())).cgpa is None
+    assert f.to_dict()["cgpa"] is None
+
+
+@pytest.mark.parametrize("row, expected", [
+    ({"user_id": ME, "current_cgpa": 6.99, "credits_completed": 40}, 6.99),
+    ([{"user_id": ME, "current_cgpa": "7.00", "credits_completed": 40}], 7.0),
+    ({"user_id": OTHER, "current_cgpa": 9.5, "credits_completed": 40}, None),
+    ({"user_id": ME, "current_cgpa": None, "credits_completed": 0}, None),
+    ({"user_id": ME, "current_cgpa": 8.0, "credits_completed": 0}, None),
+    ({"user_id": ME, "current_cgpa": "NaN", "credits_completed": 40}, None),
+    ({"user_id": ME, "current_cgpa": 11, "credits_completed": 40}, None),
+    (None, None),
+    ([], None),
+])
+def test_cgpa_is_read_from_this_students_row_only(row, expected):
+    raw = raw_data()
+    raw.profile["student_cgpa"] = row
+    assert forecast_input(raw, ME, TODAY).cgpa == expected
+
+
+# --------------------------------------------------------------------------- #
+# The provisional verdict from planned hours (rule 12)
+# --------------------------------------------------------------------------- #
+
+
+def planner(hours: float, **kw: Any) -> ForecastInput:
+    """The 2-1 student with nothing recorded, a level-check result and ``hours`` a week set aside."""
+    return replace(fs.no_history(), stated_minutes={0: round(hours * 60)}, **{"level_checked": True, "cgpa": 8.0, **kw})
+
+
+def need() -> tuple[float, float]:
+    f = forecast(fs.no_history())
+    return f.hours_per_week_needed, f.hours_per_week_needed_cautious
+
+
+def test_provisional_compares_hours_needed_with_hours_set_aside():
+    needed, cautious = need()
+    assert cautious < 18  # so the rows below fit in one day
+    for hours, outlook in ((cautious + 0.1, "likely"), (22, "likely"), ((needed + cautious) / 2, "at_risk"),
+                           (needed + 0.1, "at_risk"), (needed - 0.1, "behind"), (0.5, "behind")):
+        f = forecast(planner(hours))
+        assert f.provisional is not None and f.provisional.outlook == outlook, hours
+        assert f.provisional.because == ()
+        # never a finish date or an outlook from planned hours
+        assert f.outlook == "unknown" and f.if_stated is None
+        assert set(f.finish.values()) == {None} and f.finish_weeks.likely is None
+    out = forecast(planner(2)).to_dict()["provisional"]
+    assert out == {"outlook": "behind", "basis": "planned_hours", "hours_per_week_needed": round(needed, 1),
+                   "hours_per_week_needed_cautious": round(cautious, 1), "hours_per_week_planned": 2.0, "because": []}
+
+
+def test_provisional_needs_every_condition():
+    assert forecast(planner(20)).provisional is not None
+    assert forecast(planner(20, level_checked=False)).provisional is None
+    assert forecast(replace(planner(20), stated_minutes=None)).provisional is None
+    assert forecast(replace(planner(20), stated_minutes={0: 0})).provisional is None
+    assert forecast(planner(20, semesters=())).provisional is None
+    assert forecast(planner(20, areas=["dsa"], topics=fs.done(fs.track(), "dsa", 20, 1.0))).provisional is None
+    passed = [S(4, 1, date(2026, 8, 1), True)]
+    assert forecast(planner(20, semesters=passed)).provisional is None
+    studied = fs.days(fs.WINDOW_START, TODAY, placement=10)
+    f = forecast(planner(20, history=studied))
+    assert f.provisional is None and f.outlook != "unknown"
+
+
+def test_year_1_needs_no_level_check_result():
+    def student(year: int, sem: int, start: date) -> ForecastInput:
+        return planner(20, level_checked=False, semesters=[S(year, sem, start, True)])
+
+    assert forecast(student(1, 1, date(2026, 8, 1))).provisional is not None
+    assert forecast(student(1, 2, date(2026, 12, 20))).provisional is not None
+    assert forecast(student(2, 1, date(2026, 8, 1))).provisional is None
+    # no open semester: the latest record says the year
+    done_1_1 = [replace(s, is_open=False) for s in student(1, 1, date(2026, 8, 1)).semesters]
+    assert forecast(planner(20, level_checked=False, semesters=done_1_1)).provisional is not None
+
+
+@pytest.mark.parametrize("history", [
+    fs.days(fs.WINDOW_START, TODAY, placement=0, other=120),  # studied, but only coursework
+    fs.days(fs.WINDOW_START, TODAY, placement=0, planned=60),  # planned and not done
+])
+def test_recorded_weeks_without_placement_time_are_at_best_at_risk(history):
+    f = forecast(planner(22, history=history))
+    assert f.provisional.outlook == "at_risk" and f.provisional.because == ("no_placement_time",)
+    assert forecast(planner(0.5, history=history)).provisional.outlook == "behind"
+
+
+def test_provisional_follows_the_cgpa_rule():
+    low = forecast(planner(22, cgpa=6.9))
+    assert low.provisional.outlook == "at_risk" and low.provisional.because == ("cgpa_below",)
+    assert low.cgpa.limits_verdict
+    unknown = forecast(planner(22, cgpa=None))
+    assert unknown.provisional.outlook == "likely" and unknown.cgpa.status == "not_known"
+    both = forecast(planner(22, cgpa=6.9, history=fs.days(fs.WINDOW_START, TODAY, placement=0, other=120)))
+    assert both.provisional.because == ("no_placement_time", "cgpa_below")
+
+
+def test_areas_counted_are_the_judged_areas_with_must_have_topics():
+    assert forecast(only_os()).areas_counted == ("os",)
+    f = forecast(fs.mon_wed_fri())
+    assert set(f.areas_counted) == set(CORE_AREAS)  # optional-only system design is not counted
+    assert not set(f.areas_counted) & set(f.missing_core_areas)
+
+
+def test_route_returns_the_cgpa_check_and_the_provisional_verdict(api):
+    client, _seen, monkeypatch, route = api
+
+    def load(_db, _user, _today):
+        raw = raw_data()
+        raw.activity = []
+        raw.profile["student_cgpa"] = {"user_id": ME, "current_cgpa": 6.5, "credits_completed": 40}
+        raw.profile["student_problem_results"] = [
+            {"user_id": ME, "level_check_problem_id": uid(900), "study_resource_id": None, "outcome": "alone",
+             "recorded_on": "2026-12-20", "created_at": "2026-12-20T10:00:00+00:00"}]
+        return raw
+
+    monkeypatch.setattr(route, "load_forecast_data", load)
+    body = client.get(f"/forecast/{ME}", headers=H).json()
+    assert body["cgpa"]["status"] == "below" and body["cgpa"]["current"] == 6.5
+    assert body["provisional"]["basis"] == "planned_hours" and body["provisional"]["hours_per_week_planned"] == 7
+    assert body["outlook"] == "unknown" and set(body["finish"].values()) == {None}
+    assert body["areas_counted"] == ["dsa"]
+    placements = client.get(f"/forecast/{ME}?kind=placement", headers=H).json()
+    assert placements["cgpa"] is None
+
+
+# --------------------------------------------------------------------------- #
 # The next topic
 # --------------------------------------------------------------------------- #
 

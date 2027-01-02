@@ -158,7 +158,7 @@ def sundays_only() -> ForecastInput:
 def mon_wed_fri() -> ForecastInput:
     """2-1, two hours of placement work every Monday, Wednesday and Friday."""
     return ForecastInput(TODAY, done(track(), "dsa", 3, 1.0), weekly(60, 150),
-                         days(WINDOW_START, TODAY, placement=120, on={0, 2, 4}), SECOND_YEAR_ODD)
+                         days(WINDOW_START, TODAY, placement=120, on={0, 2, 4}), SECOND_YEAR_ODD, cgpa=8.0)
 
 
 def heavy_coursework() -> ForecastInput:
@@ -173,7 +173,7 @@ GAP = (date(2026, 11, 30), TODAY)  # the last three complete weeks, and this wee
 def _steady_2_1(history: list[StudyDay]) -> ForecastInput:
     topics = done(track(), "dsa", 10, 1.2)
     topics = done(topics, "os", 3, 1.1)
-    return ForecastInput(TODAY, topics, weekly(90, 120), history, SECOND_YEAR_ODD)  # 11.5 h a week
+    return ForecastInput(TODAY, topics, weekly(90, 120), history, SECOND_YEAR_ODD, cgpa=8.0)  # 11.5 h a week
 
 
 def missed_three_weeks() -> ForecastInput:

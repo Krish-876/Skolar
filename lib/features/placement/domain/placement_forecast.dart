@@ -108,6 +108,57 @@ class NextTopic {
       trackState == TrackState.notStarted;
 }
 
+enum CgpaStatus { meets, below, notKnown }
+
+/// The student's CGPA against the cut-off most companies ask for. Only for
+/// the internship gate: no cut-off is known for placements.
+class CgpaCheck {
+  final CgpaStatus status;
+  final double? current;
+  final double cutoff;
+
+  /// When the student-reported cut-off was last checked.
+  final DateTime checkedOn;
+
+  /// The verdict was lowered because of the CGPA.
+  final bool limitsVerdict;
+
+  const CgpaCheck({
+    required this.status,
+    required this.current,
+    required this.cutoff,
+    required this.checkedOn,
+    this.limitsVerdict = false,
+  });
+}
+
+/// A first verdict from planned hours, while no placement time is recorded.
+/// It never comes with a finish date.
+class ProvisionalVerdict {
+  /// likely, atRisk or behind.
+  final ForecastOutlook outlook;
+  final double needed;
+  final double neededCautious;
+
+  /// Every study hour the student set aside, a week.
+  final double planned;
+
+  /// Lowered: study is recorded, but none of it on placement topics.
+  final bool noPlacementTime;
+
+  /// Lowered: the CGPA is below the cut-off.
+  final bool cgpaBelow;
+
+  const ProvisionalVerdict({
+    required this.outlook,
+    required this.needed,
+    required this.neededCautious,
+    required this.planned,
+    this.noPlacementTime = false,
+    this.cgpaBelow = false,
+  });
+}
+
 class PlacementForecast {
   final ForecastOutlook outlook;
   final ForecastGate? gate;
@@ -121,6 +172,13 @@ class PlacementForecast {
 
   /// Core track ids with no must-have topics yet.
   final List<String> missingCoreAreas;
+
+  /// Track ids the verdict counts (empty from an older server).
+  final List<String> areasCounted;
+
+  /// Null for placements, and from an older server.
+  final CgpaCheck? cgpa;
+  final ProvisionalVerdict? provisional;
   final NextTopic? nextTopic;
 
   /// Focused seconds today on placement topics (0 when none, or when an older
@@ -135,6 +193,9 @@ class PlacementForecast {
     required this.placementHoursPerWeek,
     required this.hoursPerWeekNeeded,
     this.missingCoreAreas = const [],
+    this.areasCounted = const [],
+    this.cgpa,
+    this.provisional,
     this.nextTopic,
     this.placementSecondsToday = 0,
   });
@@ -158,11 +219,75 @@ class PlacementForecast {
         for (final a in (json['missing_core_areas'] as List?) ?? const [])
           if (a is String) a,
       ],
+      areasCounted: [
+        for (final a in (json['areas_counted'] as List?) ?? const [])
+          if (a is String) a,
+      ],
+      cgpa: _cgpa(json['cgpa']),
+      provisional: _provisional(json['provisional']),
       nextTopic: _nextTopic(json['next_topic']),
       placementSecondsToday: switch (json['placement_seconds_today']) {
         final int s when s > 0 => s,
         _ => 0,
       },
+    );
+  }
+
+  /// What a removed alert is remembered by: it comes back when the outlook,
+  /// the provisional verdict or the CGPA warning changes.
+  String get alertKey => [
+    outlook.name,
+    if (provisional != null) 'planned_${provisional!.outlook.name}',
+    if (cgpa != null && cgpa!.status != CgpaStatus.meets)
+      'cgpa_${cgpa!.status.name}',
+  ].join('.');
+
+  static CgpaCheck? _cgpa(Object? c) {
+    if (c is! Map) return null;
+    final status = switch (c['status']) {
+      'meets' => CgpaStatus.meets,
+      'below' => CgpaStatus.below,
+      'not_known' => CgpaStatus.notKnown,
+      _ => null,
+    };
+    final cutoff = c['cutoff'], current = c['current'];
+    final checkedOn = DateTime.tryParse('${c['checked_on']}');
+    if (status == null || cutoff is! num || checkedOn == null) return null;
+    if (status != CgpaStatus.notKnown && current is! num) return null;
+    return CgpaCheck(
+      status: status,
+      current: current is num ? current.toDouble() : null,
+      cutoff: cutoff.toDouble(),
+      checkedOn: checkedOn,
+      limitsVerdict: c['limits_verdict'] == true,
+    );
+  }
+
+  static ProvisionalVerdict? _provisional(Object? p) {
+    if (p is! Map) return null;
+    final outlook = ForecastOutlook.fromApi(p['outlook']);
+    final needed = p['hours_per_week_needed'];
+    final cautious = p['hours_per_week_needed_cautious'];
+    final planned = p['hours_per_week_planned'];
+    const allowed = {
+      ForecastOutlook.likely,
+      ForecastOutlook.atRisk,
+      ForecastOutlook.behind,
+    };
+    if (!allowed.contains(outlook) ||
+        needed is! num ||
+        cautious is! num ||
+        planned is! num) {
+      return null;
+    }
+    final because = p['because'] is List ? p['because'] as List : const [];
+    return ProvisionalVerdict(
+      outlook: outlook,
+      needed: needed.toDouble(),
+      neededCautious: cautious.toDouble(),
+      planned: planned.toDouble(),
+      noPlacementTime: because.contains('no_placement_time'),
+      cgpaBelow: because.contains('cgpa_below'),
     );
   }
 
@@ -267,6 +392,8 @@ String outlookLine(PlacementForecast f) => switch (f.outlook) {
   ForecastOutlook.done => "You've finished every must-have topic.",
   ForecastOutlook.safe => 'On track, with room to spare at your pace.',
   ForecastOutlook.likely => 'Likely on track at your current pace.',
+  ForecastOutlook.atRisk when f.cgpa?.limitsVerdict ?? false =>
+    'At risk because of your CGPA, not your study pace.',
   ForecastOutlook.atRisk => 'It could be tight at your current pace.',
   ForecastOutlook.behind => 'Behind at your current pace.',
   ForecastOutlook.unknown => _unknownLine(f),
@@ -305,16 +432,92 @@ String? hoursLine(PlacementForecast f) {
   return parts.join(' · ');
 }
 
-/// Said when some core areas have no topics yet, so the check covers only
-/// the areas it has.
+/// The provisional verdict in plain words: always a first estimate from the
+/// hours planned.
+String provisionalLine(ProvisionalVerdict p) => switch (p.outlook) {
+  ForecastOutlook.likely =>
+    'First estimate: likely on track, if you keep to the hours you planned.',
+  ForecastOutlook.behind =>
+    'First estimate: behind. The hours you planned are not enough.',
+  _ when p.noPlacementTime && p.cgpaBelow =>
+    'First estimate: at risk. None of your recorded weeks has placement '
+        'time, and your CGPA is low for internships.',
+  _ when p.noPlacementTime =>
+    'First estimate: at risk. None of your recorded weeks has placement '
+        'time.',
+  _ when p.cgpaBelow => 'First estimate: at risk because of your CGPA.',
+  _ => 'First estimate: it could be tight with the hours you planned.',
+};
+
+/// Always shown with [provisionalLine].
+const provisionalBasisLine =
+    'Based on the hours you planned, not hours studied, and only if they all '
+    'go to placement topics.';
+
+/// Hours needed against hours set aside, and the gap when there is one.
+String provisionalHoursLine(ProvisionalVerdict p) {
+  final low = hoursText(p.needed), high = hoursText(p.neededCautious);
+  final short = hoursText(p.needed - p.planned);
+  return [
+    'Needed: about ${low == high ? low : '$low to $high'} h a week',
+    'Set aside: ${hoursText(p.planned)} h a week',
+    if (p.needed > p.planned && short != '0') 'Short by $short h a week',
+  ].join(' · ');
+}
+
+/// "6.99", "8.2", "7": never rounded up to the cut-off.
+String _cgpaText(double v) =>
+    v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+
+/// The CGPA against the internship cut-off and where that cut-off comes
+/// from. Null for placements.
+String? cgpaLine(PlacementForecast f) {
+  final c = f.cgpa;
+  if (c == null) return null;
+  final day = c.checkedOn;
+  final month = _months[day.month - 1].substring(0, 3);
+  final asked =
+      'Most companies ask for ${_cgpaText(c.cutoff)}+ for internships '
+      '(student-reported, checked ${day.day} $month ${day.year}).';
+  return switch (c.status) {
+    CgpaStatus.meets => 'Your CGPA is ${_cgpaText(c.current!)}. $asked',
+    CgpaStatus.below =>
+      'Your CGPA is ${_cgpaText(c.current!)}, below the cut-off. $asked',
+    CgpaStatus.notKnown =>
+      'CGPA: not known. $asked Once you have one, add it in Profile, on the '
+          'CGPA target card (it also asks for a target).',
+  };
+}
+
+/// Below the cut-off or not known: said without opening Details, whatever
+/// the outlook.
+String? cgpaWarning(PlacementForecast f) =>
+    f.cgpa?.status == CgpaStatus.meets ? null : cgpaLine(f);
+
+/// "DSA", "DSA and OS", "DSA, OS and DBMS".
+String _list(List<String> names) => names.length == 1
+    ? names.first
+    : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+
+/// Which areas the verdict counts and what it leaves out. Areas are listed
+/// from the forecast, so one that gets topics moves over by itself. From an
+/// older server, only the core areas with no topics yet are known.
 String? coverageLine(PlacementForecast f) {
   final names = [
     for (final a in f.missingCoreAreas) placementTrackShortNames[a] ?? a,
   ];
+  if (f.areasCounted.isNotEmpty) {
+    final counted = [
+      for (final t in placementTrackShortNames.keys)
+        if (f.areasCounted.contains(t)) placementTrackShortNames[t]!,
+      for (final a in f.areasCounted)
+        if (!placementTrackShortNames.containsKey(a)) a,
+    ];
+    return 'This counts ${_list(counted)} only. Not included: '
+        '${_list([...names, 'projects', 'revision'])}.';
+  }
   if (names.isEmpty) return null;
-  final list = names.length == 1
-      ? names.first
-      : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+  final list = _list(names);
   return 'This check covers only the areas that have topics so far. Not '
       'included yet: $list.';
 }
