@@ -21,6 +21,7 @@ import '../../data/repository_impl/dashboard_repository_impl.dart';
 import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
 import '../../domain/usecases/dashboard_usecases.dart';
+import 'problem_answer_provider.dart';
 import 'task_removal_provider.dart';
 
 export '../../data/datasources/dashboard_datasource.dart'
@@ -443,6 +444,9 @@ class DashboardPlanNotifier extends AsyncNotifier<DashboardPlan> {
       ref.read(taskActionErrorProvider.notifier).state =
           report.rejected.first.message;
     }
+    // "Solved alone" / "Needed help" answers wait for their task's
+    // completion: send the ones whose completion is now on the server.
+    unawaited(ref.read(problemAnswersProvider.notifier).flush());
 
     if (report.remaining.isEmpty && blocks.remaining.isEmpty) {
       _retryTimer?.cancel();

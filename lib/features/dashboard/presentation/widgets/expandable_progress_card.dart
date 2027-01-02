@@ -14,10 +14,14 @@ import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
+import 'package:Skolar/features/focus_session/data/models/pending_completion.dart'
+    show TaskProgress;
 import 'package:Skolar/features/dashboard/presentation/widgets/donut_progress_chart.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/streak_flame.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/problem_answer_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/problem_answer_widgets.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_bar_chart.dart';
 
 /// Side of the square holding the streak flame.
@@ -1354,6 +1358,7 @@ class _TodaysTasks extends ConsumerWidget {
     final syncing = ref.watch(pendingCompletionTaskIdsProvider);
     final saved = ref.watch(savedTaskBlocksProvider);
     final removed = ref.watch(taskRemovalProvider);
+    final answered = ref.watch(problemAnswersProvider);
     return planAsync.when(
       loading: () => const Center(
         child: Padding(
@@ -1366,89 +1371,110 @@ class _TodaysTasks extends ConsumerWidget {
         final remaining = plan.remainingTasks
             .where((t) => !removed.contains(t.id))
             .toList();
-        if (remaining.isEmpty) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  height: 240,
-                  width: 240,
-                  child: DotLottieLoader.fromAsset(
-                    'assets/animations/empty_tasks.lottie',
-                    frameBuilder: (context, dotlottie) {
-                      if (dotlottie == null) return const SizedBox.shrink();
-                      return lottie.Lottie.memory(
-                        dotlottie.animations.values.single,
-                        fit: BoxFit.contain,
-                      );
-                    },
-                    errorBuilder: (context, error, stackTrace) =>
-                        const SizedBox.shrink(),
-                  ),
-                ),
-                Text(
-                  'Yay! No tasks left',
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontFamily: 'GoogleSans',
-                    color: AppTheme.textPrimary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () => context.push(AppRoutes.novaChat),
-                  icon: const Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 16,
-                    color: AppTheme.accentPurple,
-                  ),
-                  label: const Text(
-                    'Edit with Nova',
-                    style: TextStyle(
-                      fontFamily: 'GoogleSans',
-                      color: AppTheme.textPrimary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: AppTheme.surface.withValues(alpha: 0.6),
-                    side: BorderSide(
-                      color: AppTheme.white.withValues(alpha: 0.12),
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
+        // Done problem tasks, today's or earlier, still waiting for "Solved
+        // alone" / "Needed help".
+        final unanswered = plan.problemsToAnswer
+            .where((t) => !answered.contains(t.id))
+            .toList();
+        final list = _taskList(context, ref, remaining, syncing, saved);
+        if (unanswered.isEmpty) return list;
         return Column(
-          children: remaining
-              .map(
-                (t) => RemovableTaskTile(
-                  task: t,
-                  onStart: (task) => _startTask(context, ref, task),
-                  syncing: syncing.contains(t.id),
-                  savedSeconds: saved[t.id]?.savedSeconds ?? 0,
-                  refusedSeconds:
-                      saved[t.id]?.refusedSegments.fold<int>(
-                        0,
-                        (sum, s) => sum + s.seconds,
-                      ) ??
-                      0,
-                ),
-              )
-              .toList(),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final t in unanswered) ProblemAnswerTile(task: t),
+            list,
+          ],
         );
       },
+    );
+  }
+
+  Widget _taskList(
+    BuildContext context,
+    WidgetRef ref,
+    List<DashboardTask> remaining,
+    Set<String> syncing,
+    Map<String, TaskProgress> saved,
+  ) {
+    if (remaining.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: 240,
+              width: 240,
+              child: DotLottieLoader.fromAsset(
+                'assets/animations/empty_tasks.lottie',
+                frameBuilder: (context, dotlottie) {
+                  if (dotlottie == null) return const SizedBox.shrink();
+                  return lottie.Lottie.memory(
+                    dotlottie.animations.values.single,
+                    fit: BoxFit.contain,
+                  );
+                },
+                errorBuilder: (context, error, stackTrace) =>
+                    const SizedBox.shrink(),
+              ),
+            ),
+            Text(
+              'Yay! No tasks left',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontFamily: 'GoogleSans',
+                color: AppTheme.textPrimary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () => context.push(AppRoutes.novaChat),
+              icon: const Icon(
+                Icons.auto_awesome_rounded,
+                size: 16,
+                color: AppTheme.accentPurple,
+              ),
+              label: const Text(
+                'Edit with Nova',
+                style: TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: AppTheme.surface.withValues(alpha: 0.6),
+                side: BorderSide(color: AppTheme.white.withValues(alpha: 0.12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      children: remaining
+          .map(
+            (t) => RemovableTaskTile(
+              task: t,
+              onStart: (task) => _startTask(context, ref, task),
+              syncing: syncing.contains(t.id),
+              savedSeconds: saved[t.id]?.savedSeconds ?? 0,
+              refusedSeconds:
+                  saved[t.id]?.refusedSegments.fold<int>(
+                    0,
+                    (sum, s) => sum + s.seconds,
+                  ) ??
+                  0,
+            ),
+          )
+          .toList(),
     );
   }
 }

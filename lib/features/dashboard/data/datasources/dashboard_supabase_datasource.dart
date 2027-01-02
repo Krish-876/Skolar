@@ -252,19 +252,39 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     );
   }
 
+  // The two DSA embeds name their foreign key: dsa_problem_answers also links
+  // tasks to dsa_problems, so a bare `dsa_problems(...)` would be ambiguous.
   static const _taskColumns =
       'id, title, topic, timer_seconds, status, user_subject_id, origin, '
-      'study_topic_id, study_topics(name)';
+      'study_topic_id, study_topics(name), problem_slot, '
+      'dsa_problems!tasks_problem_id_fkey(url), '
+      'dsa_problem_answers!dsa_problem_answers_task_id_fkey(outcome)';
 
   /// Today's tasks (device-local date), dropped ones hidden. Tasks Nova
   /// rolled forward carry the new `planned_for`, so they appear here too.
   /// After them come tasks from other days that this device has saved timer
   /// blocks for, pending or missed (see [_carriedTasks]).
+  ///
+  /// First asks `plan_today` to add today's DSA problem tasks (and move
+  /// unfinished ones to today). That call is idempotent and best effort: if
+  /// it fails, today's tasks still load.
   @override
   Future<DashboardPlanDto> getPlan() async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    await _planToday(today);
     return _fetchPlan(today);
+  }
+
+  Future<void> _planToday(DateTime today) async {
+    try {
+      await _client.rpc(
+        'plan_today',
+        params: {'p_local_date': _dateStr(today)},
+      );
+    } catch (_) {
+      // No DSA tasks this time; the plan itself must still load.
+    }
   }
 
   Future<DashboardPlanDto> _fetchPlan(DateTime today) async {
@@ -278,7 +298,15 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
         .map((r) => _taskFromRow(r as Map<String, dynamic>))
         .toList();
     final carried = await _carriedTasks(_dateStr(today));
-    return DashboardPlanDto(plan: [...todays, ...carried]);
+    final plan = [...todays, ...carried];
+    final planIds = {for (final t in plan) t.id};
+    return DashboardPlanDto(
+      plan: plan,
+      unansweredProblems: [
+        for (final t in await _unansweredProblems())
+          if (!planIds.contains(t.id)) t,
+      ],
+    );
   }
 
   /// Tasks planned for another day that this device holds work for (saved
@@ -317,6 +345,30 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     }
   }
 
+  /// `unanswered_problem_tasks`: done problem tasks from any day whose answer
+  /// was never given. Best effort: on failure today's plan still loads, and
+  /// they are asked about on a later load.
+  Future<List<DashboardTaskDto>> _unansweredProblems() async {
+    try {
+      final dynamic rows = await _client.rpc('unanswered_problem_tasks');
+      if (rows is! List) return const [];
+      return [
+        for (final r in rows.whereType<Map<String, dynamic>>())
+          DashboardTaskDto(
+            id: r['id'] as String,
+            title: r['title'] as String,
+            subject: r['topic'] as String,
+            timerMinutes: ((r['timer_seconds'] as num) / 60).ceil(),
+            completed: true,
+            problemSlot: r['problem_slot'] as String?,
+            problemUrl: r['url'] as String?,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static DashboardTaskDto _taskFromRow(
     Map<String, dynamic> r, {
     bool carriedOver = false,
@@ -331,7 +383,20 @@ class DashboardSupabaseDataSource implements DashboardDataSource {
     studyTopicId: r['study_topic_id'] as String?,
     studyTopicName: _topicName(r['study_topics']),
     carriedOver: carriedOver,
+    problemSlot: r['problem_slot'] as String?,
+    problemUrl: _embedded(r['dsa_problems'])?['url'] as String?,
+    problemAnswered: _embedded(r['dsa_problem_answers']) != null,
   );
+
+  /// A to-one embed: PostgREST returns an object, or a list of at most one
+  /// object when it cannot tell the relation is one-to-one.
+  static Map<String, dynamic>? _embedded(Object? value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is List && value.isNotEmpty && value.first is Map) {
+      return Map<String, dynamic>.from(value.first as Map);
+    }
+    return null;
+  }
 
   /// The embedded `study_topics(name)`; null when the topic is not linked or
   /// not readable.

@@ -17,6 +17,9 @@ class _Server {
   String? rpcErrorCode;
   int rpcCalls = 0;
 
+  /// Body for a successful call of the named RPC (default: a status object).
+  final rpcResults = <String, Object?>{};
+
   http.Response handle(http.Request r) {
     requests.add(r);
     return _withRequest(_respond(r), r);
@@ -45,8 +48,13 @@ class _Server {
           headers: {'content-type': 'application/json'},
         );
       }
+      final name = r.url.pathSegments.last;
       return http.Response(
-        jsonEncode({'success': true, 'status': 'done'}),
+        jsonEncode(
+          rpcResults.containsKey(name)
+              ? rpcResults[name]
+              : {'success': true, 'status': 'done'},
+        ),
         200,
         headers: {'content-type': 'application/json'},
       );
@@ -107,8 +115,17 @@ void main() {
         ];
       final plan = await _ds(s).getPlan();
 
-      final q = s.requests.single.url.queryParameters;
-      expect(s.requests.single.url.path, endsWith('/rest/v1/tasks'));
+      // plan_today first (today's DSA problems), then today's tasks, then
+      // the problem tasks of any day still waiting for an answer.
+      expect(s.requests.map((r) => r.url.pathSegments.last), [
+        'plan_today',
+        'tasks',
+        'unanswered_problem_tasks',
+      ]);
+      expect(s.lastRpcBody('plan_today'), {'p_local_date': _today()});
+      final read = s.requests[1];
+      final q = read.url.queryParameters;
+      expect(read.url.path, endsWith('/rest/v1/tasks'));
       expect(q['planned_for'], 'eq.${_today()}');
       expect(q['status'], 'neq.dropped');
 
@@ -117,6 +134,134 @@ void main() {
       expect(plan.plan[0].completed, isFalse);
       expect(plan.plan[1].completed, isTrue);
       expect(plan.plan[0].subject, 'Algorithms');
+      expect(plan.plan[0].problemSlot, isNull);
+    });
+
+    test('a failing plan_today still loads the plan', () async {
+      final s = _Server()
+        ..rpcErrorCode = 'XX000'
+        ..planRows = [
+          {
+            'id': 't1',
+            'title': 'Notes',
+            'topic': 'OS',
+            'timer_seconds': 1500,
+            'status': 'pending',
+          },
+        ];
+      final plan = await _ds(s).getPlan();
+      expect(s.rpcRequests('plan_today'), hasLength(1));
+      expect(plan.plan.map((t) => t.id), ['t1']);
+    });
+
+    test('maps the problem link, slot and answer', () async {
+      final s = _Server()
+        ..planRows = [
+          {
+            'id': 'p1',
+            'title': 'Two Sum',
+            'topic': 'Arrays',
+            'timer_seconds': 2700,
+            'status': 'done',
+            'problem_slot': 'new',
+            'dsa_problems': {'url': 'https://leetcode.com/problems/two-sum'},
+            'dsa_problem_answers': null,
+          },
+          {
+            'id': 'p2',
+            'title': 'Kadane',
+            'topic': 'Arrays',
+            'timer_seconds': 1200,
+            'status': 'done',
+            'problem_slot': 'revision',
+            'dsa_problems': null,
+            'dsa_problem_answers': [
+              {'outcome': 'needed_help'},
+            ],
+          },
+        ];
+      final plan = await _ds(s).getPlan();
+      final select = s.requests[1].url.queryParameters['select']!;
+      expect(select, contains('dsa_problems!tasks_problem_id_fkey(url)'));
+      expect(
+        select,
+        contains('dsa_problem_answers!dsa_problem_answers_task_id_fkey'),
+      );
+      final tasks = plan.plan.map((t) => t.toEntity()).toList();
+      expect(tasks[0].isProblemTask, isTrue);
+      expect(tasks[0].problemUrl, 'https://leetcode.com/problems/two-sum');
+      expect(tasks[0].needsProblemAnswer, isTrue);
+      expect(tasks[1].problemSlot, 'revision');
+      expect(tasks[1].problemUrl, isNull);
+      expect(tasks[1].needsProblemAnswer, isFalse);
+    });
+
+    // The bug: a problem finished yesterday whose question was closed was
+    // never asked about again, because only today's tasks were loaded.
+    test('asks again about problems left unanswered on earlier days', () async {
+      final s = _Server()
+        ..planRows = [
+          {
+            'id': 'today-done',
+            'title': 'Kadane',
+            'topic': 'Arrays',
+            'timer_seconds': 2700,
+            'status': 'done',
+            'problem_slot': 'new',
+            'dsa_problems': {'url': 'https://x.test/kadane'},
+            'dsa_problem_answers': null,
+          },
+        ]
+        ..rpcResults['unanswered_problem_tasks'] = [
+          {
+            'id': 'yesterday',
+            'title': 'Two Sum',
+            'topic': 'Arrays',
+            'timer_seconds': 2700,
+            'planned_for': '2027-01-12',
+            'problem_slot': 'new',
+            'url': 'https://leetcode.com/problems/two-sum',
+          },
+          // Today's own task is listed too: it is not shown twice.
+          {
+            'id': 'today-done',
+            'title': 'Kadane',
+            'topic': 'Arrays',
+            'timer_seconds': 2700,
+            'planned_for': _today(),
+            'problem_slot': 'new',
+            'url': 'https://x.test/kadane',
+          },
+        ];
+      final plan = (await _ds(s).getPlan()).toEntity();
+
+      expect(plan.tasks.map((t) => t.id), ['today-done']);
+      final earlier = plan.unansweredProblems.single;
+      expect(earlier.id, 'yesterday');
+      expect(earlier.completed, isTrue);
+      expect(earlier.needsProblemAnswer, isTrue);
+      expect(earlier.problemUrl, 'https://leetcode.com/problems/two-sum');
+      expect(plan.problemsToAnswer.map((t) => t.id), [
+        'today-done',
+        'yesterday',
+      ]);
+    });
+
+    test('the plan still loads when the unanswered list fails', () async {
+      final s = _Server()
+        ..planRows = [
+          {
+            'id': 't1',
+            'title': 'Notes',
+            'topic': 'OS',
+            'timer_seconds': 1500,
+            'status': 'pending',
+          },
+        ]
+        ..rpcResults['unanswered_problem_tasks'] = {'not': 'a list'};
+      final plan = await _ds(s).getPlan();
+      expect(plan.plan.map((t) => t.id), ['t1']);
+      expect(plan.unansweredProblems, isEmpty);
     });
   });
 
@@ -195,7 +340,7 @@ void main() {
         completedOn: DateTime.now(),
       );
       expect(plan.plan, isEmpty);
-      expect(s.rpcCalls, 1);
+      expect(s.rpcRequests('complete_task'), hasLength(1));
     });
 
     for (final c in {
