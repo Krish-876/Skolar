@@ -11,13 +11,8 @@ from pydantic import BaseModel, Field
 from nova.api.deps import get_supabase, rate_limit
 from nova.services.knowledge_tracks import track_for
 from nova.services.local_date import student_today
-from nova.services.placement_forecast import ForecastValidationError, forecast
-from nova.services.placement_forecast_service import (
-    forecast_input,
-    load_forecast_data,
-    next_topic,
-    placement_seconds_on,
-)
+from nova.services.placement_forecast import ForecastValidationError
+from nova.services.placement_forecast_service import forecast_body, load_forecast_data
 from nova.services.study_planner_service import PlanRequestError
 from shared.http import server_error
 
@@ -170,6 +165,13 @@ class ForecastResponse(BaseModel):
             "Null only when no core track has work left either."
         ),
     )
+    missing: list[str] = Field(
+        ...,
+        description=(
+            "Facts the plan depends on that the student has not given: open semester, year of study, study hours, "
+            "coding language, level check result, CGPA. Empty when nothing is missing."
+        ),
+    )
 
 
 @router.get(
@@ -211,10 +213,7 @@ def get_forecast(
     today = student_today()
     try:
         raw = load_forecast_data(supabase, user_id, today)
-        inp = forecast_input(raw, user_id, today, areas=chosen, gate_kind=kind)
-        body = forecast(inp).to_dict()
-        body["next_topic"] = next_topic(raw, inp, user_id)  # topics do not depend on areas
-        body["placement_seconds_today"] = placement_seconds_on(raw, user_id, today)
+        body = forecast_body(raw, user_id, today, areas=chosen, gate_kind=kind)
     except (PlanRequestError, ForecastValidationError) as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
     except Exception:

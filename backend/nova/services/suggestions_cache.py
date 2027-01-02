@@ -1,7 +1,9 @@
-"""Starter-suggestion cache: one Groq call per student per SUGGESTIONS_TTL_SECONDS at most.
+"""Starter cache (suggestions and Nova's opening message, made by one call): one Groq call per student
+per SUGGESTIONS_TTL_SECONDS at most.
 
 Only real model suggestions are stored, never the fallback list. An entry is also cleared when what
-the suggestions are based on changes: the student's subjects, exams or knowledge levels. Each entry
+they are based on changes: the student's subjects, exams, knowledge levels, missing facts or where
+they stand (outlook, season, next topic). Each entry
 keeps a fingerprint of those facts and is a miss as soon as the current facts differ, so a change
 made anywhere (the app writes subjects and exams directly) clears it the next time Nova reads them;
 a confirmed knowledge-level proposal also clears it at once (:func:`clear`).
@@ -18,10 +20,12 @@ from collections.abc import Callable
 from threading import Lock
 from typing import Any
 
+from nova.services.chat_service import Starter
+
 SUGGESTIONS_TTL_SECONDS = 6 * 60 * 60
 MAX_ENTRIES = 10_000
 
-_CACHE: dict[str, tuple[float, str, list[str]]] = {}  # user_id -> (expires_at, fingerprint, suggestions)
+_CACHE: dict[str, tuple[float, str, Starter]] = {}  # user_id -> (expires_at, fingerprint, starter)
 _LOCK = Lock()
 
 
@@ -40,8 +44,16 @@ def _exam_key(row: Any) -> Any:
     return [row.get("id"), row.get("user_subject_id"), row.get("exam_type"), str(row.get("exam_date"))]
 
 
+def _standing_key(placement: Any) -> Any:
+    if not isinstance(placement, dict):
+        return None
+    provisional, gate, topic = (placement.get(k) or {} for k in ("provisional", "gate", "next"))
+    return [placement.get("outlook"), provisional.get("outlook"), gate.get("date"), topic.get("name")]
+
+
 def fingerprint(snapshot: dict[str, Any]) -> str:
-    """A hash of the facts the suggestions depend on: subjects, exams, knowledge levels and the open semester."""
+    """A hash of the facts the starter depends on: subjects, exams, knowledge levels, the open semester,
+    what is missing and where the student stands."""
     levels = snapshot.get("knowledge_levels")
     basis = {
         "subjects": sorted(
@@ -50,27 +62,29 @@ def fingerprint(snapshot: dict[str, Any]) -> str:
         "exams": sorted(json.dumps(_exam_key(r), default=str) for r in snapshot.get("user_subject_exams") or []),
         "levels": sorted((str(k), str(v)) for k, v in levels.items()) if isinstance(levels, dict) else [],
         "semester": (snapshot.get("semester") or {}).get("label") if isinstance(snapshot.get("semester"), dict) else None,
+        "missing": snapshot.get("missing"),
+        "standing": _standing_key(snapshot.get("placement")),
     }
     return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
 
 
-def get(user_id: str, snapshot: dict[str, Any], clock: Callable[[], float] = time.monotonic) -> list[str] | None:
+def get(user_id: str, snapshot: dict[str, Any], clock: Callable[[], float] = time.monotonic) -> Starter | None:
     with _LOCK:
         entry = _CACHE.get(user_id)
         if entry is None:
             return None
-        expires_at, fp, suggestions = entry
+        expires_at, fp, starter = entry
         if clock() >= expires_at or fp != fingerprint(snapshot):
             del _CACHE[user_id]
             return None
-        return list(suggestions)
+        return Starter(list(starter.suggestions), starter.opening)
 
 
 def put(
-    user_id: str, snapshot: dict[str, Any], suggestions: list[str], clock: Callable[[], float] = time.monotonic
+    user_id: str, snapshot: dict[str, Any], starter: Starter, clock: Callable[[], float] = time.monotonic
 ) -> None:
-    """Stores real model suggestions. Never call this with the fallback list."""
-    if not suggestions:
+    """Stores a real model answer. Never call this with the fallback list."""
+    if not starter.suggestions:
         return
     now = clock()
     with _LOCK:
@@ -79,7 +93,7 @@ def put(
                 del _CACHE[uid]
             if len(_CACHE) >= MAX_ENTRIES:
                 _CACHE.pop(next(iter(_CACHE)))
-        _CACHE[user_id] = (now + SUGGESTIONS_TTL_SECONDS, fingerprint(snapshot), list(suggestions))
+        _CACHE[user_id] = (now + SUGGESTIONS_TTL_SECONDS, fingerprint(snapshot), starter)
 
 
 def clear(user_id: str) -> None:

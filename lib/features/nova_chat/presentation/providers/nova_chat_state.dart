@@ -19,6 +19,10 @@ class NovaChatState {
   final bool hasSavedHistory;
   final bool isClearing;
 
+  /// Nova wrote the first message of this empty chat: it is shown instead of
+  /// the greeting.
+  final bool hasOpening;
+
   const NovaChatState({
     this.messages = const [],
     this.isThinking = false,
@@ -32,6 +36,7 @@ class NovaChatState {
     this.isLoadingHistory = false,
     this.hasSavedHistory = false,
     this.isClearing = false,
+    this.hasOpening = false,
   });
 
   ProposalTurnStatus statusForTurn(String turnId) =>
@@ -50,6 +55,7 @@ class NovaChatState {
     bool? isLoadingHistory,
     bool? hasSavedHistory,
     bool? isClearing,
+    bool? hasOpening,
   }) {
     return NovaChatState(
       messages: messages ?? this.messages,
@@ -64,6 +70,7 @@ class NovaChatState {
       isLoadingHistory: isLoadingHistory ?? this.isLoadingHistory,
       hasSavedHistory: hasSavedHistory ?? this.hasSavedHistory,
       isClearing: isClearing ?? this.isClearing,
+      hasOpening: hasOpening ?? this.hasOpening,
     );
   }
 }

@@ -185,6 +185,10 @@ class PlacementForecast {
   /// server does not send it).
   final int placementSecondsToday;
 
+  /// What the server says is not known about the student yet and would change
+  /// the advice (empty when nothing is, or from an older server).
+  final List<String> missing;
+
   const PlacementForecast({
     required this.outlook,
     required this.gate,
@@ -198,6 +202,7 @@ class PlacementForecast {
     this.provisional,
     this.nextTopic,
     this.placementSecondsToday = 0,
+    this.missing = const [],
   });
 
   /// Throws [FormatException] when [json] is not a forecast.
@@ -230,6 +235,10 @@ class PlacementForecast {
         final int s when s > 0 => s,
         _ => 0,
       },
+      missing: [
+        for (final m in (json['missing'] as List?) ?? const [])
+          if (m is String) m,
+      ],
     );
   }
 

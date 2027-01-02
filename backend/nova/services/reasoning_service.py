@@ -107,7 +107,8 @@ def _subject_names(row: dict, short_only: bool = False) -> dict:
 def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
     """Return a dict representation of `facts` at the given compression tier.
 
-    Tier 1 — Full: complete model_dump(), unchanged.
+    Tier 1 — Full: complete model_dump(), without the chat-only placement, tracks and missing
+              (today's plan does not use them).
     Tier 2 — Compressed: lists trimmed + projected to decision-critical fields.
               study_plans dropped (redundant with last_good_plan in caller).
               question_results capped at 50 rows. nova_history capped at 5.
@@ -120,7 +121,7 @@ def _compress_snapshot(facts: FactsSnapshot, tier: int) -> dict:
     only name, label, totals and CGPA at closing.
     """
     if tier == 1:
-        return facts.model_dump(mode="json")
+        return facts.model_dump(mode="json", exclude={"placement", "tracks", "missing"})
 
     # Scalars always kept
     base: dict[str, Any] = {

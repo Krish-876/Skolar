@@ -29,6 +29,11 @@ Every other student's forecast is exactly what it was.
 
 The profile read also embeds the student's ``student_cgpa`` row (read only: the internship gate's CGPA
 check, placement_forecast rule 11); no completed credits means no CGPA yet, so it is not known.
+
+:func:`forecast_body` is the one answer built from those rows: GET /forecast returns it, and Nova's
+facts take their placement, tracks and missing blocks from it (placement_facts), so the Home card
+and the chat always say the same.  :func:`missing_facts` lists what the plan depends on and the
+student has not given; the profile read includes their year for it.
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ from nova.services.placement_forecast import (
     SemesterRecord,
     StudyDay,
     TrackTopic,
+    forecast,
     week_start,
 )
 from nova.services.level_check import KNOWN, LIKELY, NOT_FOR_LANGUAGE, Catalog, Result, evaluate, topic_view
@@ -70,7 +76,7 @@ from nova.services.study_planner_service import (
 )
 
 _PROFILE_SELECT = (
-    "id, campus_id, student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
+    "id, campus_id, academic_year, student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
     "student_tracks(user_id, track, started_on, paused_at), "
     "student_cgpa(user_id, current_cgpa, credits_completed), "
     + PROFILE_EMBED
@@ -362,6 +368,86 @@ _FINISHED = ("done", "skipped")
 FAILED = "failed"  # TrackTopic.standing of a topic failed on the level check
 
 
+def track_states(raw: RawForecastData, user_id: str) -> dict[str, str]:
+    """Pure: {track: "active" | "paused"} of the tracks this student has started."""
+    uid = _uuid(user_id) or user_id
+    profile = _own_profile(raw, uid)
+    states: dict[str, str] = {}
+    for tr in profile.get("student_tracks") or []:
+        name = tr.get("track")
+        if _uuid(tr.get("user_id")) not in (None, uid) or name not in TRACKS or not _date(tr.get("started_on")):
+            continue
+        state = "paused" if tr.get("paused_at") else "active"
+        if states.get(name) != "active":
+            states[name] = state
+    return states
+
+
+def done_topic_names(raw: RawForecastData, user_id: str) -> dict[str, list[str]]:
+    """Pure: {track: names of the topics this student marked done}, in track order."""
+    uid = _uuid(user_id) or user_id
+    rows = _track_rows(raw, uid, _uuid(_own_profile(raw, uid).get("campus_id")))
+    out: dict[str, list[str]] = {}
+    for row in sorted(rows.values(), key=lambda r: (_int(r.get("sort_order")) or 0, str(r.get("id")))):
+        name = str(row.get("name") or "").strip()
+        mine = (p for p in row.get("study_progress") or [] if _uuid(p.get("user_id")) == uid)
+        if name and any(p.get("status") == "done" for p in mine):
+            out.setdefault(str(row.get("track")).strip(), []).append(name)
+    return out
+
+
+def _own_profile(raw: RawForecastData, uid: str) -> dict[str, Any]:
+    profile = raw.profile or {}
+    return profile if _uuid(profile.get("id")) in (None, uid) else {}
+
+
+def missing_facts(raw: RawForecastData, inp: ForecastInput, user_id: str) -> list[str]:
+    """Pure: the facts the plan depends on that this student has not given, in plain words.
+
+    Only lists them, in a fixed order that means nothing: whether to ask, and which one, is Nova's
+    choice.  A student with no profile row gives an empty list: nothing was read, so nothing is
+    known to be absent.
+
+    Only what this student can be expected to have: a CGPA once a semester is closed or the open one
+    is past 1-1, and a level check result after first year (first-years may skip it and start at
+    step 1).  Goals are optional, so they are never listed."""
+    uid = _uuid(user_id) or user_id
+    profile = _own_profile(raw, uid)
+    if not profile:
+        return []
+    language, _results = student_from_profile(profile, uid)
+    opened = [s for s in inp.semesters if s.is_open]
+    latest = max(opened or inp.semesters, key=lambda s: s.starts_on, default=None)
+    year = latest.year_of_study if latest else _int(profile.get("academic_year"))
+    expects_cgpa = len(opened) < len(inp.semesters) or any((s.year_of_study, s.semester) != (1, 1) for s in opened)
+    absent = {
+        "open semester": not opened,
+        "year of study": not inp.semesters and not profile.get("academic_year"),
+        "study hours": not any(v > 0 for v in (inp.stated_minutes or {}).values()),
+        "coding language": language is None,
+        "level check result": year != 1 and not inp.level_checked,
+        "CGPA": expects_cgpa and inp.cgpa is None,
+    }
+    return [name for name, is_absent in absent.items() if is_absent]
+
+
+def forecast_body(
+    raw: RawForecastData,
+    user_id: str,
+    today: date,
+    *,
+    areas: Collection[str] | None = None,
+    gate_kind: GateKind | None = None,
+) -> dict[str, Any]:
+    """Pure: the whole GET /forecast answer from the rows."""
+    inp = forecast_input(raw, user_id, today, areas=areas, gate_kind=gate_kind)
+    body = forecast(inp).to_dict()
+    body["next_topic"] = next_topic(raw, inp, user_id)  # topics do not depend on areas
+    body["placement_seconds_today"] = placement_seconds_on(raw, user_id, today)
+    body["missing"] = missing_facts(raw, inp, user_id)
+    return body
+
+
 def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[str, Any] | None:
     """Pure: the one topic to study next, and why it was chosen (``source``).
 
@@ -397,17 +483,8 @@ def next_topic(raw: RawForecastData, inp: ForecastInput, user_id: str) -> dict[s
     no ``confirm_problem`` key, so its answer is exactly what it was.
     """
     uid = _uuid(user_id) or user_id
-    profile = raw.profile or {}
-    if _uuid(profile.get("id")) not in (None, uid):
-        profile = {}
-    states: dict[str, str] = {}
-    for tr in profile.get("student_tracks") or []:
-        name = tr.get("track")
-        if _uuid(tr.get("user_id")) not in (None, uid) or name not in TRACKS or not _date(tr.get("started_on")):
-            continue
-        state = "paused" if tr.get("paused_at") else "active"
-        if states.get(name) != "active":
-            states[name] = state
+    profile = _own_profile(raw, uid)
+    states = track_states(raw, user_id)
     active = [t for t in TRACKS if states.get(t) == "active"]
 
     rows = _track_rows(raw, uid, _uuid(profile.get("campus_id")))

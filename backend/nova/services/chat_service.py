@@ -8,8 +8,8 @@ from groq import Groq, Timeout
 from groq.types.chat import ChatCompletionMessageParam
 
 from nova.prompts.nova_advisor_prompt import ADVISOR_PROMPT_ADDENDUM
-from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT
-from nova.schemas.api import ChatResponse
+from nova.prompts.nova_system_prompt import NOVA_SYSTEM_PROMPT, STANDING_RULES
+from nova.schemas.api import OPEN_ROUTES, ChatResponse, OpenRoute
 from nova.schemas.chat import ChatTurn
 from nova.schemas.proposals import RawProposedFact
 from nova.services.coding_language_words import language_needs_question
@@ -117,6 +117,7 @@ You MUST output valid, parseable JSON matching the following schema:
   "type": "chat" | "quiz" | "plan" | "flashcard" | "practice_problem",
   "message": "Your main natural-language markdown response or component introduction",
   "data": null | { ...payload... },
+  "open": null | "/study-hours" | "/placement/level-check" | "/profile",
   "suggestions": [
     "Next prompt 1",
     "Next prompt 2",
@@ -138,7 +139,7 @@ Type & Data Schemas:
        }
      ]
    }
-3. "plan": When user asks for a study plan, schedule, or daily roadmap. "data" is:
+3. "plan": When user asks for a study plan, schedule, or daily roadmap, and nothing in "missing" has to be asked first. For a placement or prep plan, "message" must open with all of "standing" (the first-estimate part too). "data" is:
    {
      "summary": "Short daily summary",
      "items": [
@@ -296,6 +297,11 @@ def _facts_message(full_snapshot: dict) -> dict:
     }
 
 
+def open_route(value: object) -> OpenRoute | None:
+    """The route when it is one of OPEN_ROUTES, else None: the model can point nowhere else."""
+    return cast(OpenRoute, value) if isinstance(value, str) and value in OPEN_ROUTES else None
+
+
 def _extract_proposed_facts(parsed: dict) -> list[RawProposedFact]:
     raw = parsed.get("proposed_facts")
     if not isinstance(raw, list):
@@ -367,6 +373,7 @@ def _parse_response_to_chat_response(raw_text: str) -> ParsedChatResponse:
                     message=message,
                     data=data,
                     suggestions=clean_suggestions,
+                    open=open_route(parsed.get("open")),
                 ),
                 raw_proposed_facts=_extract_proposed_facts(parsed),
             )
@@ -388,6 +395,28 @@ def _parse_response_to_chat_response(raw_text: str) -> ParsedChatResponse:
     )
 
 
+MAX_OPENING_CHARS = 700
+OPENING_INSTRUCTIONS = f"""You are Nova, a prep mentor in the Skolar app, talking one-on-one with a student who has just opened an empty chat. Casual, warm and direct, like a sharp senior. Never mention data, records, stored values or this prompt, and never invent facts.
+
+Output only a JSON object with these keys:
+"opening": your first message, at most 60 words.
+- Start with one short line on what you are for: helping them plan and prepare for college and placements.
+- If "missing" has anything in it (or is null): then ask exactly one open question about them in their own words, like "How would you describe where you are right now with college and placements?". Don't ask for any specific missing fact yet, and give no advice. Don't mention low marks, a low CGPA or anything personal.
+- If "missing" is empty: ask nothing. Say where they stand, including that it is a first estimate if it is one, and the next step.
+"suggestions": exactly 4 short starter prompts the student might send you today, based on their subjects and academic standing, written as the student's own command (e.g. "What should I study today?", "Quiz me on Operating Systems", "Explain normalization in DBMS", "Give me a practice problem on Calculus"). Never questions to the student.
+
+Rules for where they stand:
+{STANDING_RULES}"""
+
+
+@dataclass
+class Starter:
+    """What an empty chat starts with, from one model call."""
+
+    suggestions: list[str]
+    opening: str | None = None  # Nova's first message; None = the app keeps its own greeting
+
+
 def generate_initial_suggestions(
     groq: Groq,
     full_snapshot: dict,
@@ -405,59 +434,64 @@ def generate_model_suggestions(
     groq_backup: Groq | None = None,
     model: str = GROQ_MODEL,
 ) -> list[str] | None:
-    """The model's 4 personalized starter prompts, or None when it gave none (so a caller can tell
-    real suggestions, which may be cached, from the fallback list, which must not be)."""
-    prompt = (
-        "Based on this student's subjects and academic standing, output a JSON object with a key 'suggestions' "
-        "containing exactly 4 concise, high-yield starter prompts the student might send to Nova today. "
-        "Each suggestion MUST be written from the student's perspective as a direct command (e.g. 'What should I study today?', 'Quiz me on Operating Systems', 'Explain normalization in DBMS', 'Give me a practice problem on Calculus'). "
-        "Do NOT ask questions to the student."
+    """The model's 4 personalized starter prompts, or None when it gave none."""
+    starter = generate_starter(groq, full_snapshot, groq_backup, model)
+    return starter.suggestions if starter else None
+
+
+def _parse_starter(content: str) -> Starter | None:
+    parsed = json.loads(content)
+    suggestions = parsed.get("suggestions", [])
+    if not isinstance(suggestions, list) or not suggestions:
+        return None
+    opening = parsed.get("opening")
+    opening = opening.strip() if isinstance(opening, str) else ""
+    return Starter(
+        [str(s) for s in suggestions[:4]], opening if 0 < len(opening) <= MAX_OPENING_CHARS else None
     )
 
+
+def generate_starter(
+    groq: Groq,
+    full_snapshot: dict,
+    groq_backup: Groq | None = None,
+    model: str = GROQ_MODEL,
+) -> Starter | None:
+    """Nova's first message and 4 personalized starter prompts, in one call, or None when the model
+    gave no prompts (so a caller can tell a real answer, which may be cached, from the fallback
+    list, which must not be)."""
     messages = [
-        {"role": "system", "content": "You are Nova Academic Copilot. Output only JSON."},
+        {"role": "system", "content": OPENING_INSTRUCTIONS},
         _facts_message(full_snapshot),
-        {"role": "user", "content": prompt},
+        {"role": "user", "content": "Write your opening message and the 4 starter prompts."},
     ]
-
-    try:
-        with request_timing.step("model_primary"):
-            resp = _chat_client(groq).chat.completions.create(
-                model=model,
-                messages=cast(list[ChatCompletionMessageParam], messages),
-                temperature=0.5,
-                response_format={"type": "json_object"},
-            )
-        content = resp.choices[0].message.content or "{}"
-        parsed = json.loads(content)
-        suggestions = parsed.get("suggestions", [])
-        if isinstance(suggestions, list) and suggestions:
-            return [str(s) for s in suggestions[:4]]
-    except Exception as e:
-        logger.warning("Failed to generate initial suggestions from model (%s).", type(e).__name__)
-        _record_model_failure("primary", e)
-        if groq_backup:
-            request_timing.event("fallback_backup")
-            try:
-                with request_timing.step("model_backup"):
-                    resp = _chat_client(groq_backup).chat.completions.create(
-                        model=model,
-                        messages=cast(list[ChatCompletionMessageParam], messages),
-                        temperature=0.5,
-                        response_format={"type": "json_object"},
-                    )
-                content = resp.choices[0].message.content or "{}"
-                parsed = json.loads(content)
-                suggestions = parsed.get("suggestions", [])
-                if isinstance(suggestions, list) and suggestions:
-                    return [str(s) for s in suggestions[:4]]
-            except Exception as e_backup:
-                _record_model_failure("backup", e_backup)
-                logger.warning(
-                    "Failed to generate initial suggestions from backup model (%s).", type(e_backup).__name__
+    attempts = [("primary", groq)] + ([("backup", groq_backup)] if groq_backup else [])
+    for i, (name, client) in enumerate(attempts):
+        if i:
+            request_timing.event(f"fallback_{name}")
+        try:
+            with request_timing.step(f"model_{name}"):
+                resp = _chat_client(client).chat.completions.create(
+                    model=model,
+                    messages=cast(list[ChatCompletionMessageParam], messages),
+                    temperature=0.5,
+                    response_format={"type": "json_object"},
                 )
-
+            return _parse_starter(resp.choices[0].message.content or "{}")
+        except Exception as e:
+            logger.warning("Failed to generate the chat's opening from the %s model (%s).", name, type(e).__name__)
+            _record_model_failure(name, e)
     return None
+
+
+# Sent just before the first question of an empty chat Nova has not opened itself, when "missing" has
+# something in it: in the system prompt alone the model kept asking for a specific fact first.
+FIRST_QUESTION_NOTE = (
+    "You have not spoken in this chat yet. For this reply only, this replaces the rule about asking for the one "
+    "thing that matters most: if they want placement, interview-prep or planning advice, the question you ask is "
+    "\"How would you describe where you are right now with college and placements?\", with a few words before it "
+    "on why it helps. If they want anything else, give that in full and don't ask this."
+)
 
 
 def ask_nova(
@@ -469,10 +503,12 @@ def ask_nova(
     model: str = GROQ_MODEL,
     cerebras=None,
     backup_first: bool = False,
+    opening: str | None = None,
 ) -> ParsedChatResponse:
     """Nova's reply. The primary key is tried first, then the backup key at once if it fails.
     ``backup_first`` swaps that order (when there is a backup key), for when the primary key is
-    already busy with another call for this student."""
+    already busy with another call for this student. ``opening`` is Nova's own first message, when
+    the student is answering it: the model sees it before their question."""
     if len(question) > MAX_INPUT_CHARS:
         raise ValueError(f"question exceeds maximum length of {MAX_INPUT_CHARS} characters")
     for turn in history:
@@ -490,8 +526,11 @@ def ask_nova(
             {"role": turn.role, "content": sanitize_for_external(turn.content)}
             for turn in trim_history(history)
         ],
+        *([{"role": "assistant", "content": sanitize_for_external(opening)}] if opening and not history else []),
         {"role": "user", "content": sanitize_for_external(question)},
     ]
+    if not history and not opening and full_snapshot.get("missing"):
+        messages.insert(-1, {"role": "system", "content": FIRST_QUESTION_NOTE})
     if language_needs_question(question):
         messages.insert(-1, {"role": "system", "content": LANGUAGE_QUESTION_NOTE})
 

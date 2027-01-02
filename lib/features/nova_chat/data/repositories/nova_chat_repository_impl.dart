@@ -65,8 +65,8 @@ class NovaChatRepositoryImpl implements INovaChatRepository {
   }
 
   @override
-  Future<List<String>> getInitialSuggestions({required String userId}) async {
-    return _remoteDatasource.getInitialSuggestions(userId: userId);
+  Future<NovaStarterEntity> getStarter({required String userId}) async {
+    return _remoteDatasource.getStarter(userId: userId);
   }
 
   @override

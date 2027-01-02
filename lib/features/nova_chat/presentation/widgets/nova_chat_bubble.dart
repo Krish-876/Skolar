@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/features/nova_chat/domain/entities/chat_message_entity.dart';
 import 'package:Skolar/features/nova_chat/domain/entities/study_plan_entity.dart';
@@ -10,6 +11,13 @@ import 'package:Skolar/features/nova_chat/presentation/widgets/nova_practice_pro
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_proposal_card.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_quiz_card.dart';
 import 'package:Skolar/features/nova_chat/presentation/widgets/nova_study_plan_card.dart';
+
+/// The text on the button that opens one of Nova's linked screens.
+String openRouteLabel(NovaOpenRoute route) => switch (route) {
+  NovaOpenRoute.studyHours => 'Set study hours',
+  NovaOpenRoute.levelCheck => 'Take the level check',
+  NovaOpenRoute.profile => 'Open your profile',
+};
 
 class NovaChatBubble extends ConsumerWidget {
   final ChatMessageEntity message;
@@ -94,6 +102,21 @@ class NovaChatBubble extends ConsumerWidget {
                     ref.read(novaChatProvider.notifier).retry(message.id),
                 icon: const Icon(Icons.refresh_rounded, size: 18),
                 label: const Text('Try again'),
+              ),
+            ),
+          if (message.open case final open?)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton(
+                key: const Key('nova-open-screen'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFB388FF),
+                  side: BorderSide(
+                    color: const Color(0xFFB388FF).withValues(alpha: 0.5),
+                  ),
+                ),
+                onPressed: () => context.push(open.path),
+                child: Text(openRouteLabel(open)),
               ),
             ),
           if (turnId != null && proposals.isNotEmpty)
