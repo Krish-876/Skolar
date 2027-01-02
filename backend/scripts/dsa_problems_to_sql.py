@@ -76,11 +76,15 @@ class SheetError(ValueError):
 def read_sheet(rows: Iterable[list[str]]) -> list[Problem]:
     """Parse CSV rows; blank rows are skipped, a header row is optional."""
     problems: list[Problem] = []
+    first = True
     for line, row in enumerate(rows, start=1):
         cells = [c.strip() for c in row]
         if not any(cells):
             continue
-        if line == 1 and [c.lower() for c in cells] == list(COLUMNS):
+        # The header may follow blank rows: it is the first nonblank one.
+        is_header = first and [c.lower() for c in cells] == list(COLUMNS)
+        first = False
+        if is_header:
             continue
         if len(cells) != len(COLUMNS):
             raise SheetError(f"line {line}: expected 4 columns (topic,title,url,kind), got {len(cells)}")

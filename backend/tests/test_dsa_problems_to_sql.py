@@ -56,6 +56,16 @@ def test_read_sheet_skips_header_and_blank_rows():
     assert [(p.line, p.topic, p.title, p.kind) for p in problems] == [(2, "Arrays", "Two Sum", "new")]
 
 
+def test_read_sheet_header_after_blank_rows_keeps_line_numbers():
+    problems = read_sheet(_rows("\n,,,\ntopic,title,url,kind\nArrays,Two Sum,https://x.test/a,new\n"))
+    assert [(p.line, p.title) for p in problems] == [(4, "Two Sum")]
+
+
+def test_read_sheet_header_words_after_a_problem_are_a_bad_row():
+    with pytest.raises(SheetError, match="line 2: url"):
+        read_sheet(_rows("Arrays,Two Sum,https://x.test/a,new\ntopic,title,url,kind\n"))
+
+
 def test_read_sheet_without_header():
     assert len(read_sheet(_rows("Arrays,Two Sum,https://x.test/a,revision\n"))) == 1
 
