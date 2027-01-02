@@ -26,6 +26,9 @@ not-for-language topics carry that ``standing`` and are left out; a likely known
 its one confirming problem (that problem's minutes, a counter of 1, ``confirm_problem`` set); a
 student not coding in C++ gets each topic's minutes and problem count without the 'cpp' problems.
 Every other student's forecast is exactly what it was.
+
+The profile read also embeds the student's ``student_cgpa`` row (read only: the internship gate's CGPA
+check, placement_forecast rule 11); no completed credits means no CGPA yet, so it is not known.
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 
 from nova.services.knowledge_tracks import TRACKS
@@ -68,6 +72,7 @@ from nova.services.study_planner_service import (
 _PROFILE_SELECT = (
     "id, campus_id, student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
     "student_tracks(user_id, track, started_on, paused_at), "
+    "student_cgpa(user_id, current_cgpa, credits_completed), "
     + PROFILE_EMBED
 )
 _TOPIC_SELECT = (
@@ -181,6 +186,20 @@ def placement_seconds_on(raw: RawForecastData, user_id: str, day: date) -> int:
         if linked is not None and linked in rows:
             total += min(86400, max(0, _int(a.get("duration_seconds")) or 0))
     return min(86400, total)
+
+
+def _cgpa(rows: Any, uid: str) -> float | None:
+    """This student's recorded CGPA from the embedded row (an object, or a list of one)."""
+    for row in [rows] if isinstance(rows, Mapping) else rows or []:
+        if _uuid(row.get("user_id")) != uid or (_int(row.get("credits_completed")) or 0) <= 0:
+            continue
+        try:
+            value = Decimal(str(row.get("current_cgpa")))
+        except InvalidOperation:
+            continue
+        if value.is_finite() and 0 <= value <= 10:
+            return float(value)
+    return None
 
 
 def forecast_input(
@@ -312,6 +331,8 @@ def forecast_input(
         problem_results=problem_results(catalog, results),
         areas=areas,
         gate_kind=gate_kind,
+        cgpa=_cgpa(profile.get("student_cgpa"), uid),
+        level_checked=any(r.level_check_problem_id is not None for r in results),
     )
 
 

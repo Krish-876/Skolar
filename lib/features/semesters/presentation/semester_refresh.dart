@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
 import 'package:Skolar/features/subjects/presentation/providers/subjects_provider.dart';
@@ -18,6 +20,7 @@ Future<void> refreshAfterSemesterChange(WidgetRef ref) async {
   ref.invalidate(progressStatsProvider);
   ref.invalidate(userSubjectOptionsProvider);
   ref.invalidate(cgpaCardProvider);
+  ref.invalidate(placementForecastProvider); // gate dates and CGPA
   ref.invalidate(hoursPromptProvider);
   // Nova tasks of the old subjects were dropped: reload today's plan.
   // Only what is already loaded; the rest loads fresh when first shown.
