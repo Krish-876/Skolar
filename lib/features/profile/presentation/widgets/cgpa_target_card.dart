@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import 'package:Skolar/core/widgets/app_loader.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -156,7 +158,10 @@ class CgpaTargetCard extends ConsumerWidget {
         semesterCredits: data.semesterCredits,
       ),
     );
-    if (saved == true) ref.invalidate(cgpaCardProvider);
+    if (saved == true) {
+      ref.invalidate(cgpaCardProvider);
+      ref.invalidate(placementForecastProvider); // its CGPA check
+    }
   }
 
   void _askCredits(BuildContext context, WidgetRef ref) {
@@ -177,6 +182,7 @@ class CgpaTargetCard extends ConsumerWidget {
             );
           }
           ref.invalidate(cgpaCardProvider);
+          ref.invalidate(placementForecastProvider);
         },
       ),
     );
@@ -233,6 +239,7 @@ class CgpaTargetCard extends ConsumerWidget {
       );
     }
     ref.invalidate(cgpaCardProvider);
+    ref.invalidate(placementForecastProvider);
   }
 }
 

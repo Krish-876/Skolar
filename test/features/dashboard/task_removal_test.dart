@@ -11,15 +11,19 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_datasource.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
+import 'package:Skolar/features/dashboard/data/datasources/dsa_datasource.dart';
 import 'package:Skolar/features/dashboard/data/dtos/dashboard_dto.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/problem_answer_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_options_sheet.dart';
 import 'package:Skolar/features/focus_session/controllers/local_task_timer.dart';
+import 'package:Skolar/features/focus_session/data/models/pending_completion.dart';
+import 'package:Skolar/features/focus_session/services/task_timer_store.dart';
 import 'package:Skolar/features/study_topics/domain/entities/study_topic.dart';
 import 'package:Skolar/features/study_topics/domain/repositories/study_topics_repository.dart';
 import 'package:Skolar/features/study_topics/presentation/providers/study_topics_provider.dart';
@@ -124,6 +128,16 @@ class _FakeSource implements DashboardDataSource {
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<void> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
   }) => throw UnimplementedError();
 
   @override
@@ -141,6 +155,27 @@ class _FakeSource implements DashboardDataSource {
 }
 
 const _subject = (subjectId: 'sub-1', customSubjectId: null);
+
+/// A DSA server whose topic-check request waits on [gate].
+class _FakeDsa extends DsaDataSource {
+  _FakeDsa()
+    : super(
+        SupabaseClient(
+          'http://localhost',
+          'anon-key',
+          authOptions: const AuthClientOptions(autoRefreshToken: false),
+        ),
+      );
+
+  final gate = Completer<TopicCheckOutcome>();
+  final topics = <String>[];
+
+  @override
+  Future<TopicCheckOutcome> startTopicCheck(String topic, DateTime today) {
+    topics.add(topic);
+    return gate.future;
+  }
+}
 
 /// My topics' server: counts loads.
 class _FakeTopics implements StudyTopicsRepository {
@@ -183,6 +218,7 @@ class _Harness {
   final _FakeSource source;
   final FakeStudentGoalsRepository goals;
   final topics = _FakeTopics();
+  final dsa = _FakeDsa();
   final started = <String>[];
   var statsBuilds = 0;
   late ProviderContainer container;
@@ -192,6 +228,7 @@ class _Harness {
 
   List<Override> get overrides => [
     dashboardDataSourceProvider.overrideWithValue(source),
+    dsaDataSourceProvider.overrideWithValue(dsa),
     progressStatsProvider.overrideWith((ref) async {
       statsBuilds++;
       return _stats;
@@ -199,6 +236,9 @@ class _Harness {
     studyTopicsRepositoryProvider.overrideWithValue(topics),
     studentGoalsRepositoryProvider.overrideWithValue(goals),
     signedInUserIdProvider.overrideWith(_User.new),
+    liveUserIdProvider.overrideWithValue(
+      () => container.read(signedInUserIdProvider),
+    ),
   ];
 }
 
@@ -298,6 +338,38 @@ void main() {
   });
 
   group('the menu', () {
+    testWidgets('I know this topic: a check scheduled today is reported and '
+        'reloads the plan after the sheet has closed', (tester) async {
+      const problem = DashboardTaskDto(
+        id: 'prob-1',
+        title: 'Two Sum',
+        subject: 'Arrays',
+        timerMinutes: 45,
+        problemSlot: 'new',
+      );
+      final h = await _pump(tester, [problem]);
+      await _longPress(tester, 'Two Sum');
+      await tester.tap(find.text('I know this topic'));
+      await tester.pumpAndSettle();
+      // The sheet is gone (and disposed) before the server answers.
+      expect(find.byType(TaskOptionsSheet), findsNothing);
+      expect(h.dsa.topics, ['Arrays']);
+      final loads = h.source.log.where((e) => e == 'getPlan').length;
+
+      h.dsa.gate.complete(TopicCheckOutcome.scheduledToday);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text("Topic check added: 2 Arrays problems are on today's list."),
+        findsOneWidget,
+      );
+      expect(find.textContaining("Couldn't start"), findsNothing);
+      expect(h.source.log.where((e) => e == 'getPlan').length, loads + 1);
+      // Let the snack bar time out.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('long press: light haptic, then the task name and Delete task '
         'for a student task', (tester) async {
       final haptics = <String>[];
@@ -759,6 +831,31 @@ void main() {
       expect(h.source.skipFlags, [false, false]);
     });
 
+    testWidgets('a deleted task\'s saved timer blocks are forgotten', (
+      tester,
+    ) async {
+      // The signed-in account's records (_User is 'user-a').
+      const store = TaskTimerStore.forAccount('user-a');
+      TaskProgress saved(String taskId) => TaskProgress(
+        taskId: taskId,
+        clientId: 'c-$taskId',
+        segments: [
+          TaskSegment(startedAt: DateTime.utc(2026, 12, 28, 9), seconds: 1500),
+        ],
+      );
+      await store.saveProgress(saved('student-1'));
+      // Another task's blocks must survive the deletion.
+      final other = saved('other-task');
+      await store.saveProgress(other);
+      await _pump(tester, [_student]);
+      await _delete(tester, 'Lab report', 'Delete task');
+      await _waitOut(tester);
+      expect(await store.loadProgress('student-1'), isNull);
+      final kept = await store.loadProgress('other-task');
+      expect(kept?.clientId, other.clientId);
+      expect(kept?.segments, other.segments);
+    });
+
     testWidgets('a refusal from the server (finished elsewhere) brings it '
         'back with the reason', (tester) async {
       final h = await _pump(tester, [_student]);
@@ -853,6 +950,9 @@ void main() {
       expect(h.source.log, contains('remove:student-1'));
 
       h.signInAs('user-b');
+      // The new account's own plan loads; only what the stale answer does
+      // is checked below.
+      await tester.pumpAndSettle();
       h.source.log.clear();
       gate.complete();
       await tester.pumpAndSettle();
@@ -868,9 +968,9 @@ void main() {
       final gate = h.source.removeGate = Completer<void>();
       await _delete(tester, 'Lab report', 'Delete task');
       await tester.pump(const Duration(seconds: 5));
-      final statsBefore = h.statsBuilds;
-
       h.signInAs(null);
+      await tester.pumpAndSettle(); // the account change itself reloads
+      final statsBefore = h.statsBuilds;
       h.source.log.clear();
       gate.complete();
       await tester.pumpAndSettle();

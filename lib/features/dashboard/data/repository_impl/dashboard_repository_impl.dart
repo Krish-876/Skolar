@@ -12,7 +12,12 @@ import '../../domain/entities/dashboard_entity.dart';
 import '../../domain/repositories/dashboard_repository.dart';
 import '../datasources/dashboard_datasource.dart';
 import '../datasources/dashboard_supabase_datasource.dart'
-    show AddTaskException, RemoveTaskException, TaskCompletionException;
+    show
+        AddTaskException,
+        RemoveTaskException,
+        TaskBlockException,
+        TaskCompletionError,
+        TaskCompletionException;
 
 class DashboardRepositoryImpl implements DashboardRepository {
   final DashboardDataSource dataSource;
@@ -39,12 +44,45 @@ class DashboardRepositoryImpl implements DashboardRepository {
   }
 
   @override
+  Future<Either<Failure, void>> logTaskBlock({
+    required String blockId,
+    required String taskId,
+    required DateTime startedAt,
+    required int seconds,
+    required String day,
+  }) async {
+    try {
+      await dataSource.logTaskBlock(
+        blockId: blockId,
+        taskId: taskId,
+        startedAt: startedAt,
+        seconds: seconds,
+        day: day,
+      );
+      return Right(null);
+    } on TaskBlockException catch (e) {
+      return Left(TaskRejectedFailure(e.message));
+    } on PostgrestException catch (e) {
+      debugPrint('log_task_block failed: code=${e.code} message=${e.message}');
+      return Left(ServerFailure(_saveServerError));
+    } on TimeoutException {
+      return Left(NetworkFailure(_saveNetworkError));
+    } on http.ClientException {
+      return Left(NetworkFailure(_saveNetworkError));
+    } catch (e) {
+      debugPrint('log_task_block failed: $e');
+      return Left(NetworkFailure(_saveNetworkError));
+    }
+  }
+
+  @override
   Future<Either<Failure, DashboardPlan>> completeTask({
     required String taskId,
     required String clientId,
     required int durationSeconds,
     required DateTime startedAt,
     required DateTime completedOn,
+    List<TaskSegment>? segments,
   }) async {
     try {
       final dto = await dataSource.completeTask(
@@ -53,10 +91,15 @@ class DashboardRepositoryImpl implements DashboardRepository {
         durationSeconds: durationSeconds,
         startedAt: startedAt,
         completedOn: completedOn,
+        segments: segments,
       );
       return Right(dto.toEntity());
     } on TaskCompletionException catch (e) {
-      return Left(TaskRejectedFailure(e.message));
+      return Left(
+        e.error == TaskCompletionError.notFound
+            ? TaskNotOwnedFailure(e.message)
+            : TaskRejectedFailure(e.message),
+      );
     } on PostgrestException catch (e) {
       // The server answered, so the connection is fine: don't blame it.
       debugPrint('complete_task failed: code=${e.code} message=${e.message}');

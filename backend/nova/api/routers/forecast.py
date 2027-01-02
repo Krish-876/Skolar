@@ -11,13 +11,8 @@ from pydantic import BaseModel, Field
 from nova.api.deps import get_supabase, rate_limit
 from nova.services.knowledge_tracks import track_for
 from nova.services.local_date import student_today
-from nova.services.placement_forecast import ForecastValidationError, forecast
-from nova.services.placement_forecast_service import (
-    forecast_input,
-    load_forecast_data,
-    next_topic,
-    placement_seconds_on,
-)
+from nova.services.placement_forecast import ForecastValidationError
+from nova.services.placement_forecast_service import forecast_body, load_forecast_data
 from nova.services.study_planner_service import PlanRequestError
 from shared.http import server_error
 
@@ -80,6 +75,24 @@ class NextTopic(BaseModel):
     )
 
 
+class ForecastCgpa(BaseModel):
+    status: Literal["meets", "below", "not_known"] = Field(..., description="not_known is never a pass.")
+    current: float | None
+    cutoff: float = Field(..., description="Most companies ask for this CGPA or more.")
+    basis: Literal["student_reported"] = Field(..., description="Where the cut-off comes from.")
+    checked_on: str
+    limits_verdict: bool = Field(..., description="The outlook or the provisional verdict was lowered because of it.")
+
+
+class ForecastProvisional(BaseModel):
+    outlook: Literal["likely", "at_risk", "behind"]
+    basis: Literal["planned_hours"] = Field(..., description="Always the hours planned, never hours studied.")
+    hours_per_week_needed: float
+    hours_per_week_needed_cautious: float
+    hours_per_week_planned: float = Field(..., description="Every stated study hour, as if all went to placement topics.")
+    because: list[Literal["no_placement_time", "cgpa_below"]] = Field(..., description="What lowered it, if anything.")
+
+
 class ForecastResponse(BaseModel):
     today: str
     areas_judged: list[str] = Field(
@@ -92,6 +105,7 @@ class ForecastResponse(BaseModel):
             "aptitude). Any here caps the outlook at 'likely'."
         ),
     )
+    areas_counted: list[str] = Field(..., description="Judged areas with a must-have topic: what the verdict covers.")
     topics_left: int
     must_have_hours_left: float
     must_have_hours_left_range: list[float]
@@ -114,6 +128,20 @@ class ForecastResponse(BaseModel):
     hours_per_week_needed: float | None
     hours_per_week_needed_cautious: float | None
     outlook: Outlook
+    cgpa: ForecastCgpa | None = Field(
+        ...,
+        description=(
+            "The internship gate's CGPA check; null for placements (no cut-off known). Below the cut-off the "
+            "outlook is never safe or likely; not known, never safe."
+        ),
+    )
+    provisional: ForecastProvisional | None = Field(
+        ...,
+        description=(
+            "A first verdict from planned hours while no placement time is recorded: needs stated hours, a gate "
+            "ahead and a level-check result (year 1 needs none). outlook stays unknown and finish stays empty."
+        ),
+    )
     overall_pace: float
     slowest_areas: list[str]
     areas: list[ForecastArea]
@@ -137,6 +165,13 @@ class ForecastResponse(BaseModel):
             "Null only when no core track has work left either."
         ),
     )
+    missing: list[str] = Field(
+        ...,
+        description=(
+            "Facts the plan depends on that the student has not given: open semester, year of study, study hours, "
+            "coding language, level check result, CGPA. Empty when nothing is missing."
+        ),
+    )
 
 
 @router.get(
@@ -149,7 +184,9 @@ class ForecastResponse(BaseModel):
         "late) from placement hours really studied, with what all stated hours would give shown separately; "
         "the usual internship or placement gate worked out from the student's semester records; hours a week "
         "needed; slowest areas; the areas judged and any core area with no topics yet; how much evidence "
-        "it rests on; and the one topic to study next. No finish date or outlook without placement study recorded."
+        "it rests on; and the one topic to study next. No finish date or outlook without placement study "
+        "recorded, only a provisional verdict from planned hours. For internships, the student's CGPA against "
+        "the cut-off most companies ask for."
     ),
 )
 def get_forecast(
@@ -176,10 +213,7 @@ def get_forecast(
     today = student_today()
     try:
         raw = load_forecast_data(supabase, user_id, today)
-        inp = forecast_input(raw, user_id, today, areas=chosen, gate_kind=kind)
-        body = forecast(inp).to_dict()
-        body["next_topic"] = next_topic(raw, inp, user_id)  # topics do not depend on areas
-        body["placement_seconds_today"] = placement_seconds_on(raw, user_id, today)
+        body = forecast_body(raw, user_id, today, areas=chosen, gate_kind=kind)
     except (PlanRequestError, ForecastValidationError) as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
     except Exception:

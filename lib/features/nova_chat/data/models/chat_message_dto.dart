@@ -9,6 +9,7 @@ class NovaChatResponseDto {
   final List<String> suggestions;
   final String? turnId;
   final List<ProposalSummaryDto> pendingProposals;
+  final NovaOpenRoute? open;
 
   const NovaChatResponseDto({
     required this.type,
@@ -17,6 +18,7 @@ class NovaChatResponseDto {
     this.suggestions = const [],
     this.turnId,
     this.pendingProposals = const [],
+    this.open,
   });
 
   factory NovaChatResponseDto.fromJson(Map<String, dynamic> json) {
@@ -42,6 +44,7 @@ class NovaChatResponseDto {
       suggestions: suggestions,
       turnId: json['turn_id'] as String?,
       pendingProposals: pendingProposals,
+      open: NovaOpenRoute.fromApi(json['open']),
     );
   }
 
@@ -124,6 +127,7 @@ class NovaChatResponseDto {
       suggestions: suggestions,
       proposalTurnId: turnId,
       pendingProposals: pendingProposals.map((p) => p.toEntity()).toList(),
+      open: open,
     );
   }
 }

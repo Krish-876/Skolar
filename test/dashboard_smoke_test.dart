@@ -1,3 +1,4 @@
+import 'package:Skolar/features/dashboard/data/dtos/dashboard_dto.dart';
 import 'package:Skolar/features/dashboard/presentation/pages/dashboard_page.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/cg_pull_card.dart';
@@ -36,6 +37,23 @@ class _Forecast implements PlacementForecastDataSource {
         placementHoursPerWeek: null,
         hoursPerWeekNeeded: null,
       );
+}
+
+/// Nothing left to do today, and one done problem still to answer.
+class _UnansweredProblem extends DashboardDummyDataSource {
+  @override
+  Future<DashboardPlanDto> getPlan() async => const DashboardPlanDto(
+    plan: [
+      DashboardTaskDto(
+        id: 'p1',
+        title: 'Two Sum',
+        subject: 'Arrays',
+        timerMinutes: 45,
+        completed: true,
+        problemSlot: 'new',
+      ),
+    ],
+  );
 }
 
 Future<void> _pumpHome(WidgetTester tester, Size size) async {
@@ -204,6 +222,31 @@ void main() {
     await _settle(tester, ticks: 60);
     expect(find.text('Lab report'), findsNothing);
     expect(find.text('Task deleted'), findsNothing);
+  });
+
+  testWidgets('no tasks left but one unanswered problem: the open card asks '
+      'about it instead of showing the empty state', (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          streakFlameAssetProvider.overrideWithValue('no_rive_in_tests'),
+          dashboardDataSourceProvider.overrideWithValue(_UnansweredProblem()),
+        ],
+        child: const MaterialApp(home: DashboardPage()),
+      ),
+    );
+    await _settle(tester);
+    await tester.tap(find.byType(ClosedProgressCard));
+    await _settle(tester, ticks: 10);
+
+    expect(find.text('How did Two Sum go?').hitTestable(), findsOneWidget);
+    expect(find.text('Solved alone').hitTestable(), findsOneWidget);
+    expect(find.text('Needed help').hitTestable(), findsOneWidget);
+    expect(find.text('Yay! No tasks left'), findsNothing);
+    expect(find.text('Edit with Nova'), findsNothing);
   });
 
   testWidgets('Home order: header, progress ring and Upcoming events, CG '

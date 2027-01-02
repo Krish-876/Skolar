@@ -1,4 +1,4 @@
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -6,6 +6,9 @@ from nova.schemas.proposals import ProposalSummary
 
 TriggerType = Literal["full_pass", "minor_trigger_rerank"]
 NovaResponseType = Literal["chat", "quiz", "plan", "flashcard", "practice_problem"]
+# The only app screens a reply may point to. The app keeps the same list.
+OpenRoute = Literal["/study-hours", "/placement/level-check", "/profile"]
+OPEN_ROUTES: tuple[str, ...] = get_args(OpenRoute)
 
 
 class ChatRequest(BaseModel):
@@ -75,6 +78,10 @@ class ChatResponse(BaseModel):
     suggestions: list[str] = Field(
         default_factory=list,
         description="2 to 4 contextual next-step questions to display in follow-up chips.",
+    )
+    open: OpenRoute | None = Field(
+        default=None,
+        description="A screen where the student can fill in what Nova asked for; the app shows one button.",
     )
     turn_id: str | None = Field(
         default=None,

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
+    show placementForecastProvider;
 import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart'
@@ -43,6 +45,7 @@ class _StudyHoursPageState extends ConsumerState<StudyHoursPage> {
       (_) {
         ref.invalidate(studyMinutesProvider);
         ref.invalidate(hoursPromptProvider);
+        ref.invalidate(placementForecastProvider); // hours set aside
         ref.invalidate(progressStatsProvider); // rest days affect the streak
         final messenger = ScaffoldMessenger.of(context);
         Navigator.of(context).maybePop();

@@ -131,7 +131,8 @@ def test_a_named_language_is_staged_and_saved_on_confirm(db):  # noqa: F811
     assert (res.status, res.kind, res.resulting_row_id) == ("confirmed", "coding_language", None)
     assert [(r["user_id"], r["language"]) for r in db.rows(L)] == [(USER, "java")]
     assert ps.PROPOSAL_KIND_TO_DIRTY_TABLE["coding_language"] == L
-    assert facts_state._TABLE_TO_FIELDS[L] == ["coding_language", "level_check"]
+    assert facts_state._TABLE_TO_FIELDS[L] == [
+        "coding_language", "level_check", "placement", "tracks", "missing"]
 
 
 @pytest.mark.parametrize("fact,question", [

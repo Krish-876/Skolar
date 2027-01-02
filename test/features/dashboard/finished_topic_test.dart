@@ -382,7 +382,10 @@ void main() {
     ).getPlan()).toEntity();
 
     expect(
-      s.requests.single.url.queryParameters['select'],
+      s.requests
+          .singleWhere((r) => r.url.path.endsWith('/rest/v1/tasks'))
+          .url
+          .queryParameters['select'],
       contains('study_topics(name)'),
     );
     final nova = plan.tasks.first;

@@ -5,13 +5,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
+import 'package:Skolar/features/dashboard/data/datasources/dsa_datasource.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart'
+    show dashboardPlanProvider;
+import 'package:Skolar/features/dashboard/presentation/providers/problem_answer_provider.dart'
+    show dsaDataSourceProvider;
 import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/task_list_tile.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
     show placementDataSourceProvider, placementErrorMessage;
 import 'package:Skolar/features/placement/presentation/widgets/placement_widgets.dart'
-    show openStudyLink;
+    show openProblem, openStudyLink;
 
 /// Label of the screen-reader action that opens a task's menu.
 const taskOptionsActionLabel = 'Task options';
@@ -23,11 +28,19 @@ class RemovableTaskTile extends ConsumerWidget {
   final ValueChanged<DashboardTask>? onStart;
   final bool syncing;
 
+  /// Saved timer blocks of this task, in seconds (0 when none).
+  final int savedSeconds;
+
+  /// Saved blocks the server refused, in seconds (0 when none).
+  final int refusedSeconds;
+
   const RemovableTaskTile({
     super.key,
     required this.task,
     this.onStart,
     this.syncing = false,
+    this.savedSeconds = 0,
+    this.refusedSeconds = 0,
   });
 
   void _open(BuildContext context) {
@@ -46,7 +59,13 @@ class RemovableTaskTile extends ConsumerWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPress: () => _open(context),
-        child: TaskListTile(task: task, onStart: onStart, syncing: syncing),
+        child: TaskListTile(
+          task: task,
+          onStart: onStart,
+          syncing: syncing,
+          savedSeconds: savedSeconds,
+          refusedSeconds: refusedSeconds,
+        ),
       ),
     );
   }
@@ -143,6 +162,42 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
     }
   }
 
+  /// "I know this topic": checks the topic with 2 of its problems, today if
+  /// today's new problems are not planned yet, else on the next study day.
+  Future<void> _checkTopic() async {
+    final messenger = widget.messenger;
+    final topic = task.subject;
+    final now = DateTime.now();
+    // Read before the pop: the sheet (and its ref) is disposed once it closes,
+    // which can happen before the request returns.
+    final dsa = ref.read(dsaDataSourceProvider);
+    final plan = ref.read(dashboardPlanProvider.notifier);
+    Navigator.of(context).pop();
+    String message;
+    try {
+      final outcome = await dsa.startTopicCheck(
+        topic,
+        DateTime(now.year, now.month, now.day),
+      );
+      message = switch (outcome) {
+        TopicCheckOutcome.scheduledToday =>
+          'Topic check added: 2 $topic problems are on today\'s list.',
+        TopicCheckOutcome.queued =>
+          'Topic check set: 2 $topic problems come on your next study day.',
+        TopicCheckOutcome.alreadyPlanned =>
+          'A topic check for $topic is already planned.',
+        TopicCheckOutcome.notEnoughProblems =>
+          '$topic has fewer than 2 new problems left to check with.',
+      };
+      if (outcome == TopicCheckOutcome.scheduledToday) {
+        await plan.refresh();
+      }
+    } catch (_) {
+      message = "Couldn't start the topic check. Please try again.";
+    }
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final blocked = taskRemovalBlockedReason(ref.watch, task) ?? _refused;
@@ -176,6 +231,24 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
                 subtitle: const Text('Opens a free page outside the app.'),
                 onTap: _openLink,
               ),
+            if (task.isProblemTask && task.problemUrl != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('Open problem'),
+                onTap: () => openProblem(context, task.problemUrl!),
+              ),
+            if (task.isProblemTask && !task.completed)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.fact_check_outlined),
+                title: const Text('I know this topic'),
+                subtitle: Text(
+                  'Solve 2 ${task.subject} problems on your own and the rest '
+                  'of the topic is skipped.',
+                ),
+                onTap: _checkTopic,
+              ),
             if (blocked != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -186,6 +259,12 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.delete_outline),
                 title: const Text('Delete task'),
+                subtitle: task.isProblemTask
+                    ? const Text(
+                        'The problem is marked skipped and does not come '
+                        'back.',
+                      )
+                    : null,
                 onTap: () => _choose(TaskRemovalKind.deleteTask),
               )
             else ...[

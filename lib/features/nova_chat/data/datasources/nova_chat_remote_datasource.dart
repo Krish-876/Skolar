@@ -6,6 +6,7 @@ import 'package:Skolar/features/nova_chat/data/models/chat_history_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/chat_message_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/proposal_dto.dart';
 import 'package:Skolar/features/nova_chat/data/models/study_plan_dto.dart';
+import 'package:Skolar/features/nova_chat/domain/entities/chat_message_entity.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Starter prompts that suit any student, when Nova can't make personal ones.
@@ -95,7 +96,7 @@ abstract class INovaChatRemoteDatasource {
 
   Future<Map<String, dynamic>> getFacts({required String userId});
 
-  Future<List<String>> getInitialSuggestions({required String userId});
+  Future<NovaStarterEntity> getStarter({required String userId});
 
   Future<bool> checkHealth();
 
@@ -122,6 +123,20 @@ abstract class INovaChatRemoteDatasource {
     required String userId,
     required String turnId,
   });
+}
+
+/// GET /chat/{user_id}/suggestions. An older server sends no opening.
+NovaStarterEntity starterFromJson(Map<dynamic, dynamic> json) {
+  final suggestions = [
+    for (final s in (json['suggestions'] as List?) ?? const []) s.toString(),
+  ];
+  final opening = json['opening'];
+  return NovaStarterEntity(
+    suggestions: suggestions.isNotEmpty ? suggestions : novaFallbackSuggestions,
+    opening: opening is String && opening.trim().isNotEmpty
+        ? opening.trim()
+        : null,
+  );
 }
 
 /// The Nova API client: the backend base URL, Nova's timeouts and the
@@ -319,21 +334,19 @@ class NovaChatRemoteDatasource implements INovaChatRemoteDatasource {
   }
 
   @override
-  Future<List<String>> getInitialSuggestions({required String userId}) async {
+  Future<NovaStarterEntity> getStarter({required String userId}) async {
     final effectiveUserId = _authenticatedUserId();
     try {
       final response = await _dio.get('/chat/$effectiveUserId/suggestions');
       if (response.statusCode == 200 && response.data is Map) {
-        final rawList = response.data['suggestions'] as List<dynamic>? ?? [];
-        final list = rawList.map((s) => s.toString()).toList();
-        if (list.isNotEmpty) return list;
+        return starterFromJson(response.data as Map);
       }
     } on DioException catch (e) {
       rethrowIfSessionExpired(e);
-      debugPrint('🔴 [NovaChatDatasource] getInitialSuggestions Error: $e');
+      debugPrint('🔴 [NovaChatDatasource] getStarter Error: $e');
     }
 
-    return novaFallbackSuggestions;
+    return const NovaStarterEntity(suggestions: novaFallbackSuggestions);
   }
 
   @override

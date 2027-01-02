@@ -90,6 +90,15 @@ def test_another_language_leaves_out_p11_and_the_cpp_problems(language):
     assert ID["P11"] not in {t.topic.id for t in required_topics(inp)}
 
 
+def test_only_a_level_check_result_counts_as_level_checked():
+    linked = next(p.id for p in CAT.practice[ID["D1"]])
+    practice = [{"user_id": ME, "level_check_problem_id": None, "study_resource_id": linked, "outcome": "alone",
+                 "recorded_on": "2027-01-05", "created_at": "2027-01-05T10:00:00+00:00"}]
+    assert not forecast_input(raw(), ME, TODAY).level_checked
+    assert not forecast_input(raw(rows=practice), ME, TODAY).level_checked
+    assert forecast_input(raw(rows=results("programming", "could_not")), ME, TODAY).level_checked
+
+
 def test_problem_results_are_counted_but_never_move_a_date():
     fizz = next(p.id for p in CAT.practice[ID["D1"]] if p.title == "Running Sum of 1d Array")
     rows = results("dsa_basics", "alone", "could_not", "with_help") + [

@@ -6,7 +6,8 @@ number lives in :class:`ForecastConfig`.  Nothing here schedules or saves anythi
 placement planner's pace estimate and minutes left, and never changes how the planner behaves.
 
 The forecast must never reassure a student without evidence: with no placement study recorded it
-gives no finish date and no outlook, only the hours a week needed.
+gives no finish date and no outlook, only the hours a week needed and, when rule 12 allows it, a
+separate provisional verdict from planned hours.
 
 RULES
 -----
@@ -58,13 +59,25 @@ RULES
    ``missing_core_areas`` lists the requested ones with no must-have topic.
 9. Problem results (alone, with help, could not) are stored (student_problem_results), counted per
    area and in the evidence, but do not move any date yet: there is nothing to calibrate them against.
+11. CGPA, for the internship gate only (no cut-off is known for placements).  Most companies ask for
+   ``internship_cgpa_cutoff`` or more: student-reported, checked on ``internship_cgpa_checked_on``.
+   Below it the outlook is never "safe" or "likely" but at most "at_risk".  Not recorded is
+   "not_known", never a pass: "safe" becomes "likely".  "done" stays (it is about topics only) and
+   "unknown" stays; ``Forecast.cgpa`` is given with every outlook so the app can always say it.
+12. Provisional verdict (``Forecast.provisional``), from planned hours, never studied ones.  Given only
+   with no placement time in the window, work left, stated hours, a gate ahead, and a level-check
+   result; a student in year 1 (who may skip the check) needs no result.  It compares the hours a week
+   needed with all stated hours: "likely" when they cover the cautious need (never "safe"), "at_risk"
+   when they cover only the likely need, else "behind".  With recorded weeks but no placement time in
+   them it is at most "at_risk" (the plan was not followed), and rule 11's cap applies.  It changes
+   neither the outlook ("unknown") nor any finish date.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Literal
 
@@ -116,6 +129,8 @@ class ForecastConfig:
     usual_odd_start: tuple[int, int] = (8, 1)  # (month, day): nova_config usual_semester_dates "odd.start"
     max_forecast_weeks: int = 520  # a finish further away is reported as None
     max_slowest_areas: int = 3
+    internship_cgpa_cutoff: float = 7.0  # most companies ask for this or more (student-reported)
+    internship_cgpa_checked_on: date = date(2026, 12, 25)
     planner: PlannerConfig = DEFAULT_CONFIG
 
 
@@ -177,6 +192,8 @@ class ForecastInput:
     problem_results: Sequence[ProblemResult] = ()
     areas: Collection[str] | None = None  # areas whose must-have topics count; None = every area
     gate_kind: GateKind | None = None  # None = the next gate on or after today
+    cgpa: float | None = None  # the student's recorded CGPA; None = not known
+    level_checked: bool = False  # at least one level-check result is stored
 
 
 class ForecastValidationError(ValueError):
@@ -234,10 +251,35 @@ class WeeklyHours:
 
 
 @dataclass(frozen=True)
+class CgpaCheck:
+    """Rule 11."""
+
+    status: str  # "meets" | "below" | "not_known"
+    current: float | None
+    cutoff: float
+    checked_on: date
+    limits_verdict: bool = False  # the outlook or the provisional verdict was lowered because of it
+    basis: str = "student_reported"  # always: where the cut-off comes from
+
+
+@dataclass(frozen=True)
+class Provisional:
+    """Rule 12."""
+
+    outlook: str  # likely | at_risk | behind
+    needed_minutes: float  # a week, at the likely pace
+    needed_minutes_cautious: float  # a week, at the slow pace
+    planned_minutes: float  # a week, every stated study hour
+    because: tuple[str, ...]  # what lowered it: "no_placement_time", "cgpa_below"
+    basis: str = "planned_hours"  # always
+
+
+@dataclass(frozen=True)
 class Forecast:
     today: date
     areas_judged: tuple[str, ...]
     missing_core_areas: tuple[str, ...]  # judged areas with no must-have topic
+    areas_counted: tuple[str, ...]  # judged areas with a must-have topic: what the verdict covers
     topics_left: int
     must_have_minutes_left: int  # at the likely pace
     must_have_minutes_range: tuple[int, int]  # (fast pace, slow pace)
@@ -257,6 +299,8 @@ class Forecast:
     evidence: dict[str, Any]
     notes: tuple[dict[str, Any], ...]
     problem_results: dict[str, int] = field(default_factory=dict)
+    cgpa: CgpaCheck | None = None  # None unless the gate is the internship one
+    provisional: Provisional | None = None
 
     def to_dict(self) -> dict[str, Any]:
         def d(x: date | None) -> str | None:
@@ -272,6 +316,7 @@ class Forecast:
             "today": d(self.today),
             "areas_judged": list(self.areas_judged),
             "missing_core_areas": list(self.missing_core_areas),
+            "areas_counted": list(self.areas_counted),
             "topics_left": self.topics_left,
             "must_have_hours_left": hrs(self.must_have_minutes_left),
             "must_have_hours_left_range": [hrs(m) for m in self.must_have_minutes_range],
@@ -308,6 +353,26 @@ class Forecast:
             "hours_per_week_needed": r(self.hours_per_week_needed),
             "hours_per_week_needed_cautious": r(self.hours_per_week_needed_cautious),
             "outlook": self.outlook,
+            "cgpa": None
+            if self.cgpa is None
+            else {
+                "status": self.cgpa.status,
+                "current": self.cgpa.current,
+                "cutoff": self.cgpa.cutoff,
+                "basis": self.cgpa.basis,
+                "checked_on": d(self.cgpa.checked_on),
+                "limits_verdict": self.cgpa.limits_verdict,
+            },
+            "provisional": None
+            if self.provisional is None
+            else {
+                "outlook": self.provisional.outlook,
+                "basis": self.provisional.basis,
+                "hours_per_week_needed": hrs(self.provisional.needed_minutes),
+                "hours_per_week_needed_cautious": hrs(self.provisional.needed_minutes_cautious),
+                "hours_per_week_planned": hrs(self.provisional.planned_minutes),
+                "because": list(self.provisional.because),
+            },
             "overall_pace": r(self.overall_pace, 2),
             "slowest_areas": list(self.slowest_areas),
             "areas": [
@@ -351,6 +416,8 @@ def validate_input(inp: ForecastInput) -> None:
             problems.append(f"problem result {p.day}: unknown outcome {p.outcome!r}")
     if inp.gate_kind is not None and inp.gate_kind not in GATE_SEMESTER:
         problems.append(f"unknown gate kind {inp.gate_kind!r}")
+    if inp.cgpa is not None and not 0 <= inp.cgpa <= 10:
+        problems.append("cgpa: out of range")
     for s in inp.semesters:
         if s.semester not in (1, 2) or not 1 <= s.year_of_study <= 5:
             problems.append(f"semester {s.year_of_study}-{s.semester}: out of range")
@@ -451,6 +518,12 @@ def _spread(minimum: float, extra: float, prior: float, evidence: float) -> floa
     return minimum + extra * prior / (prior + max(0.0, evidence))
 
 
+def _current_semester(records: Sequence[SemesterRecord]) -> SemesterRecord | None:
+    """The open semester, else the latest record."""
+    opened = [s for s in records if s.is_open]
+    return opened[0] if len(opened) == 1 else (max(records, key=lambda s: s.starts_on) if records else None)
+
+
 def _semester_start(
     target_year: int, records: Sequence[SemesterRecord], cfg: ForecastConfig
 ) -> tuple[date, str] | None:
@@ -458,8 +531,7 @@ def _semester_start(
     own = [s for s in records if s.year_of_study == target_year and s.semester == 1]
     if own:
         return max(own, key=lambda s: s.starts_on).starts_on, "semester_record"
-    opened = [s for s in records if s.is_open]
-    base = opened[0] if len(opened) == 1 else (max(records, key=lambda s: s.starts_on) if records else None)
+    base = _current_semester(records)
     if base is None:
         return None
     # An odd semester starts in the calendar year of its own starts_on; the odd semester after an
@@ -508,6 +580,36 @@ def _outlook(finish: Range, weeks_to_gate: float | None) -> str:
     if finish.early <= weeks_to_gate:
         return "at_risk"
     return "behind"
+
+
+def _cgpa_check(cgpa: float | None, gate: Gate | None, cfg: ForecastConfig) -> CgpaCheck | None:
+    """Rule 11.  None unless the gate is the internship one."""
+    if gate is None or gate.kind != "internship":
+        return None
+    status = "not_known" if cgpa is None else "meets" if cgpa >= cfg.internship_cgpa_cutoff else "below"
+    return CgpaCheck(status, cgpa, cfg.internship_cgpa_cutoff, cfg.internship_cgpa_checked_on)
+
+
+def _provisional(
+    inp: ForecastInput, hours: WeeklyHours, needed: float | None, needed_cautious: float | None,
+    stated: float | None, cgpa: CgpaCheck | None,
+) -> Provisional | None:
+    """Rule 12.  ``needed`` and ``stated`` are minutes a week."""
+    if hours.placement or not needed or needed_cautious is None or not stated:
+        return None
+    semester = _current_semester(inp.semesters)
+    if not inp.level_checked and (semester is None or semester.year_of_study != 1):
+        return None
+    outlook = "likely" if stated >= needed_cautious else "at_risk" if stated >= needed else "behind"
+    because: list[str] = []
+    if outlook == "likely":
+        if hours.recorded_weeks:
+            because.append("no_placement_time")
+        if cgpa is not None and cgpa.status == "below":
+            because.append("cgpa_below")
+        if because:
+            outlook = "at_risk"
+    return Provisional(outlook, needed, needed_cautious, stated, tuple(because))
 
 
 # --------------------------------------------------------------------------- #
@@ -666,6 +768,20 @@ def forecast(inp: ForecastInput, config: ForecastConfig | None = None) -> Foreca
         capped = "likely" if weeks_to_gate is not None else "unknown"
         notes.append({"code": "outlook_capped", "to": capped, "because": ["missing_core_areas"]})
         outlook = capped
+    cgpa = _cgpa_check(inp.cgpa, gate, cfg)
+    if cgpa is not None and cgpa.status != "meets":
+        notes.append({"code": f"cgpa_{cgpa.status}", "cutoff": cgpa.cutoff})
+        lowered = {"below": {"safe": "at_risk", "likely": "at_risk"}, "not_known": {"safe": "likely"}}[cgpa.status]
+        if outlook in lowered:
+            outlook = lowered[outlook]
+            notes.append({"code": "outlook_capped", "to": outlook, "because": [f"cgpa_{cgpa.status}"]})
+            cgpa = replace(cgpa, limits_verdict=True)
+    provisional = _provisional(inp, hours, needed, needed_cautious, stated_w, cgpa)
+    if provisional is not None:
+        notes.append({"code": "provisional_from_planned_hours",
+                      "message": "Based on all the study hours planned, not on hours studied."})
+        if cgpa is not None and "cgpa_below" in provisional.because:
+            cgpa = replace(cgpa, limits_verdict=True)
 
     # --- areas -------------------------------------------------------------------------
     results: dict[str, dict[str, int]] = {}
@@ -716,6 +832,7 @@ def forecast(inp: ForecastInput, config: ForecastConfig | None = None) -> Foreca
         today=today,
         areas_judged=tuple(judged),
         missing_core_areas=missing,
+        areas_counted=tuple(a for a in judged if a in with_must_have),
         topics_left=len(required),
         must_have_minutes_left=total_left,
         must_have_minutes_range=(low_left, high_left),
@@ -735,4 +852,6 @@ def forecast(inp: ForecastInput, config: ForecastConfig | None = None) -> Foreca
         evidence=evidence,
         notes=tuple(notes),
         problem_results=total_results,
+        cgpa=cgpa,
+        provisional=provisional,
     )

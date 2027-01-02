@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 
 SNAPSHOT_MAX_AGE_SECONDS = 60
 
+# What the placement forecast gives Nova (facts_service.PLACEMENT_TABLES lists the tables it reads;
+# "users" is one of them, but its fields below are columns of that table).
+_PLACEMENT_FIELDS = ["placement", "tracks", "missing"]
+
 # maps table name (as it appears in a Realtime payload) -> snapshot field(s)
 # it feeds, and the single-table fetcher to call for a targeted refresh.
 _TABLE_TO_FIELDS = {
@@ -36,23 +40,26 @@ _TABLE_TO_FIELDS = {
     "standing_flags": ["standing_flags"],
     "situation_flags": ["situation_flags"],
     "nova_history": ["nova_history"],
-    "career_units": ["career_units"],
+    "career_units": ["career_units", *_PLACEMENT_FIELDS],
     "question_results": ["question_results"],
     "test_attempts": ["question_results"],  # attempt completion can flip independent of a question_results write
     "user_topic_weights": ["user_topic_weights"],
     "study_plans": ["study_plans"],
     # Activity context: fetch_partial rebuilds all four fields together for one "today".
-    "tasks": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
-    "activity_log": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
-    "nova_config": ["today", "activity", "open_tasks", "study_minutes_by_weekday"],
+    "tasks": ["today", "activity", "open_tasks", "study_minutes_by_weekday", *_PLACEMENT_FIELDS],
+    "activity_log": ["today", "activity", "open_tasks", "study_minutes_by_weekday", *_PLACEMENT_FIELDS],
+    "nova_config": ["today", "activity", "open_tasks", "study_minutes_by_weekday", *_PLACEMENT_FIELDS],
     "student_knowledge": ["knowledge_levels"],
-    "student_coding_language": ["coding_language", "level_check"],
-    "student_problem_results": ["coding_language", "level_check"],
+    "student_coding_language": ["coding_language", "level_check", *_PLACEMENT_FIELDS],
+    "student_problem_results": ["coding_language", "level_check", *_PLACEMENT_FIELDS],
+    "student_cgpa": [*_PLACEMENT_FIELDS],
+    "student_tracks": [*_PLACEMENT_FIELDS],
+    "study_progress": [*_PLACEMENT_FIELDS],
     "users": ["full_name", "academic_year", "branch", "current_semester", "dual_branch", "study_capacity"],
     # The open semester decides which subjects are current.
     "student_semesters": [
         "semester", "past_semesters", "academic_year", "current_semester",
-        "user_subjects", "user_subject_exams", "topics",
+        "user_subjects", "user_subject_exams", "topics", *_PLACEMENT_FIELDS,
     ],
 }
 

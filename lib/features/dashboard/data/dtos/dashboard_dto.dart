@@ -153,6 +153,12 @@ class DashboardTaskDto {
   final bool fromNova;
   final String? studyTopicId;
   final String? studyTopicName;
+  final String? problemSlot;
+  final String? problemUrl;
+  final bool problemAnswered;
+
+  /// From an earlier day, listed because this device has saved blocks for it.
+  final bool carriedOver;
 
   const DashboardTaskDto({
     required this.id,
@@ -163,6 +169,10 @@ class DashboardTaskDto {
     this.fromNova = false,
     this.studyTopicId,
     this.studyTopicName,
+    this.carriedOver = false,
+    this.problemSlot,
+    this.problemUrl,
+    this.problemAnswered = false,
   });
 
   factory DashboardTaskDto.fromJson(Map<String, dynamic> json) =>
@@ -191,6 +201,10 @@ class DashboardTaskDto {
     fromNova: fromNova,
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
+    carriedOver: carriedOver,
+    problemSlot: problemSlot,
+    problemUrl: problemUrl,
+    problemAnswered: problemAnswered,
   );
 }
 
@@ -201,7 +215,15 @@ class DashboardPlanDto {
   final bool stale;
   final String? note;
 
-  const DashboardPlanDto({required this.plan, this.stale = false, this.note});
+  /// See [DashboardPlan.unansweredProblems].
+  final List<DashboardTaskDto> unansweredProblems;
+
+  const DashboardPlanDto({
+    required this.plan,
+    this.stale = false,
+    this.note,
+    this.unansweredProblems = const [],
+  });
 
   factory DashboardPlanDto.fromJson(Map<String, dynamic> json) =>
       DashboardPlanDto(
@@ -222,6 +244,7 @@ class DashboardPlanDto {
     tasks: plan.map((e) => e.toEntity()).toList(),
     stale: stale,
     note: note,
+    unansweredProblems: unansweredProblems.map((e) => e.toEntity()).toList(),
   );
 }
 

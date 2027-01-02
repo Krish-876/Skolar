@@ -161,10 +161,12 @@
   "changes": {
    "added": [
     "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
-    "43dc894c-7e87-5437-823f-ac19170144ad",
-    "51c764d7-068f-57bf-95c5-ab94088e16fe",
+    "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+    "55000fef-17af-5014-ab39-6371186f7a1b",
     "61e725f2-e521-5dd4-86d3-c0734996a6a5",
     "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+    "a6b95b31-313f-51f2-8b04-38eac75e0338",
+    "b1648789-81d0-5dbb-b933-69e37e8754b7",
     "e46e0883-4ee0-5585-8cb8-d41983744f40"
    ],
    "dropped": [],
@@ -176,6 +178,11 @@
      "from": "2026-12-24",
      "id": "00000000-0000-4000-8000-000000095002",
      "to": "2026-12-25"
+    },
+    {
+     "from": "2026-12-20",
+     "id": "00000000-0000-4000-8000-000000095003",
+     "to": "2026-12-24"
     }
    ],
    "skipped": [],
@@ -188,12 +195,23 @@
      "day": "2026-12-22",
      "fixed": true,
      "id": "00000000-0000-4000-8000-000000095001",
-     "minutes": 40,
+     "minutes": 10,
      "reason": "Old reason",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090001",
      "subject": "Subject DSA",
      "title": "Old"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
+     "minutes": 20,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090021",
+     "subject": "Subject DSA",
+     "title": "Topic 0021"
     }
    ],
    "2026-12-23": [
@@ -213,8 +231,8 @@
     {
      "day": "2026-12-24",
      "fixed": false,
-     "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
-     "minutes": 70,
+     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "minutes": 50,
      "reason": "DSA Midsem is in 3 days",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090021",
@@ -224,8 +242,19 @@
     {
      "day": "2026-12-24",
      "fixed": false,
-     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
-     "minutes": 50,
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "minutes": 45,
+     "reason": "DSA Midsem is in 3 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    },
+    {
+     "day": "2026-12-24",
+     "fixed": false,
+     "id": "00000000-0000-4000-8000-000000095003",
+     "minutes": 25,
      "reason": "DSA Midsem is in 3 days",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090001",
@@ -237,19 +266,19 @@
     {
      "day": "2026-12-25",
      "fixed": false,
-     "id": "00000000-0000-4000-8000-000000095002",
-     "minutes": 35,
+     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "minutes": 10,
      "reason": "DSA Midsem is in 2 days",
      "source": "nova",
-     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
      "subject": "Subject DSA",
-     "title": "Topic 0002"
+     "title": "Topic 0001"
     },
     {
      "day": "2026-12-25",
      "fixed": false,
-     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
-     "minutes": 25,
+     "id": "00000000-0000-4000-8000-000000095002",
+     "minutes": 50,
      "reason": "DSA Midsem is in 2 days",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090002",
@@ -261,7 +290,7 @@
     {
      "day": "2026-12-26",
      "fixed": false,
-     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
      "minutes": 30,
      "reason": "DSA Midsem is tomorrow",
      "source": "nova",
@@ -275,7 +304,18 @@
     {
      "day": "2026-12-28",
      "fixed": false,
-     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
+     "minutes": 10,
+     "reason": "DSA Midsem is today",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090002",
+     "subject": "Subject DSA",
+     "title": "Topic 0002"
+    },
+    {
+     "day": "2026-12-28",
+     "fixed": false,
+     "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
      "minutes": 50,
      "reason": "Catching up on Data Structures and Algorithms: due today",
      "source": "nova",
@@ -286,8 +326,8 @@
     {
      "day": "2026-12-28",
      "fixed": false,
-     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
-     "minutes": 40,
+     "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+     "minutes": 30,
      "reason": "Catching up on Data Structures and Algorithms: due today",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090010",
@@ -297,9 +337,24 @@
    ]
   },
   "exams_without_topics": [],
-  "minutes_short": 10,
-  "options": [],
-  "status": "at_risk",
+  "minutes_short": 30,
+  "options": [
+   {
+    "extra_minutes_per_day": 15,
+    "kind": "more_minutes"
+   },
+   {
+    "days": 2,
+    "kind": "move_date",
+    "topic_ids": [
+     "00000000-0000-4000-8000-000000090002"
+    ],
+    "topics": [
+     "Topic 0002"
+    ]
+   }
+  ],
+  "status": "infeasible",
   "today": "2026-12-22",
   "until": "2026-12-28",
   "warnings": [
@@ -330,16 +385,16 @@
   },
   "changes": {
    "added": [
-    "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
     "13884e44-73dd-5da1-b1d6-a71f6ca18640",
     "25775203-029f-5ad9-abee-107e72e088e1",
+    "43dc894c-7e87-5437-823f-ac19170144ad",
     "51c764d7-068f-57bf-95c5-ab94088e16fe",
     "55000fef-17af-5014-ab39-6371186f7a1b",
-    "61e725f2-e521-5dd4-86d3-c0734996a6a5",
     "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
     "a6b95b31-313f-51f2-8b04-38eac75e0338",
     "b1648789-81d0-5dbb-b933-69e37e8754b7",
     "baab52c2-4772-5b2f-9792-59b1dee33ede",
+    "cd4d1828-e390-504d-a55a-a0d370f45d3d",
     "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
     "e46e0883-4ee0-5585-8cb8-d41983744f40"
    ],
@@ -347,7 +402,13 @@
    "missed": [
     "00000000-0000-4000-8000-000000095005"
    ],
-   "moved": [],
+   "moved": [
+    {
+     "from": "2026-12-20",
+     "id": "00000000-0000-4000-8000-000000095003",
+     "to": "2026-12-22"
+    }
+   ],
    "skipped": [],
    "unchanged": 0,
    "updated": [
@@ -360,7 +421,7 @@
      "day": "2026-12-22",
      "fixed": true,
      "id": "00000000-0000-4000-8000-000000095001",
-     "minutes": 40,
+     "minutes": 10,
      "reason": "Old reason",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090001",
@@ -372,6 +433,17 @@
      "fixed": false,
      "id": "e46e0883-4ee0-5585-8cb8-d41983744f40",
      "minutes": 50,
+     "reason": "DSA Midsem is in 5 days",
+     "source": "nova",
+     "study_topic_id": "00000000-0000-4000-8000-000000090001",
+     "subject": "Subject DSA",
+     "title": "Topic 0001"
+    },
+    {
+     "day": "2026-12-22",
+     "fixed": false,
+     "id": "00000000-0000-4000-8000-000000095003",
+     "minutes": 30,
      "reason": "DSA Midsem is in 5 days",
      "source": "nova",
      "study_topic_id": "00000000-0000-4000-8000-000000090001",
@@ -394,7 +466,7 @@
     {
      "day": "2026-12-23",
      "fixed": false,
-     "id": "108ac19c-f26e-5269-9ba8-e7eedce61d3c",
+     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
      "minutes": 50,
      "reason": "DSA Midsem is in 4 days",
      "source": "nova",
@@ -405,7 +477,7 @@
     {
      "day": "2026-12-23",
      "fixed": false,
-     "id": "55000fef-17af-5014-ab39-6371186f7a1b",
+     "id": "43dc894c-7e87-5437-823f-ac19170144ad",
      "minutes": 25,
      "reason": "DSA Midsem is in 4 days",
      "source": "nova",
@@ -429,7 +501,7 @@
     {
      "day": "2026-12-24",
      "fixed": false,
-     "id": "61e725f2-e521-5dd4-86d3-c0734996a6a5",
+     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
      "minutes": 50,
      "reason": "Catching up on Data Structures and Algorithms: due in 4 days",
      "source": "nova",
@@ -440,7 +512,7 @@
     {
      "day": "2026-12-24",
      "fixed": false,
-     "id": "51c764d7-068f-57bf-95c5-ab94088e16fe",
+     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
      "minutes": 50,
      "reason": "Catching up on Data Structures and Algorithms: due in 4 days",
      "source": "nova",
@@ -453,7 +525,7 @@
     {
      "day": "2026-12-25",
      "fixed": false,
-     "id": "956d0618-6c20-5c8d-84e2-0bd6f8ade44e",
+     "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
      "minutes": 50,
      "reason": "Catching up on Data Structures and Algorithms: due in 10 days",
      "source": "nova",
@@ -464,7 +536,7 @@
     {
      "day": "2026-12-25",
      "fixed": false,
-     "id": "b1648789-81d0-5dbb-b933-69e37e8754b7",
+     "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
      "minutes": 30,
      "reason": "Catching up on Data Structures and Algorithms: due in 10 days",
      "source": "nova",
@@ -475,7 +547,7 @@
     {
      "day": "2026-12-25",
      "fixed": false,
-     "id": "a6b95b31-313f-51f2-8b04-38eac75e0338",
+     "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
      "minutes": 40,
      "reason": "OS Compre is in 17 days",
      "source": "nova",
@@ -488,7 +560,7 @@
     {
      "day": "2026-12-26",
      "fixed": false,
-     "id": "13884e44-73dd-5da1-b1d6-a71f6ca18640",
+     "id": "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
      "minutes": 70,
      "reason": "OS Compre is in 16 days",
      "source": "nova",
@@ -499,7 +571,7 @@
     {
      "day": "2026-12-26",
      "fixed": false,
-     "id": "d4da11d9-4dcc-5cff-8c9b-7b34b082cb44",
+     "id": "25775203-029f-5ad9-abee-107e72e088e1",
      "minutes": 50,
      "reason": "Catching up on Data Structures and Algorithms: due in 30 days",
      "source": "nova",
@@ -512,7 +584,7 @@
     {
      "day": "2026-12-27",
      "fixed": false,
-     "id": "25775203-029f-5ad9-abee-107e72e088e1",
+     "id": "baab52c2-4772-5b2f-9792-59b1dee33ede",
      "minutes": 10,
      "reason": "Catching up on Data Structures and Algorithms: due in 29 days",
      "source": "nova",
@@ -523,7 +595,7 @@
     {
      "day": "2026-12-27",
      "fixed": false,
-     "id": "baab52c2-4772-5b2f-9792-59b1dee33ede",
+     "id": "cd4d1828-e390-504d-a55a-a0d370f45d3d",
      "minutes": 45,
      "reason": "No set date: steady progress",
      "source": "nova",

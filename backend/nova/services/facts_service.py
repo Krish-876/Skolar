@@ -7,8 +7,10 @@ Nova's reasoning pass uses at trigger time.
 
 import logging
 import re
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, cast
 
@@ -17,6 +19,7 @@ from nova.services.activity_facts import build_activity_facts, fetch_activity_ro
 from nova.services.clients import is_thread_safe_supabase
 from nova.services.level_check_service import load_state, summary
 from nova.services.local_date import student_today
+from nova.services.placement_facts import NO_PLACEMENT_FACTS, load_placement_facts
 from nova.services.study_planner_service import (
     CAPACITY_KEY,
     _capacity,
@@ -25,6 +28,7 @@ from nova.services.study_planner_service import (
     knowledge_levels,
     semester_key,
 )
+from shared import request_timing
 from supabase import Client
 
 logger = logging.getLogger(__name__)
@@ -34,7 +38,15 @@ DEFAULT_WEEK_START_DAY = 7  # Sunday, like the global nova_config row and the ad
 OPEN_TASK_DAYS = 7  # today .. today + 6
 MAX_OPEN_TASKS = 20
 # get_facts_snapshot's reads run on at most this many pool threads, plus the calling thread.
-FACTS_READ_WORKERS = 6
+# One of them is busy with the placement forecast, whose reads follow one another.
+FACTS_READ_WORKERS = 7
+# The placement forecast is left out when it is not ready this long after the facts read started.
+PLACEMENT_TIME_LIMIT_SECONDS = 2.0
+# What the forecast reads: a change to any of them refreshes placement, tracks and missing.
+PLACEMENT_TABLES = frozenset({
+    "users", "student_semesters", "student_cgpa", "student_tracks", "student_coding_language",
+    "student_problem_results", "career_units", "nova_config", "study_progress", "tasks", "activity_log",
+})
 _MAX_TASK_TEXT = 80
 _WEEKDAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _WEEK_START_TEXT = re.compile(r"\+?0*([1-7])")
@@ -622,6 +634,21 @@ def _fetch_level_check(supabase: Client, user_id: str) -> dict[str, Any]:
     return {"coding_language": state.language, "level_check": facts}
 
 
+def _placement_within_limit(future: Future, started: float) -> dict[str, Any]:
+    """The placement facts, or none of them when they failed or are not ready
+    PLACEMENT_TIME_LIMIT_SECONDS after ``started``: chat answers without them."""
+    try:
+        return future.result(timeout=max(0.0, started + PLACEMENT_TIME_LIMIT_SECONDS - time.monotonic()))
+    except FutureTimeout:
+        future.cancel()
+        request_timing.event("placement_timeout")
+        logger.warning("The placement forecast took too long; Nova's facts leave it out.")
+    except Exception:
+        request_timing.event("placement_failed")
+        logger.warning("The placement forecast failed; Nova's facts leave it out.", exc_info=True)
+    return dict(NO_PLACEMENT_FACTS)
+
+
 def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
     """The student's full snapshot.
 
@@ -646,6 +673,8 @@ def get_facts_snapshot(supabase: Client, user_id: str) -> FactsSnapshot:
 def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str) -> FactsSnapshot:
     """``submit(fn, *args)`` runs a read that needs no other read: on the pool, or at once."""
     # Longest independent chains first: the pool starts reads in this order.
+    started = time.monotonic()
+    placement_f = submit(load_placement_facts, supabase, user_id, student_today())
     question_results_f = submit(_question_results, supabase, user_id)
     activity_day = student_today()
     config_f = submit(_fetch_nova_config, supabase, user_id)
@@ -710,6 +739,7 @@ def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str
     }
     knowledge = knowledge_f.result()
     level_check = level_check_f.result()
+    placement = _placement_within_limit(placement_f, started)
 
     return FactsSnapshot(
         snapshot_taken_at=snapshot_taken_at,
@@ -736,6 +766,7 @@ def _read_snapshot(submit: Callable[..., Future], supabase: Client, user_id: str
         **level_check,
         semester=semester["semester"],
         past_semesters=semester["past_semesters"],
+        **placement,
     )
 
 
@@ -754,6 +785,18 @@ def fetch_partial(
     {snapshot_field: new_value} suitable for FactsSnapshot.model_copy(update=...).
     Cheaper than get_facts_snapshot when only a slice changed."""
     patch: dict[str, Any] = {}
+
+    # Started first and taken last, so it runs while the other tables are read.
+    started = time.monotonic()
+    placement_f: Future | None = None
+    if dirty_tables & PLACEMENT_TABLES:
+        if _can_read_in_parallel(supabase):
+            _share_rest_client(supabase)
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nova-facts")
+            placement_f = pool.submit(load_placement_facts, supabase, user_id, student_today())
+            pool.shutdown(wait=False)
+        else:
+            placement_f = _done(load_placement_facts, supabase, user_id, student_today())
 
     if "users" in dirty_tables:
         profile = _fetch_own_profile(supabase, user_id)
@@ -842,5 +885,8 @@ def fetch_partial(
                 if t["id"] not in seen:
                     topics.append(t)
         patch["topics"] = topics
+
+    if placement_f is not None:
+        patch.update(_placement_within_limit(placement_f, started))
 
     return patch

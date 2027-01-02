@@ -627,6 +627,33 @@ def test_todays_nova_tasks_are_fixed_and_the_elapsed_block_is_stripped():
     assert sum(x["minutes"] for x in today if not x["fixed"]) == 45
 
 
+def test_a_pending_task_with_a_block_logged_today_reserves_only_what_is_left():
+    # A 30-minute nova task for today with a 20-minute timer block already logged today (on the
+    # day it was done, before the task is finished). 120 a day - 20 focused - 10 left = 90.
+    t = topic(est=600)
+    today_task = task(day=TODAY, topic_id=t["id"], minutes=30)
+    block = [{"user_id": ME, "duration_seconds": 20 * 60, "completed_on": TODAY.isoformat(),
+              "task_id": today_task["id"], "tasks": None}]
+    week = build(raw([t], tasks=[today_task], activity=block, config=hours(120)))
+    today = week.days[TODAY.isoformat()]
+    assert [x["minutes"] for x in today if x["fixed"]] == [10]
+    assert sum(x["minutes"] for x in today if not x["fixed"]) == 90
+
+
+def test_a_pending_task_with_a_block_logged_earlier_reserves_only_what_is_left():
+    # A 90-minute student task tomorrow, 30 minutes of it done yesterday: 60 are reserved tomorrow
+    # and nothing is taken from today.
+    t = topic(est=600)
+    student = task(day=TODAY + timedelta(days=1), origin="student", minutes=90, title="Lab report")
+    block = [{"user_id": ME, "duration_seconds": 30 * 60, "completed_on": (TODAY - timedelta(days=1)).isoformat(),
+              "task_id": student["id"], "tasks": None}]
+    week = build(raw([t], tasks=[student], activity=block, config=hours(120)))
+    tomorrow = week.days[(TODAY + timedelta(days=1)).isoformat()]
+    assert [x["minutes"] for x in tomorrow if x["fixed"]] == [60]
+    assert sum(x["minutes"] for x in tomorrow) == 120
+    assert sum(x["minutes"] for x in week.days[TODAY.isoformat()]) == 120
+
+
 def test_planning_at_2230_uses_only_the_time_left():
     t = topic(est=600)
     week = build(raw([t], config=hours(120)), now=datetime(2026, 12, 22, 22, 30, tzinfo=IST))

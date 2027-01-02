@@ -67,6 +67,37 @@ class PracticeProblemEntity {
   });
 }
 
+// ── Screens Nova can point to ────────────────────────────────────────────────
+/// The app screens a reply may offer as one button. The same list as
+/// OPEN_ROUTES in backend/nova/schemas/api.py; any other route is ignored.
+enum NovaOpenRoute {
+  studyHours('/study-hours'),
+  levelCheck('/placement/level-check'),
+  profile('/profile');
+
+  const NovaOpenRoute(this.path);
+
+  /// The same as the AppRoutes constant.
+  final String path;
+
+  /// Null for anything that is not one of the three screens.
+  static NovaOpenRoute? fromApi(Object? value) {
+    for (final route in values) {
+      if (route.path == value) return route;
+    }
+    return null;
+  }
+}
+
+/// What an empty chat starts with: questions to tap, and Nova's own first
+/// message (null when there is none: the usual greeting stays).
+class NovaStarterEntity {
+  final List<String> suggestions;
+  final String? opening;
+
+  const NovaStarterEntity({this.suggestions = const [], this.opening});
+}
+
 // ── Unified Chat Message Entity ──────────────────────────────────────────────
 class ChatMessageEntity {
   final String id;
@@ -85,6 +116,8 @@ class ChatMessageEntity {
   final List<ProposalSummaryEntity> pendingProposals;
   // An error reply that can be retried: the chat shows "Try again" under it.
   final bool canRetry;
+  // The one screen this reply offers to open, if any.
+  final NovaOpenRoute? open;
 
   const ChatMessageEntity({
     required this.id,
@@ -99,6 +132,7 @@ class ChatMessageEntity {
     this.proposalTurnId,
     this.pendingProposals = const [],
     this.canRetry = false,
+    this.open,
   });
 
   bool get isUser => role == MessageRole.user;
@@ -117,6 +151,7 @@ class ChatMessageEntity {
     String? proposalTurnId,
     List<ProposalSummaryEntity>? pendingProposals,
     bool? canRetry,
+    NovaOpenRoute? open,
   }) {
     return ChatMessageEntity(
       id: id ?? this.id,
@@ -131,6 +166,7 @@ class ChatMessageEntity {
       proposalTurnId: proposalTurnId ?? this.proposalTurnId,
       pendingProposals: pendingProposals ?? this.pendingProposals,
       canRetry: canRetry ?? this.canRetry,
+      open: open ?? this.open,
     );
   }
 }

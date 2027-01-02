@@ -16,6 +16,9 @@ import 'placement_widgets.dart';
 
 const placementCheckLoadError = "We couldn't load your placement check.";
 
+/// Shown while something the advice depends on is not known yet.
+const askNovaLabel = 'Tell Nova more to get better advice';
+
 /// The Placement check at the top of Home, for every student: what is coming
 /// (the usual next gate), where they stand, and one topic to do next. Loading
 /// and errors stay inside the card, so the rest of Home never waits on it.
@@ -89,8 +92,9 @@ class PlacementCheckCard extends ConsumerWidget {
   }
 }
 
-/// Remembers, on this phone and per student, the outlook a Placement alert
-/// was removed at. The alert comes back when the outlook changes.
+/// Remembers, on this phone and per student, what a Placement alert said
+/// when it was removed ([PlacementForecast.alertKey]). The alert comes back
+/// when that changes.
 class PlacementAlertStore {
   const PlacementAlertStore();
 
@@ -101,9 +105,9 @@ class PlacementAlertStore {
     return prefs.getString(_key(userId));
   }
 
-  Future<void> remove(String userId, String outlook) async {
+  Future<void> remove(String userId, String alertKey) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key(userId), outlook);
+    await prefs.setString(_key(userId), alertKey);
   }
 }
 
@@ -112,7 +116,7 @@ final placementAlertStoreProvider = Provider<PlacementAlertStore>(
   (_) => const PlacementAlertStore(),
 );
 
-/// The outlook this student's alert was removed at; null when never removed
+/// What this student's alert said when removed; null when never removed
 /// (or when that could not be read: the alert then shows).
 final placementAlertRemovedProvider = FutureProvider.autoDispose
     .family<String?, String>((ref, userId) async {
@@ -128,7 +132,7 @@ final placementAlertRemovedProvider = FutureProvider.autoDispose
 /// or it could be tight, that first. Follows the same check as
 /// [PlacementCheckCard]; while it loads, fails or the student is signed out
 /// it takes no space (the Placement check card says so). A long press offers
-/// to remove it; it comes back when the outlook changes.
+/// to remove it; it comes back when the verdict or the CGPA warning changes.
 class PlacementAlertCard extends ConsumerWidget {
   const PlacementAlertCard({super.key});
 
@@ -136,7 +140,7 @@ class PlacementAlertCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     String userId,
-    ForecastOutlook outlook,
+    String alertKey,
   ) async {
     final remove = await showDialog<bool>(
       context: context,
@@ -166,7 +170,7 @@ class PlacementAlertCard extends ConsumerWidget {
     );
     if (remove != true) return;
     try {
-      await ref.read(placementAlertStoreProvider).remove(userId, outlook.name);
+      await ref.read(placementAlertStoreProvider).remove(userId, alertKey);
     } catch (_) {
       if (context.mounted) {
         showPlacementSnack(context, "Couldn't remove the alert. Try again.");
@@ -186,8 +190,11 @@ class PlacementAlertCard extends ConsumerWidget {
     final removed = ref.watch(placementAlertRemovedProvider(userId));
     // Hidden until the record is read, so a removed alert never flashes.
     if (!removed.hasValue) return const SizedBox.shrink();
-    if (removed.value == forecast.outlook.name) return const SizedBox.shrink();
-    final hours = hoursLine(forecast);
+    if (removed.value == forecast.alertKey) return const SizedBox.shrink();
+    final provisional = forecast.provisional;
+    final hours = provisional == null
+        ? hoursLine(forecast)
+        : provisionalHoursLine(provisional);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: Material(
@@ -197,7 +204,7 @@ class PlacementAlertCard extends ConsumerWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(AppTheme.radiusXl),
           onLongPress: () =>
-              _offerRemove(context, ref, userId, forecast.outlook),
+              _offerRemove(context, ref, userId, forecast.alertKey),
           child: Padding(
             padding: const EdgeInsets.all(AppTheme.md),
             child: Column(
@@ -220,13 +227,10 @@ class PlacementAlertCard extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: AppTheme.smd),
-                if (showsOutlookUpFront(forecast))
-                  Text(
-                    outlookLine(forecast),
-                    style: placementText(weight: FontWeight.w600),
-                  ),
+                ..._verdictUpFront(forecast),
                 Text(gateLine(forecast), style: placementText(size: 13)),
                 if (hours != null) Text(hours, style: placementMuted),
+                ..._verdictContext(forecast),
               ],
             ),
           ),
@@ -234,6 +238,44 @@ class PlacementAlertCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// The verdict, on the alert card and its pop-up: a provisional one always
+/// with what it is based on; else one that is behind or could be tight.
+List<Widget> _verdictUpFront(PlacementForecast forecast) {
+  final provisional = forecast.provisional;
+  return [
+    if (provisional != null) ...[
+      Text(
+        provisionalLine(provisional),
+        style: placementText(weight: FontWeight.w600),
+      ),
+      Text(provisionalBasisLine, style: placementMuted),
+    ] else if (showsOutlookUpFront(forecast))
+      Text(
+        outlookLine(forecast),
+        style: placementText(weight: FontWeight.w600),
+      ),
+  ];
+}
+
+/// Under the hours: a CGPA that is low or not known (whatever the outlook),
+/// what the verdict counts, and the next step of a provisional verdict.
+List<Widget> _verdictContext(PlacementForecast forecast) {
+  final provisional = forecast.provisional != null;
+  final next = forecast.nextTopic;
+  return [
+    for (final line in [
+      cgpaWarning(forecast),
+      if (provisional || showsOutlookUpFront(forecast)) coverageLine(forecast),
+      if (provisional && next != null) 'Next: ${next.title}',
+    ])
+      if (line != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(line, style: placementMuted),
+        ),
+  ];
 }
 
 class _Problem extends StatelessWidget {
@@ -274,6 +316,8 @@ class _BodyState extends ConsumerState<_Body> {
   Widget build(BuildContext context) {
     final forecast = widget.forecast;
     final coverage = coverageLine(forecast);
+    final cgpa = cgpaLine(forecast);
+    final provisional = forecast.provisional;
     final next = forecast.nextTopic;
     final offersStart = next?.offersProgramming ?? false;
     final userId = ref.watch(signedInUserIdProvider);
@@ -324,6 +368,13 @@ class _BodyState extends ConsumerState<_Body> {
           ],
         ),
         if (offersStart) const _StartProgrammingLink(),
+        if (forecast.missing.isNotEmpty)
+          TextButton(
+            key: const Key('placement-check-ask-nova'),
+            style: _compactLink,
+            onPressed: () => context.push(AppRoutes.novaChat),
+            child: const Text(askNovaLabel),
+          ),
         // The season, the hours and a pace that is behind or tight are on
         // the Placement alert card.
         if (!offersStart) const SizedBox(height: 4),
@@ -340,10 +391,24 @@ class _BodyState extends ConsumerState<_Body> {
           label: Text(_details ? 'Hide details' : 'Details'),
         ),
         if (_details) ...[
-          if (!urgent)
+          // A provisional verdict is repeated here with both numbers, so
+          // removing the alert never hides the gap.
+          if (provisional != null) ...[
+            Text(
+              provisionalLine(provisional),
+              style: placementText(size: 13, weight: FontWeight.w600),
+            ),
+            Text(provisionalHoursLine(provisional), style: placementMuted),
+            Text(provisionalBasisLine, style: placementMuted),
+          ] else if (!urgent)
             Text(
               outlookLine(forecast),
               style: placementText(size: 13, weight: FontWeight.w600),
+            ),
+          if (cgpa != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(cgpa, style: placementMuted),
             ),
           if (coverage != null)
             Padding(
@@ -389,11 +454,14 @@ class PlacementAlertPopup extends ConsumerWidget {
     if (forecast == null || !removed.hasValue || shown.value) {
       return const SizedBox.shrink();
     }
-    if (removed.value == forecast.outlook.name) return const SizedBox.shrink();
+    if (removed.value == forecast.alertKey) return const SizedBox.shrink();
     shown.value = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!context.mounted) return;
-      final hours = hoursLine(forecast);
+      final provisional = forecast.provisional;
+      final hours = provisional == null
+          ? hoursLine(forecast)
+          : provisionalHoursLine(provisional);
       // Closes only with OK: not by a tap outside it, nor by Back.
       showDialog<void>(
         context: context,
@@ -402,6 +470,7 @@ class PlacementAlertPopup extends ConsumerWidget {
           canPop: false,
           child: AlertDialog(
             key: const Key('placement-alert-popup'),
+            scrollable: true,
             backgroundColor: AppTheme.surface,
             title: Text(
               'Placement alert',
@@ -411,11 +480,7 @@ class PlacementAlertPopup extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (showsOutlookUpFront(forecast))
-                  Text(
-                    outlookLine(forecast),
-                    style: placementText(weight: FontWeight.w600),
-                  ),
+                ..._verdictUpFront(forecast),
                 Text(
                   gateLine(forecast),
                   key: const Key('placement-alert-popup-season'),
@@ -425,12 +490,15 @@ class PlacementAlertPopup extends ConsumerWidget {
                   const SizedBox(height: 4),
                   _ColouredPart(
                     hours,
-                    pattern: RegExp(r'(?<=Needed: about )[\d.]+ h\b'),
+                    pattern: RegExp(
+                      r'(?<=Needed: about )[\d.]+( to [\d.]+)? h\b',
+                    ),
                     color: AppTheme.alertRed,
                     style: placementMuted,
                     key: const Key('placement-alert-popup-hours'),
                   ),
                 ],
+                ..._verdictContext(forecast),
               ],
             ),
             actions: [

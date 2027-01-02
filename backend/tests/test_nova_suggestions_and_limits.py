@@ -81,6 +81,7 @@ def _never_read_env(monkeypatch):
 
 SNAP = {"user_subjects": [{"id": "us1", "subjects": {"name": "DBMS"}}], "user_subject_exams": [],
         "knowledge_levels": {}}
+A = chat_service.Starter(["a"], opening="Hi, I'm Nova.")
 
 
 # --------------------------------------------------------------------------- cache unit
@@ -88,9 +89,9 @@ SNAP = {"user_subjects": [{"id": "us1", "subjects": {"name": "DBMS"}}], "user_su
 
 def test_cache_hits_until_six_hours_then_expires():
     clock = Clock()
-    cache.put(USER, SNAP, ["a"], clock=clock)
+    cache.put(USER, SNAP, A, clock=clock)
     clock.now += cache.SUGGESTIONS_TTL_SECONDS - 1
-    assert cache.get(USER, SNAP, clock=clock) == ["a"]
+    assert cache.get(USER, SNAP, clock=clock) == A
     clock.now += 1
     assert cache.get(USER, SNAP, clock=clock) is None
 
@@ -103,22 +104,24 @@ def test_cache_hits_until_six_hours_then_expires():
         {**SNAP, "user_subject_exams": [{"id": "e1", "user_subject_id": "us1", "exam_type": "midsem",
                                          "exam_date": "2026-12-30"}]},
         {**SNAP, "knowledge_levels": {"os": "learning"}},
+        {**SNAP, "missing": ["goal"]},
+        {**SNAP, "placement": {"outlook": "behind", "provisional": None, "gate": None, "next": None}},
     ],
 )
 def test_cache_clears_when_subjects_exams_or_levels_change(changed):
-    cache.put(USER, SNAP, ["a"])
+    cache.put(USER, SNAP, A)
     assert cache.get(USER, changed) is None
     assert cache.get(USER, SNAP) is None  # the stale entry is gone
 
 
 def test_unrelated_changes_keep_the_cache_and_students_do_not_share():
-    cache.put(USER, SNAP, ["a"])
-    assert cache.get(USER, {**SNAP, "open_tasks": [{"title": "x"}]}) == ["a"]
+    cache.put(USER, SNAP, A)
+    assert cache.get(USER, {**SNAP, "open_tasks": [{"title": "x"}]}) == A
     assert cache.get("user-b", SNAP) is None
 
 
 def test_empty_suggestions_are_never_stored():
-    cache.put(USER, SNAP, [])
+    cache.put(USER, SNAP, chat_service.Starter([]))
     assert cache.get(USER, SNAP) is None
 
 

@@ -9,10 +9,12 @@ import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_header.
 import 'package:Skolar/features/dashboard/presentation/widgets/dashboard_quick_actions.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progress_card.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/finished_topic_listener.dart';
+import 'package:Skolar/features/dashboard/presentation/widgets/problem_answer_widgets.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
 import 'package:Skolar/features/holiday/presentation/providers/holiday_providers.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart';
+import 'package:Skolar/features/placement_warnings/placement_warnings.dart';
 import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/semester_status_card.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
@@ -82,7 +84,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    return FinishedTopicListener(child: _buildPage(context));
+    return PlacementWarningsListener(
+      child: FinishedTopicListener(
+        child: ProblemQuestionListener(child: _buildPage(context)),
+      ),
+    );
   }
 
   Widget _buildPage(BuildContext context) {

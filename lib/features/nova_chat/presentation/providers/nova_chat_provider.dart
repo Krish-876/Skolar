@@ -39,16 +39,17 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
           (() => Supabase.instance.client.auth.currentUser?.id),
       super(const NovaChatState()) {
     _initWelcomeMessage();
-    _loadHistoryThenSuggestions();
+    _loadHistoryThenStarter();
     checkHealth();
   }
 
-  /// Starter suggestions cost a model call, so they are asked for only when
+  /// Starter suggestions and Nova's first message cost a model call, so they
+  /// are asked for only when
   /// there is no saved chat to continue (or it could not be loaded).
-  Future<void> _loadHistoryThenSuggestions() async {
+  Future<void> _loadHistoryThenStarter() async {
     await loadHistory();
     if (!mounted || state.hasSavedHistory || state.isSignedOut) return;
-    await _fetchInitialSuggestions();
+    await _fetchStarter();
   }
 
   /// Loads the saved chat and shows it after the welcome message, with every
@@ -104,22 +105,39 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
     state = state.copyWith(messages: [welcomeMsg]);
   }
 
-  Future<void> _fetchInitialSuggestions() async {
+  Future<void> _fetchStarter() async {
     final userId = _getUserId();
     if (userId == null) {
       _setSignedOut();
       return;
     }
     try {
-      final suggestions = await _repository.getInitialSuggestions(
-        userId: userId,
-      );
+      final epoch = _chatEpoch;
+      final starter = await _repository.getStarter(userId: userId);
+      if (!mounted || epoch != _chatEpoch) return;
       _clearSignedOut();
-      if (suggestions.isNotEmpty && state.messages.length <= 1) {
-        state = state.copyWith(suggestions: suggestions);
-      }
+      // The student wrote first: nothing is put before their message.
+      if (state.messages.length > 1) return;
+      final opening = starter.opening;
+      state = state.copyWith(
+        suggestions: starter.suggestions.isNotEmpty
+            ? starter.suggestions
+            : null,
+        hasOpening: opening != null,
+        messages: opening == null
+            ? null
+            : [
+                ChatMessageEntity(
+                  id: _uuid.v4(),
+                  role: MessageRole.assistant,
+                  content: opening,
+                  timestamp: DateTime.now(),
+                ),
+              ],
+      );
     } catch (e) {
-      debugPrint('🔴 [NovaChatNotifier] _fetchInitialSuggestions error: $e');
+      debugPrint('🔴 [NovaChatNotifier] _fetchStarter error: $e');
+      if (!mounted) return;
       if (_isSignInAgain(e)) _setSignedOut();
     }
   }
@@ -459,10 +477,11 @@ class NovaChatNotifier extends StateNotifier<NovaChatState> {
       isThinking: false,
       isClearing: false,
       hasSavedHistory: false,
+      hasOpening: false,
       suggestions: novaFallbackSuggestions,
     );
     _initWelcomeMessage();
-    _fetchInitialSuggestions(); // cached on the server for 6 hours
+    _fetchStarter(); // cached on the server for 6 hours
     return true;
   }
 }

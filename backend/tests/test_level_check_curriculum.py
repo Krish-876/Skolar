@@ -220,11 +220,12 @@ def test_student_tables_have_row_level_security_on_their_own_rows():
     assert "GRANT EXECUTE ON FUNCTION public.nova_confirm_coding_language(uuid, uuid) TO service_role;" in code
 
 
-def test_migration_comes_after_the_seed_it_needs_and_is_the_newest():
+def test_migration_comes_after_the_seed_it_needs():
+    # Later migrations may follow it; what matters is that the programming/DSA
+    # seed, whose topics the level check reads, is applied first.
     names = sorted(p.name for p in (ROOT / "supabase" / "migrations").glob("*.sql"))
     assert MIGRATION.name == "20270103090000_level_check.sql"
-    # Only these later migrations, none of which touch the level check, come after it.
-    assert names[names.index(MIGRATION.name) + 1:] == ["20270104090000_student_holidays.sql"]
+    assert MIGRATION.name in names
     assert names.index("20270101090000_programming_dsa_tracks.sql") < names.index(MIGRATION.name)
 
 

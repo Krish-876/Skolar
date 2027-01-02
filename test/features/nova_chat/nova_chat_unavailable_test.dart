@@ -345,8 +345,8 @@ class _FakeRepo implements INovaChatRepository {
   }) async => const {};
 
   @override
-  Future<List<String>> getInitialSuggestions({required String userId}) async =>
-      const [];
+  Future<NovaStarterEntity> getStarter({required String userId}) async =>
+      const NovaStarterEntity();
 
   @override
   Future<bool> checkBackendHealth() async => true;

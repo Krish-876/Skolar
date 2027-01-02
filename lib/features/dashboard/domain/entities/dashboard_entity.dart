@@ -100,6 +100,86 @@ class ProgressStats {
   double get hoursThisSemester => focusSecondsThisSemester / 3600.0;
 }
 
+/// One finished block of a task timer: when it started (UTC) and how long the
+/// stopwatch ran. A task's blocks go to `complete_task` as `p_segments`.
+class TaskSegment {
+  final DateTime startedAt;
+  final int seconds;
+
+  /// The block's client id: `log_task_block`'s idempotency key and the
+  /// `activity_log` row's id. Null only for blocks saved by an app version
+  /// that did not report blocks one by one.
+  final String? id;
+
+  /// Device-local date the block ended (`yyyy-MM-dd`): the day it counts on.
+  final String? day;
+
+  /// The server has this block (`log_task_block` accepted it).
+  final bool logged;
+
+  /// Why the server refused this block for good, or null. A refused block is
+  /// kept on the device but does not count toward its task.
+  final String? refused;
+
+  const TaskSegment({
+    required this.startedAt,
+    required this.seconds,
+    this.id,
+    this.day,
+    this.logged = false,
+    this.refused,
+  });
+
+  /// Saved but not yet accepted or refused by the server.
+  bool get pending => id != null && !logged && refused == null;
+
+  TaskSegment withState({bool? logged, String? refused}) => TaskSegment(
+    startedAt: startedAt,
+    seconds: seconds,
+    id: id,
+    day: day,
+    logged: logged ?? this.logged,
+    refused: refused ?? this.refused,
+  );
+
+  /// How the block is stored on the device.
+  Map<String, dynamic> toJson() => {
+    ...toRpcJson(),
+    if (logged) 'logged': true,
+    if (refused != null) 'refused': refused,
+  };
+
+  /// How the block is sent in `complete_task`'s `p_segments`.
+  Map<String, dynamic> toRpcJson() => {
+    'started_at': startedAt.toUtc().toIso8601String(),
+    'seconds': seconds,
+    if (id != null) 'id': id,
+    if (day != null) 'day': day,
+  };
+
+  factory TaskSegment.fromJson(Map<String, dynamic> json) => TaskSegment(
+    startedAt: DateTime.parse(json['started_at'] as String).toUtc(),
+    seconds: json['seconds'] as int,
+    id: json['id'] as String?,
+    day: json['day'] as String?,
+    logged: json['logged'] == true,
+    refused: json['refused'] as String?,
+  );
+
+  /// The same block: same start and length (id, day and state aside).
+  @override
+  bool operator ==(Object other) =>
+      other is TaskSegment &&
+      other.startedAt == startedAt &&
+      other.seconds == seconds;
+
+  @override
+  int get hashCode => Object.hash(startedAt, seconds);
+
+  @override
+  String toString() => 'TaskSegment($startedAt, ${seconds}s)';
+}
+
 /// One item in a Nova-generated plan.
 class DashboardTask {
   final String id;
@@ -115,6 +195,20 @@ class DashboardTask {
   final String? studyTopicId;
   final String? studyTopicName;
 
+  /// Planned for an earlier day (or marked missed) and listed today only
+  /// because this device has saved blocks for it.
+  final bool carriedOver;
+
+  /// For a task from the student's DSA problem list (`tasks.problem_slot`):
+  /// 'new' or 'revision'; null for every other task.
+  final String? problemSlot;
+
+  /// The problem's page, when the problem is still in the list.
+  final String? problemUrl;
+
+  /// Whether "Solved alone" / "Needed help" reached the server for this task.
+  final bool problemAnswered;
+
   const DashboardTask({
     required this.id,
     required this.title,
@@ -124,7 +218,23 @@ class DashboardTask {
     this.fromNova = false,
     this.studyTopicId,
     this.studyTopicName,
+    this.carriedOver = false,
+    this.problemSlot,
+    this.problemUrl,
+    this.problemAnswered = false,
   });
+
+  /// What "two blocks in a row on one topic" compares: the study topic, or
+  /// the task's topic text when no study topic is linked.
+  String get topicKey => studyTopicId != null
+      ? 'study:$studyTopicId'
+      : 'topic:${subject.trim().toLowerCase()}';
+
+  /// A task from the student's DSA problem list.
+  bool get isProblemTask => problemSlot != null;
+
+  /// Done, but "Solved alone" / "Needed help" has not reached the server.
+  bool get needsProblemAnswer => isProblemTask && completed && !problemAnswered;
 
   DashboardTask copyWith({bool? completed}) => DashboardTask(
     id: id,
@@ -135,17 +245,39 @@ class DashboardTask {
     fromNova: fromNova,
     studyTopicId: studyTopicId,
     studyTopicName: studyTopicName,
+    carriedOver: carriedOver,
+    problemSlot: problemSlot,
+    problemUrl: problemUrl,
+    problemAnswered: problemAnswered,
   );
 }
 
 /// Mirrors the future `POST /reasoning/{user_id}/run` response shape:
 /// `{plan, stale, note}`.
 class DashboardPlan {
+  /// Today's tasks only (the streak and the progress ring count them).
   final List<DashboardTask> tasks;
   final bool stale;
   final String? note;
 
-  const DashboardPlan({required this.tasks, this.stale = false, this.note});
+  /// Done DSA problem tasks from earlier days still waiting for "Solved
+  /// alone" / "Needed help". Their problem is not planned again until
+  /// answered, so they are asked about whatever day they were done.
+  final List<DashboardTask> unansweredProblems;
+
+  const DashboardPlan({
+    required this.tasks,
+    this.stale = false,
+    this.note,
+    this.unansweredProblems = const [],
+  });
+
+  /// Every problem task to ask about: today's done ones not answered yet,
+  /// then earlier ones.
+  List<DashboardTask> get problemsToAnswer => [
+    ...tasks.where((t) => t.needsProblemAnswer),
+    ...unansweredProblems,
+  ];
 
   List<DashboardTask> get remainingTasks =>
       tasks.where((t) => !t.completed).toList(growable: false);
