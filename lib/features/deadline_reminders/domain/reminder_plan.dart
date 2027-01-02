@@ -11,8 +11,13 @@ const deadlineReminderHour = 9;
 const weeklyCheckInWeekday = DateTime.sunday;
 const weeklyCheckInHour = 18;
 
-/// iOS keeps at most this many pending notifications per app.
-const maxPendingReminders = 64;
+/// iOS keeps at most 64 pending notifications per app; two are left for the
+/// placement warnings (see placement_warnings).
+const maxPendingReminders = 62;
+
+/// How many ids deadline reminders may use. Stays 64 although fewer are
+/// scheduled now: an older version may have left reminders under the last ids.
+const _deadlineReminderIdCount = 64;
 
 /// Deadline reminders take the ids from here, soonest first.
 const firstDeadlineReminderId = 7000;
@@ -21,7 +26,8 @@ const weeklyCheckInId = 7100;
 /// Every id a reminder can have. Focus notifications (9001, 9002) are not
 /// among them, so the two never cancel each other.
 final Set<int> reminderIds = {
-  for (var i = 0; i < maxPendingReminders; i++) firstDeadlineReminderId + i,
+  for (var i = 0; i < _deadlineReminderIdCount; i++)
+    firstDeadlineReminderId + i,
   weeklyCheckInId,
 };
 

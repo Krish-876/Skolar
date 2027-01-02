@@ -362,7 +362,8 @@ class _OfflineNote extends ConsumerWidget {
   }
 }
 
-/// Turns deadline reminders and the weekly check-in on or off on this device.
+/// Turns deadline reminders, the weekly check-in and placement warnings on or
+/// off on this device.
 class RemindersSwitch extends ConsumerWidget {
   const RemindersSwitch({super.key});
 
@@ -385,9 +386,18 @@ class RemindersSwitch extends ConsumerWidget {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                'Reminders',
-                style: _style(13, AppTheme.onBackground2, FontWeight.w500),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Reminders',
+                    style: _style(13, AppTheme.onBackground2, FontWeight.w500),
+                  ),
+                  Text(
+                    'Deadlines, weekly check-in and placement warnings',
+                    style: _style(12, AppTheme.onBackground2),
+                  ),
+                ],
               ),
             ),
             Switch(
