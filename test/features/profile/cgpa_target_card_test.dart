@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:Skolar/features/placement/data/placement_forecast_datasource.dart';
+import 'package:Skolar/features/placement/domain/placement_forecast.dart';
+import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/profile/domain/cgpa_target.dart';
 import 'package:Skolar/features/profile/presentation/providers/cgpa_target_provider.dart';
 import 'package:Skolar/features/profile/presentation/widgets/cgpa_target_card.dart';
@@ -22,6 +25,7 @@ Future<void> _pump(
   WidgetTester tester,
   FakeCgpaRepository repo, {
   FakeSemesterRepository? semesters,
+  PlacementForecastDataSource? forecast,
 }) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
@@ -33,6 +37,8 @@ Future<void> _pump(
         semesterRepositoryProvider.overrideWithValue(
           semesters ?? FakeSemesterRepository(),
         ),
+        if (forecast != null)
+          placementForecastDataSourceProvider.overrideWithValue(forecast),
       ],
       child: const MaterialApp(
         home: Scaffold(body: SingleChildScrollView(child: CgpaTargetCard())),
@@ -40,6 +46,24 @@ Future<void> _pump(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// Counts the Placement check's loads.
+class _CountingForecast implements PlacementForecastDataSource {
+  int loads = 0;
+
+  @override
+  Future<PlacementForecast> load(String userId) async {
+    loads++;
+    return const PlacementForecast(
+      outlook: ForecastOutlook.unknown,
+      gate: null,
+      weeksToGate: null,
+      topicsLeft: 1,
+      placementHoursPerWeek: null,
+      hoursPerWeekNeeded: null,
+    );
+  }
 }
 
 Future<void> _enter(WidgetTester tester, CgpaField field, String text) =>
@@ -334,6 +358,30 @@ void main() {
       find.text('A CGPA of 9.00 is out of reach this semester'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('saving or removing the CGPA loads the Placement check again', (
+    tester,
+  ) async {
+    final forecast = _CountingForecast();
+    await _pump(
+      tester,
+      FakeCgpaRepository(target: _standard, semesterCredits: 20),
+      forecast: forecast,
+    );
+    // Home stays alive under Profile and keeps listening.
+    final sub = ProviderScope.containerOf(
+      tester.element(find.byType(CgpaTargetCard)),
+    ).listen(placementForecastProvider('user-1'), (_, _) {});
+    addTearDown(sub.close);
+    await tester.pumpAndSettle();
+    expect(forecast.loads, 1);
+    await _tap(tester, 'Edit');
+    await _tap(tester, 'Save');
+    expect(forecast.loads, 2);
+    await _tap(tester, 'Remove');
+    await _tap(tester, 'Remove');
+    expect(forecast.loads, 3);
   });
 
   testWidgets('remove asks first, then deletes', (tester) async {
