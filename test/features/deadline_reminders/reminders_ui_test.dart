@@ -107,6 +107,10 @@ void main() {
       await _pump(tester, s, reminders);
 
       expect(find.text('Reminders'), findsOneWidget);
+      expect(
+        find.text('Deadlines, weekly check-in and placement warnings'),
+        findsOneWidget,
+      );
       final toggle = find.byType(Switch);
       expect(tester.widget<Switch>(toggle).value, isTrue);
 

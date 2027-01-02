@@ -4,6 +4,8 @@ import 'package:Skolar/core/loading/loading_overlay.dart';
 import 'package:Skolar/core/notifications/app_notifications.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/features/deadline_reminders/deadline_reminders.dart';
+import 'package:Skolar/features/placement_warnings/data/holiday_status.dart';
+import 'package:Skolar/features/placement_warnings/placement_warnings.dart';
 import 'package:Skolar/features/study_setup/data/datasources/study_setup_datasource.dart';
 import 'package:Skolar/features/study_setup/data/datasources/upcoming_events_cache.dart';
 import 'package:flutter/material.dart';
@@ -57,6 +59,20 @@ void main() async {
     Supabase.instance.client.auth.onAuthStateChange,
     reminders,
   );
+  final placementWarnings = PlacementWarnings(
+    currentUserId: () => Supabase.instance.client.auth.currentUser?.id,
+    loadHolidayWithoutPrep: (userId) =>
+        loadHolidayWithoutPrep(Supabase.instance.client, userId),
+    remindersEnabled: reminders.enabled,
+    askPermissionOnce: reminders.askPermissionOnce,
+  );
+  reminders.onEnabledChanged = placementWarnings.recompute;
+  syncPlacementWarningsWithAuth(
+    Supabase.instance.client.auth.onAuthStateChange,
+    placementWarnings,
+  );
+  // Coming back to the app counts as opening it.
+  AppLifecycleListener(onResume: placementWarnings.recompute);
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
@@ -67,7 +83,10 @@ void main() async {
 
   runApp(
     ProviderScope(
-      overrides: [deadlineRemindersProvider.overrideWithValue(reminders)],
+      overrides: [
+        deadlineRemindersProvider.overrideWithValue(reminders),
+        placementWarningsProvider.overrideWithValue(placementWarnings),
+      ],
       child: const NovaApp(),
     ),
   );

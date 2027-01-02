@@ -12,6 +12,7 @@ import 'package:Skolar/features/dashboard/presentation/widgets/problem_answer_wi
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart';
+import 'package:Skolar/features/placement_warnings/placement_warnings.dart';
 import 'package:Skolar/features/semesters/presentation/providers/semester_providers.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/semester_status_card.dart';
 import 'package:Skolar/features/study_setup/presentation/providers/study_setup_provider.dart';
@@ -68,8 +69,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    return FinishedTopicListener(
-      child: ProblemQuestionListener(child: _buildPage(context)),
+    return PlacementWarningsListener(
+      child: FinishedTopicListener(
+        child: ProblemQuestionListener(child: _buildPage(context)),
+      ),
     );
   }
 

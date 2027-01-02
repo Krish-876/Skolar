@@ -297,7 +297,7 @@ void main() {
     });
   });
 
-  group('iOS limit of 64', () {
+  group('iOS limit', () {
     // 40 gates, two reminders each, a day apart: 80 plus the weekly one.
     final many = [
       for (var i = 0; i < 40; i++)
@@ -309,7 +309,7 @@ void main() {
         ),
     ];
 
-    test('keeps the soonest 64, with unique reminder ids', () {
+    test('keeps the soonest 62, with unique reminder ids', () {
       final all = plan(many, jan1(), limit: 1000);
       final kept = plan(many, jan1());
 
@@ -331,6 +331,10 @@ void main() {
       expect(reminderIds.containsAll(ids), isTrue);
       // The check-in is within a week, so it is among the soonest.
       expect(kept.where((r) => r.weekly), hasLength(1));
+    });
+
+    test('the ids an older version used (64) can still be cancelled', () {
+      expect(staleReminderIds([7062, 7063], const []), {7062, 7063});
     });
 
     test('ids are handed out soonest first', () {

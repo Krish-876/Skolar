@@ -51,6 +51,10 @@ class PluginReminderScheduler implements ReminderScheduler {
 
   AppNotifications get _app => AppNotifications.instance;
 
+  /// How [reminder] is shown.
+  @protected
+  NotificationDetails detailsFor(PlannedReminder reminder) => _details;
+
   Future<FlutterLocalNotificationsPlugin> _plugin() async {
     if (!await _app.ensureInitialized()) {
       throw StateError('notifications are unavailable');
@@ -73,7 +77,7 @@ class PluginReminderScheduler implements ReminderScheduler {
         reminder.title,
         reminder.body,
         reminder.at,
-        _details,
+        detailsFor(reminder),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
@@ -111,6 +115,9 @@ class DeadlineReminders {
     this.scheduler = const PluginReminderScheduler(),
   });
 
+  /// Called when the switch changes, for other notifications that follow it.
+  void Function()? onEnabledChanged;
+
   Future<void> _queue = Future.value();
 
   Future<void> _enqueue(Future<void> Function() task) {
@@ -138,6 +145,7 @@ class DeadlineReminders {
     } catch (e) {
       debugPrint('could not save the reminders switch: $e');
     }
+    onEnabledChanged?.call();
     await reschedule();
   }
 
