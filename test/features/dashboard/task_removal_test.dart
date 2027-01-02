@@ -11,10 +11,12 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_datasource.dart';
 import 'package:Skolar/features/dashboard/data/datasources/dashboard_supabase_datasource.dart';
+import 'package:Skolar/features/dashboard/data/datasources/dsa_datasource.dart';
 import 'package:Skolar/features/dashboard/data/dtos/dashboard_dto.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/domain/entities/student_goal.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
+import 'package:Skolar/features/dashboard/presentation/providers/problem_answer_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/student_goals_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/task_removal_provider.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/week_plan_provider.dart';
@@ -154,6 +156,27 @@ class _FakeSource implements DashboardDataSource {
 
 const _subject = (subjectId: 'sub-1', customSubjectId: null);
 
+/// A DSA server whose topic-check request waits on [gate].
+class _FakeDsa extends DsaDataSource {
+  _FakeDsa()
+    : super(
+        SupabaseClient(
+          'http://localhost',
+          'anon-key',
+          authOptions: const AuthClientOptions(autoRefreshToken: false),
+        ),
+      );
+
+  final gate = Completer<TopicCheckOutcome>();
+  final topics = <String>[];
+
+  @override
+  Future<TopicCheckOutcome> startTopicCheck(String topic, DateTime today) {
+    topics.add(topic);
+    return gate.future;
+  }
+}
+
 /// My topics' server: counts loads.
 class _FakeTopics implements StudyTopicsRepository {
   var loads = 0;
@@ -195,6 +218,7 @@ class _Harness {
   final _FakeSource source;
   final FakeStudentGoalsRepository goals;
   final topics = _FakeTopics();
+  final dsa = _FakeDsa();
   final started = <String>[];
   var statsBuilds = 0;
   late ProviderContainer container;
@@ -204,6 +228,7 @@ class _Harness {
 
   List<Override> get overrides => [
     dashboardDataSourceProvider.overrideWithValue(source),
+    dsaDataSourceProvider.overrideWithValue(dsa),
     progressStatsProvider.overrideWith((ref) async {
       statsBuilds++;
       return _stats;
@@ -313,6 +338,38 @@ void main() {
   });
 
   group('the menu', () {
+    testWidgets('I know this topic: a check scheduled today is reported and '
+        'reloads the plan after the sheet has closed', (tester) async {
+      const problem = DashboardTaskDto(
+        id: 'prob-1',
+        title: 'Two Sum',
+        subject: 'Arrays',
+        timerMinutes: 45,
+        problemSlot: 'new',
+      );
+      final h = await _pump(tester, [problem]);
+      await _longPress(tester, 'Two Sum');
+      await tester.tap(find.text('I know this topic'));
+      await tester.pumpAndSettle();
+      // The sheet is gone (and disposed) before the server answers.
+      expect(find.byType(TaskOptionsSheet), findsNothing);
+      expect(h.dsa.topics, ['Arrays']);
+      final loads = h.source.log.where((e) => e == 'getPlan').length;
+
+      h.dsa.gate.complete(TopicCheckOutcome.scheduledToday);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text("Topic check added: 2 Arrays problems are on today's list."),
+        findsOneWidget,
+      );
+      expect(find.textContaining("Couldn't start"), findsNothing);
+      expect(h.source.log.where((e) => e == 'getPlan').length, loads + 1);
+      // Let the snack bar time out.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('long press: light haptic, then the task name and Delete task '
         'for a student task', (tester) async {
       final haptics = <String>[];

@@ -168,12 +168,17 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
     final messenger = widget.messenger;
     final topic = task.subject;
     final now = DateTime.now();
+    // Read before the pop: the sheet (and its ref) is disposed once it closes,
+    // which can happen before the request returns.
+    final dsa = ref.read(dsaDataSourceProvider);
+    final plan = ref.read(dashboardPlanProvider.notifier);
     Navigator.of(context).pop();
     String message;
     try {
-      final outcome = await ref
-          .read(dsaDataSourceProvider)
-          .startTopicCheck(topic, DateTime(now.year, now.month, now.day));
+      final outcome = await dsa.startTopicCheck(
+        topic,
+        DateTime(now.year, now.month, now.day),
+      );
       message = switch (outcome) {
         TopicCheckOutcome.scheduledToday =>
           'Topic check added: 2 $topic problems are on today\'s list.',
@@ -185,7 +190,7 @@ class _TaskOptionsSheetState extends ConsumerState<TaskOptionsSheet> {
           '$topic has fewer than 2 new problems left to check with.',
       };
       if (outcome == TopicCheckOutcome.scheduledToday) {
-        await ref.read(dashboardPlanProvider.notifier).refresh();
+        await plan.refresh();
       }
     } catch (_) {
       message = "Couldn't start the topic check. Please try again.";

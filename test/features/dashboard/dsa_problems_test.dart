@@ -50,11 +50,18 @@ DsaDataSource _ds({
 class _MemStore implements ProblemAnswerStore {
   final items = <PendingProblemAnswer>[];
 
+  /// Thrown by add.
+  Object? addError;
+
+  @override
+  String? get userId => 'user-a';
+
   @override
   Future<List<PendingProblemAnswer>> load() async => List.of(items);
 
   @override
   Future<void> add(PendingProblemAnswer answer) async {
+    if (addError case final e?) throw e;
     items
       ..removeWhere((a) => a.taskId == answer.taskId)
       ..add(answer);
@@ -71,11 +78,19 @@ class _Harness {
   final messages = <String>[];
   Set<String> waiting = {};
   AnswerSendResult reply = const AnswerSendResult(AnswerSendOutcome.recorded);
+  String? live = 'user-a';
+
+  /// Runs while a send is in flight.
+  void Function()? duringSend;
+  Duration retryEvery = const Duration(minutes: 5);
 
   late final answers = ProblemAnswers(
     store: store,
+    liveUserId: () => live,
+    retryEvery: retryEvery,
     send: (id, o) async {
       sent.add((id, o));
+      duringSend?.call();
       return reply;
     },
     waitingCompletions: () async => waiting,
@@ -210,6 +225,66 @@ void main() {
       expect(h.messages.single, contains('Topic check passed'));
     });
 
+    test('unsaved and unsent: the question comes back', () async {
+      final h = _Harness()
+        ..reply = const AnswerSendResult(AnswerSendOutcome.retry);
+      h.store.addError = StateError('disk full');
+      await h.answers.answer('t1', ProblemOutcome.solvedAlone);
+      expect(h.sent, hasLength(1));
+      expect(h.answers.state, isEmpty);
+      expect(h.messages.single, contains("Couldn't save your answer"));
+    });
+
+    test('unsaved but sent: stays answered', () async {
+      final h = _Harness();
+      h.store.addError = StateError('disk full');
+      await h.answers.answer('t1', ProblemOutcome.solvedAlone);
+      expect(h.answers.state, {'t1'});
+      expect(h.messages, isEmpty);
+    });
+
+    test('tries an unsent answer again by itself', () async {
+      final h = _Harness()
+        ..retryEvery = const Duration(milliseconds: 10)
+        ..reply = const AnswerSendResult(AnswerSendOutcome.retry);
+      addTearDown(h.answers.dispose);
+      await h.answers.answer('t1', ProblemOutcome.solvedAlone);
+      expect(h.sent, hasLength(1));
+      h.reply = const AnswerSendResult(AnswerSendOutcome.recorded);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(h.sent, hasLength(2));
+      expect(h.store.items, isEmpty);
+    });
+
+    test('stops when another account signs in during a pass', () async {
+      final h = _Harness()..waiting = {'t1', 't2'};
+      await h.answers.answer('t1', ProblemOutcome.solvedAlone);
+      await h.answers.answer('t2', ProblemOutcome.neededHelp);
+      h
+        ..waiting = {}
+        ..duringSend = () => h.live = 'user-b';
+      await h.answers.flush();
+      expect(h.sent, [('t1', ProblemOutcome.solvedAlone)]);
+      expect(
+        h.store.items.map((a) => a.taskId),
+        ['t1', 't2'],
+        reason: 'nothing is removed after the account changed',
+      );
+    });
+
+    test('sends nothing for another account', () async {
+      final h = _Harness()..live = 'user-b';
+      await h.store.add(
+        const PendingProblemAnswer(
+          taskId: 't1',
+          outcome: ProblemOutcome.solvedAlone,
+        ),
+      );
+      await h.answers.flush();
+      expect(h.sent, isEmpty);
+      expect(h.store.items, hasLength(1));
+    });
+
     test('shows answers queued in an earlier run as answered', () async {
       final store = _MemStore()
         ..items.add(
@@ -220,6 +295,7 @@ void main() {
         );
       final answers = ProblemAnswers(
         store: store,
+        liveUserId: () => 'user-a',
         send: (_, _) async =>
             const AnswerSendResult(AnswerSendOutcome.recorded),
         waitingCompletions: () async => {},
@@ -233,7 +309,7 @@ void main() {
   group('ProblemAnswerStore', () {
     test('adds, replaces and removes per task', () async {
       SharedPreferences.setMockInitialValues({});
-      const store = ProblemAnswerStore();
+      const store = ProblemAnswerStore('user-a');
       await store.add(
         const PendingProblemAnswer(
           taskId: 't1',
@@ -252,9 +328,48 @@ void main() {
       expect(await store.load(), isEmpty);
     });
 
+    test('each account sees and changes only its own answers', () async {
+      SharedPreferences.setMockInitialValues({});
+      const a = ProblemAnswerStore('user-a');
+      const b = ProblemAnswerStore('user-b');
+      await a.add(
+        const PendingProblemAnswer(
+          taskId: 't1',
+          outcome: ProblemOutcome.solvedAlone,
+        ),
+      );
+      expect(await b.load(), isEmpty);
+      await b.remove('t1');
+      await b.add(
+        const PendingProblemAnswer(
+          taskId: 't1',
+          outcome: ProblemOutcome.neededHelp,
+        ),
+      );
+      final mine = await a.load();
+      expect(mine.single.outcome, ProblemOutcome.solvedAlone);
+      expect(mine.single.ownerId, 'user-a');
+      expect((await b.load()).single.outcome, ProblemOutcome.neededHelp);
+    });
+
+    test('signed out: nothing to load, nothing saved', () async {
+      SharedPreferences.setMockInitialValues({});
+      const none = ProblemAnswerStore(null);
+      expect(await none.load(), isEmpty);
+      expect(
+        () => none.add(
+          const PendingProblemAnswer(
+            taskId: 't1',
+            outcome: ProblemOutcome.solvedAlone,
+          ),
+        ),
+        throwsStateError,
+      );
+    });
+
     test('a corrupt list reads as empty', () async {
       SharedPreferences.setMockInitialValues({'dsa.pending_answers': '{nope'});
-      expect(await const ProblemAnswerStore().load(), isEmpty);
+      expect(await const ProblemAnswerStore('user-a').load(), isEmpty);
     });
   });
 
