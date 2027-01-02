@@ -173,6 +173,9 @@ SELECT pg_temp.expect_error($$INSERT INTO public.dsa_problems (user_id, position
     VALUES ('aaaaaaaa-0000-0000-0000-0000000000d1', 99, 'X', 'bad', 'ftp://example.test/x', 'new')$$, '23514');
 SELECT pg_temp.expect_error($$INSERT INTO public.dsa_problems (user_id, position, topic, title, url, kind)
     VALUES ('aaaaaaaa-0000-0000-0000-0000000000d1', 99, 'X', 'bad', 'https://example.test/x', 'easy')$$, '23514');
+-- Topics are stored trimmed (start_topic_check trims what it is given).
+SELECT pg_temp.expect_error($$INSERT INTO public.dsa_problems (user_id, position, topic, title, url, kind)
+    VALUES ('aaaaaaaa-0000-0000-0000-0000000000d1', 99, ' Graphs ', 'bad', 'https://example.test/x', 'new')$$, '23514');
 
 -- ---- argument checks -------------------------------------------------------
 SELECT pg_temp.at('2027-01-11');
@@ -406,6 +409,65 @@ SELECT pg_temp.ok(pg_temp.answer('bbbbbbbb-0000-0000-0000-0000000000d2', 'L2', '
                   = '{"status": "recorded", "problem_status": "done", "next_review_on": null, "topic_check": null}',
                   'the third review solved alone ends the ladder');
 SELECT pg_temp.ok(pg_temp.plan('2027-03-10') ->> 'created' = '0', 'nothing left for B');
+
+-- ---- one topic check per day (C) ---------------------------------------------
+-- C studies every day. Mon 1 Feb: F1 and F2 fill the new slots, so two checks
+-- asked for that day both wait.
+INSERT INTO auth.users (id, instance_id, aud, role, email) VALUES
+    ('cccccccc-0000-0000-0000-0000000000d3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'dsa-c@example.test');
+INSERT INTO public.users (id, email, campus_id, institution_id) VALUES
+    ('cccccccc-0000-0000-0000-0000000000d3', 'dsa-c@example.test', '22222222-0000-0000-0000-0000000000d1', '11111111-0000-0000-0000-0000000000d1');
+INSERT INTO public.nova_config (user_id, key, value) VALUES
+    ('cccccccc-0000-0000-0000-0000000000d3', 'capacity_hour_mapping',
+     '{"minutes_by_weekday": {"1": 60, "2": 60, "3": 60, "4": 60, "5": 60, "6": 60, "7": 60}}')
+ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value;
+INSERT INTO public.dsa_problems (user_id, position, topic, title, url, kind) VALUES
+    ('cccccccc-0000-0000-0000-0000000000d3', 1, 'Fill',  'F1', 'https://leetcode.com/problems/f1', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 2, 'Fill',  'F2', 'https://leetcode.com/problems/f2', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 3, 'Heaps', 'H1', 'https://leetcode.com/problems/h1', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 4, 'Heaps', 'H2', 'https://leetcode.com/problems/h2', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 5, 'Tries', 'X1', 'https://leetcode.com/problems/x1', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 6, 'Tries', 'X2', 'https://leetcode.com/problems/x2', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 7, 'Tries', 'X3', 'https://leetcode.com/problems/x3', 'new'),
+    ('cccccccc-0000-0000-0000-0000000000d3', 8, 'Tries', 'X4', 'https://leetcode.com/problems/x4', 'new');
+SELECT pg_temp.login('cccccccc-0000-0000-0000-0000000000d3');
+SELECT pg_temp.ok(pg_temp.plan('2027-02-01') ->> 'created' = '2', 'C: F1 and F2 on the 1st');
+SELECT pg_temp.ok(public.start_topic_check('Heaps', '2027-02-01') ->> 'status' = 'queued', 'C: Heaps waits');
+SELECT pg_temp.ok(public.start_topic_check('Tries', '2027-02-01') ->> 'status' = 'queued', 'C: Tries waits');
+-- Tue 2: the first call schedules Heaps only; the second call adds nothing.
+SELECT pg_temp.ok(pg_temp.plan('2027-02-02') = '{"status": "planned", "date": "2027-02-02", "moved": 2, "created": 2}',
+                  'C: F1, F2 moved and the Heaps check scheduled');
+SELECT pg_temp.ok(pg_temp.plan('2027-02-02') = '{"status": "planned", "date": "2027-02-02", "moved": 0, "created": 0}',
+                  'C: a second call creates nothing');
+SELECT pg_temp.ok(pg_temp.day('cccccccc-0000-0000-0000-0000000000d3', '2027-02-02') = 'F1:new F2:new H1:new H2:new', 'C: no Tries tasks on the 2nd');
+SELECT pg_temp.ok(string_agg(topic || ':' || status, ' ' ORDER BY topic) = 'Heaps:scheduled Tries:queued',
+                  'C: one check per day, Tries still waits')
+  FROM public.dsa_topic_checks WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3';
+-- Wed 3: Tries gets its day.
+SELECT pg_temp.plan('2027-02-03');
+SELECT pg_temp.ok(status = 'scheduled' AND planned_for = '2027-02-03', 'C: Tries scheduled on the 3rd')
+  FROM public.dsa_topic_checks WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND topic = 'Tries';
+
+-- ---- a deleted check problem cancels the check (C) ---------------------------
+SELECT pg_temp.done('cccccccc-0000-0000-0000-0000000000d3', 'X2', '2027-02-03');
+SELECT pg_temp.answer('cccccccc-0000-0000-0000-0000000000d3', 'X2', 'solved_alone');
+DELETE FROM public.dsa_problems WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND title = 'X1';
+SELECT pg_temp.ok(status = 'cancelled' AND decided_on = '2027-02-03' AND problem_1 IS NULL,
+                  'C: deleting a check problem cancels the check')
+  FROM public.dsa_topic_checks WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND topic = 'Tries';
+SELECT pg_temp.ok(title = 'X1' AND problem_id IS NULL AND status = 'pending', 'C: its task is kept, unlinked')
+  FROM public.tasks WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND title = 'X1';
+-- The topic is no longer blocked: a new check can be asked for. The 3rd
+-- already had its check, so it waits for the 4th.
+SELECT pg_temp.ok(public.start_topic_check('Tries', '2027-02-03') = '{"status": "queued", "planned_for": null}',
+                  'C: Tries can be checked again');
+SELECT pg_temp.ok(pg_temp.plan('2027-02-04') ->> 'created' <> '0', 'C: plans the 4th');
+SELECT pg_temp.ok(status = 'scheduled' AND planned_for = '2027-02-04', 'C: the new Tries check on the 4th')
+  FROM public.dsa_topic_checks WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND topic = 'Tries' AND status <> 'cancelled';
+-- A deleted problem of a decided check changes nothing.
+DELETE FROM public.dsa_problems WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND title = 'F1';
+SELECT pg_temp.ok(count(*) = 1, 'C: only the Tries check was cancelled')
+  FROM public.dsa_topic_checks WHERE user_id = 'cccccccc-0000-0000-0000-0000000000d3' AND status = 'cancelled';
 
 -- ---- RLS and grants ----------------------------------------------------------
 SELECT pg_temp.at('2027-01-20');

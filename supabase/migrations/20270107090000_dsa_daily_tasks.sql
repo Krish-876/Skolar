@@ -48,8 +48,9 @@
 --           'scheduled'  its 2 tasks exist (planned_for, problem_1/2)
 --           'passed'     both solved alone; the topic's todo problems skipped
 --           'failed'     one needed help; the topic goes on as usual
---           'cancelled'  a check task was removed, or the topic had fewer than
---                        2 new problems left when its day came
+--           'cancelled'  a check task was removed, one of its problems was
+--                        deleted, or the topic had fewer than 2 new problems
+--                        left when its day came
 --   At most one queued or scheduled check per student and topic.
 --
 -- plan_today(p_local_date): see section 6. A day plans nothing at all (no
@@ -127,7 +128,8 @@ CREATE TABLE public.dsa_problems (
     id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
     user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
     position integer NOT NULL CHECK (position > 0),
-    topic text NOT NULL CHECK (btrim(topic) <> '' AND char_length(topic) <= 120),
+    -- Stored trimmed, so start_topic_check's btrim(p_topic) finds it.
+    topic text NOT NULL CHECK (topic = btrim(topic) AND topic <> '' AND char_length(topic) <= 120),
     title text NOT NULL CHECK (btrim(title) <> '' AND char_length(title) <= 200),
     url text NOT NULL CHECK (url ~* '^https?://[^/?#[:space:]]+' AND char_length(url) <= 2000),
     url_key text GENERATED ALWAYS AS (public.dsa_url_key(url)) STORED,
@@ -346,7 +348,9 @@ $$;
 --   2. a queued topic check is scheduled: on a later day than the one it was
 --      queued on, or on that day when it has no new-slot task yet. Its 2 new
 --      problems are the topic's first 2 todo 'new' ones; with fewer left the
---      check is cancelled. One check per day; others wait.
+--      check is cancelled and the next queued one is tried. One check per
+--      day: none is scheduled on a day that already has one (planned_for =
+--      p_day, whatever its status now); others wait.
 --   3. new-slot tasks are topped up to 2, counting the day's pending and done
 --      ones (moved and check tasks included; removed ones do not count), from
 --      'todo' 'new' problems in list order, skipping topics with a queued
@@ -390,13 +394,15 @@ BEGIN
      WHERE user_id = p_user_id AND problem_slot IS NOT NULL
        AND planned_for = p_day AND status IN ('pending', 'done');
 
-    -- 2. a queued topic check
-    SELECT * INTO v_check FROM public.dsa_topic_checks
-     WHERE user_id = p_user_id AND status = 'queued'
-     ORDER BY created_at, id
-     LIMIT 1
-     FOR UPDATE;
-    IF FOUND AND (v_check.queued_on < p_day OR v_new = 0) THEN
+    -- 2. a queued topic check, if the day has none yet
+    WHILE NOT EXISTS (SELECT 1 FROM public.dsa_topic_checks
+                       WHERE user_id = p_user_id AND planned_for = p_day) LOOP
+        SELECT * INTO v_check FROM public.dsa_topic_checks
+         WHERE user_id = p_user_id AND status = 'queued'
+         ORDER BY created_at, id
+         LIMIT 1
+         FOR UPDATE;
+        EXIT WHEN NOT FOUND OR NOT (v_check.queued_on < p_day OR v_new = 0);
         SELECT array_agg(id ORDER BY position, created_at, id) INTO v_pick
           FROM (SELECT id, position, created_at FROM public.dsa_problems
                  WHERE user_id = p_user_id AND topic = v_check.topic
@@ -415,10 +421,11 @@ BEGIN
             v_new := v_new + 2;
             v_created := v_created + 2;
         ELSE
+            -- Too few problems left: cancelled without taking the day.
             UPDATE public.dsa_topic_checks SET status = 'cancelled', decided_on = p_day
              WHERE id = v_check.id;
         END IF;
-    END IF;
+    END LOOP;
 
     -- 3. new problems
     FOR v_problem IN
@@ -699,7 +706,8 @@ REVOKE ALL ON FUNCTION public.start_topic_check(text, date) FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public.start_topic_check(text, date) TO authenticated;
 
 -- ---------------------------------------------------------------------------
--- 8. A removed problem task skips its problem
+-- 8. A removed problem task skips its problem; a deleted problem cancels
+--    its check
 -- ---------------------------------------------------------------------------
 CREATE FUNCTION public.dsa_task_dropped() RETURNS trigger
 LANGUAGE plpgsql
@@ -724,6 +732,31 @@ CREATE TRIGGER tasks_dsa_task_dropped
     FOR EACH ROW
     WHEN (NEW.status = 'dropped' AND OLD.status <> 'dropped' AND NEW.problem_id IS NOT NULL)
     EXECUTE FUNCTION public.dsa_task_dropped();
+
+-- A deleted problem cancels the scheduled topic check it belongs to: the
+-- foreign keys would set problem_1/2 to NULL, leaving a check that can never
+-- reach 2 answers and that blocks the topic. BEFORE DELETE, while the check
+-- still names the problem (the SET NULL runs after the row is gone). The
+-- check's tasks stay as they are.
+CREATE FUNCTION public.dsa_problem_deleted() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    UPDATE public.dsa_topic_checks
+       SET status = 'cancelled', decided_on = public.student_today()
+     WHERE user_id = OLD.user_id AND status = 'scheduled'
+       AND OLD.id IN (problem_1, problem_2);
+    RETURN OLD;
+END
+$$;
+
+REVOKE ALL ON FUNCTION public.dsa_problem_deleted() FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE TRIGGER dsa_problems_cancel_check
+    BEFORE DELETE ON public.dsa_problems
+    FOR EACH ROW EXECUTE FUNCTION public.dsa_problem_deleted();
 
 -- ---------------------------------------------------------------------------
 -- 9. Problem tasks still waiting for their answer
