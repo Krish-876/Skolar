@@ -169,7 +169,7 @@ class ForecastResponse(BaseModel):
         ...,
         description=(
             "Facts the plan depends on that the student has not given: open semester, year of study, study hours, "
-            "coding language, level check result, CGPA, goal. Empty when nothing is missing."
+            "coding language, level check result, CGPA. Empty when nothing is missing."
         ),
     )
 

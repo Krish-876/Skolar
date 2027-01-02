@@ -31,7 +31,7 @@ from tests.nova_students import ME, TODAY, StudentDB, complete_tables, fresh_tab
 from tests.test_nova_chat_history import FakeGroq
 
 H = {"Authorization": "Bearer tok"}
-ALL = ["open semester", "year of study", "study hours", "coding language", "level check result", "CGPA", "goal"]
+ALL = ["open semester", "year of study", "study hours", "coding language", "level check result"]
 
 
 @pytest.fixture(autouse=True)
@@ -111,7 +111,7 @@ def test_tracks_say_what_is_started_paused_done_and_left():
 # --------------------------------------------------------------------------- missing
 
 
-def test_a_fresh_student_misses_everything_and_a_complete_one_nothing():
+def test_a_fresh_student_misses_everything_that_can_be_known_and_a_complete_one_nothing():
     assert fs.get_facts_snapshot(StudentDB(fresh_tables()), ME).missing == ALL
     assert fs.get_facts_snapshot(StudentDB(complete_tables()), ME).missing == []
 
@@ -122,10 +122,6 @@ def test_a_fresh_student_misses_everything_and_a_complete_one_nothing():
         ("student_cgpa", {"user_id": ME, "current_cgpa": None, "credits_completed": 0}, ["CGPA"]),
         ("student_coding_language", None, ["coding language"]),
         ("student_problem_results", [], ["level check result"]),
-        ("career_units", [{"user_id": ME, "confirmed_at": "2026-12-01", "paused_at": "2026-12-02"}], ["goal"]),
-        ("career_units", [{"user_id": ME, "confirmed_at": None, "paused_at": None}], ["goal"]),
-        ("career_units", [{"user_id": "22222222-2222-4222-8222-222222222222", "confirmed_at": "2026-12-01",
-                           "paused_at": None}], ["goal"]),
     ],
 )
 def test_each_absent_fact_is_listed_alone(column, value, missing):
@@ -138,6 +134,60 @@ def test_a_closed_semester_is_not_an_open_one_but_gives_the_year():
     tables = complete_tables()
     tables["users"][0]["student_semesters"][0]["closed_at"] = "2027-01-05T00:00:00Z"
     assert fs.get_facts_snapshot(StudentDB(tables), ME).missing == ["open semester"]
+
+
+def _in_semester(year, semester, *, closed=False, **profile):
+    """The complete student, with one semester record (open unless ``closed``)."""
+    tables = complete_tables()
+    row = tables["users"][0]
+    row["student_semesters"][0].update(
+        year_of_study=year, semester=semester, closed_at="2027-01-05T00:00:00Z" if closed else None)
+    row.update({"academic_year": year, **profile})
+    return tables
+
+
+NO_CGPA = {"student_cgpa": None}
+NO_LEVEL_CHECK = {"student_problem_results": []}
+
+
+def test_a_first_semester_student_can_have_nothing_missing(monkeypatch):
+    tables = _in_semester(1, 1, **NO_CGPA, **NO_LEVEL_CHECK, career_units=[])
+    client, groq = _api(monkeypatch, StudentDB(tables), FakeGroq(STARTER))
+    # Home hides its line on an empty list (placement_check_test.dart).
+    assert client.get(f"/forecast/{ME}", headers=H).json()["missing"] == []
+    # The opening is told where they stand, and to say it instead of asking.
+    client.get(f"/chat/{ME}/suggestions", headers=H)
+    system, facts = (m["content"] for m in groq.requests[0][:2])
+    assert 'If "missing" is empty: ask nothing. Say where they stand' in system
+    assert '"missing": []' in facts and '"standing": "' in facts
+
+
+@pytest.mark.parametrize(
+    ("year", "semester", "closed", "listed"),
+    [(1, 1, False, False), (1, 1, True, True), (1, 2, False, True), (2, 1, False, True)],
+)
+def test_cgpa_is_listed_only_when_the_student_should_have_one(year, semester, closed, listed):
+    missing = fs.get_facts_snapshot(StudentDB(_in_semester(year, semester, closed=closed, **NO_CGPA)), ME).missing
+    assert ("CGPA" in missing) is listed
+
+
+@pytest.mark.parametrize(
+    ("year", "semester", "listed"), [(1, 1, False), (1, 2, False), (2, 1, True)])
+def test_the_level_check_is_never_listed_for_a_first_year(year, semester, listed):
+    missing = fs.get_facts_snapshot(StudentDB(_in_semester(year, semester, **NO_LEVEL_CHECK)), ME).missing
+    assert ("level check result" in missing) is listed
+
+
+def test_a_first_year_without_a_semester_record_is_known_by_their_profile():
+    tables = fresh_tables()
+    tables["users"][0]["academic_year"] = 1
+    assert fs.get_facts_snapshot(StudentDB(tables), ME).missing == ["open semester", "study hours", "coding language"]
+
+
+def test_a_goal_is_optional():
+    tables = complete_tables()
+    tables["users"][0]["career_units"] = tables["career_units"] = []
+    assert fs.get_facts_snapshot(StudentDB(tables), ME).missing == []
 
 
 # --------------------------------------------------------------------------- the forecast may fail

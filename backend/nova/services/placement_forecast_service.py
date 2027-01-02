@@ -33,7 +33,7 @@ check, placement_forecast rule 11); no completed credits means no CGPA yet, so i
 :func:`forecast_body` is the one answer built from those rows: GET /forecast returns it, and Nova's
 facts take their placement, tracks and missing blocks from it (placement_facts), so the Home card
 and the chat always say the same.  :func:`missing_facts` lists what the plan depends on and the
-student has not given; the profile read embeds their year and goals (``career_units``) for it.
+student has not given; the profile read includes their year for it.
 """
 
 from __future__ import annotations
@@ -76,8 +76,7 @@ from nova.services.study_planner_service import (
 )
 
 _PROFILE_SELECT = (
-    "id, campus_id, academic_year, career_units!career_units_user_id_fkey(user_id, confirmed_at, paused_at), "
-    "student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
+    "id, campus_id, academic_year, student_semesters(user_id, year_of_study, semester, starts_on, ends_on, closed_at), "
     "student_tracks(user_id, track, started_on, paused_at), "
     "student_cgpa(user_id, current_cgpa, credits_completed), "
     + PROFILE_EMBED
@@ -407,25 +406,27 @@ def missing_facts(raw: RawForecastData, inp: ForecastInput, user_id: str) -> lis
 
     Only lists them, in a fixed order that means nothing: whether to ask, and which one, is Nova's
     choice.  A student with no profile row gives an empty list: nothing was read, so nothing is
-    known to be absent."""
+    known to be absent.
+
+    Only what this student can be expected to have: a CGPA once a semester is closed or the open one
+    is past 1-1, and a level check result after first year (first-years may skip it and start at
+    step 1).  Goals are optional, so they are never listed."""
     uid = _uuid(user_id) or user_id
     profile = _own_profile(raw, uid)
     if not profile:
         return []
     language, _results = student_from_profile(profile, uid)
-    has_goal = any(
-        g.get("confirmed_at") and not g.get("paused_at")
-        for g in profile.get("career_units") or []
-        if _uuid(g.get("user_id")) == uid
-    )
+    opened = [s for s in inp.semesters if s.is_open]
+    latest = max(opened or inp.semesters, key=lambda s: s.starts_on, default=None)
+    year = latest.year_of_study if latest else _int(profile.get("academic_year"))
+    expects_cgpa = len(opened) < len(inp.semesters) or any((s.year_of_study, s.semester) != (1, 1) for s in opened)
     absent = {
-        "open semester": not any(s.is_open for s in inp.semesters),
+        "open semester": not opened,
         "year of study": not inp.semesters and not profile.get("academic_year"),
         "study hours": not any(v > 0 for v in (inp.stated_minutes or {}).values()),
         "coding language": language is None,
-        "level check result": not inp.level_checked,
-        "CGPA": inp.cgpa is None,
-        "goal": not has_goal,
+        "level check result": year != 1 and not inp.level_checked,
+        "CGPA": expects_cgpa and inp.cgpa is None,
     }
     return [name for name, is_absent in absent.items() if is_absent]
 

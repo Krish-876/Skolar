@@ -676,8 +676,8 @@ level-check content only for a student who has either.
 `placement`, `tracks` and `missing` come from `placement_facts.py`, which uses
 the same `forecast_body` as `GET /forecast/{user_id}`, so Nova and the Home
 card give the same answer. `missing` only lists the facts that are absent (open
-semester, year of study, study hours, coding language, level check result,
-CGPA, goal); the prompt leaves what to ask to Nova. If the forecast fails or
+semester, year of study, study hours, coding language, level check result
+after first year, CGPA once the student should have one); the prompt leaves what to ask to Nova. If the forecast fails or
 takes longer than 2 seconds all three are left out and the chat still answers.
 The daily plan does not get them.
 
