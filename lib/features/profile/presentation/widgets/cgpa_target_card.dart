@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart'
     show placementForecastProvider;
 import 'package:Skolar/core/widgets/app_loader.dart';
+import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/features/semesters/presentation/widgets/past_semesters_section.dart'
     show showAddResultDialog;
@@ -13,10 +15,6 @@ import '../../domain/cgpa_target.dart';
 import '../providers/cgpa_target_provider.dart';
 import 'cgpa_target_form.dart';
 
-const _kSurface = Color(0xFF1C1C1E);
-const _kPrimary = Color(0xFF8C38E5);
-const _kAccent = Color(0xFFD4A5FF);
-
 /// The Profile page's "CGPA target" card: the SGPA needed this semester.
 class CgpaTargetCard extends ConsumerWidget {
   const CgpaTargetCard({super.key});
@@ -24,46 +22,52 @@ class CgpaTargetCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(cgpaCardProvider);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: _kSurface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
+    return GlassCard(
+      borderRadius: 24,
+      enableBlur: false,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.all(AppTheme.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.flag_outlined, color: _kPrimary, size: 20),
-              SizedBox(width: 10),
-              Text(
-                'CGPA target',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
+              const Row(
+                children: [
+                  Icon(
+                    Icons.flag_outlined,
+                    color: AppTheme.accentPurple,
+                    size: 20,
+                  ),
+                  SizedBox(width: AppTheme.sm),
+                  Text(
+                    'CGPA target',
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      color: AppTheme.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              async.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Center(child: AppLoader(size: 24)),
                 ),
+                error: (_, _) => _Body(
+                  message: 'Could not load your CGPA target.',
+                  actions: [
+                    _Action('Retry', () => ref.invalidate(cgpaCardProvider)),
+                  ],
+                ),
+                data: (data) => _content(context, ref, data),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          async.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Center(child: AppLoader(size: 24)),
-            ),
-            error: (_, _) => _Body(
-              message: 'Could not load your CGPA target.',
-              actions: [
-                _Action('Retry', () => ref.invalidate(cgpaCardProvider)),
-              ],
-            ),
-            data: (data) => _content(context, ref, data),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -145,6 +149,7 @@ class CgpaTargetCard extends ConsumerWidget {
   ) async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CgpaTargetSheet(
@@ -164,6 +169,7 @@ class CgpaTargetCard extends ConsumerWidget {
     final messenger = ScaffoldMessenger.maybeOf(context);
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => CreditTargetSheet(
@@ -186,23 +192,39 @@ class CgpaTargetCard extends ConsumerWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E1E22),
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: AppTheme.white.withValues(alpha: 0.08)),
+        ),
         title: const Text(
           'Remove CGPA target?',
-          style: TextStyle(color: Colors.white),
+          style: TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.bold,
+          ),
         ),
         content: const Text(
           'Your target, current CGPA and credits completed are deleted.',
-          style: TextStyle(color: Colors.white70),
+          style: TextStyle(fontFamily: 'GoogleSans', color: AppTheme.textMuted),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.textMuted),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontFamily: 'GoogleSans'),
+            ),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Remove'),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.wishlist),
+            child: const Text(
+              'Remove',
+              style: TextStyle(fontFamily: 'GoogleSans'),
+            ),
           ),
         ],
       ),
@@ -243,7 +265,8 @@ class _Body extends StatelessWidget {
           Text(
             headline!,
             style: const TextStyle(
-              color: _kAccent,
+              fontFamily: 'GoogleSans',
+              color: AppTheme.accent,
               fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
@@ -252,7 +275,11 @@ class _Body extends StatelessWidget {
         ],
         Text(
           message,
-          style: const TextStyle(color: Colors.white70, fontSize: 13),
+          style: const TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textMuted,
+            fontSize: 13,
+          ),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -261,8 +288,11 @@ class _Body extends StatelessWidget {
             for (final a in actions)
               TextButton(
                 onPressed: a.onTap,
-                style: TextButton.styleFrom(foregroundColor: _kAccent),
-                child: Text(a.label),
+                style: TextButton.styleFrom(foregroundColor: AppTheme.accent),
+                child: Text(
+                  a.label,
+                  style: const TextStyle(fontFamily: 'GoogleSans'),
+                ),
               ),
           ],
         ),
@@ -332,6 +362,65 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
     }
   }
 
+  Future<void> _remove() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: AppTheme.white.withValues(alpha: 0.08)),
+        ),
+        title: const Text(
+          'Remove CGPA target?',
+          style: TextStyle(
+            fontFamily: 'GoogleSans',
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: const Text(
+          'Your target, current CGPA and credits completed are deleted.',
+          style: TextStyle(fontFamily: 'GoogleSans', color: AppTheme.textMuted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.textMuted),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontFamily: 'GoogleSans'),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.alertRed),
+            child: const Text(
+              'Remove',
+              style: TextStyle(fontFamily: 'GoogleSans'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _saving = true;
+      _failure = null;
+    });
+    try {
+      await widget.repository.deleteTarget();
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _failure = 'Could not remove your target.';
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -339,9 +428,12 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: Container(
-        decoration: const BoxDecoration(
-          color: _kSurface,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(
+            top: BorderSide(color: AppTheme.white.withValues(alpha: 0.08)),
+          ),
         ),
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
         child: SingleChildScrollView(
@@ -352,7 +444,8 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
               Text(
                 widget.initial == null ? 'Add CGPA target' : 'Edit CGPA target',
                 style: const TextStyle(
-                  color: Colors.white,
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textPrimary,
                   fontSize: 20,
                   fontWeight: FontWeight.bold,
                 ),
@@ -360,7 +453,11 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
               const SizedBox(height: 6),
               const Text(
                 'Leave current CGPA empty if you have no completed credits.',
-                style: TextStyle(color: Colors.white54, fontSize: 13),
+                style: TextStyle(
+                  fontFamily: 'GoogleSans',
+                  color: AppTheme.textMuted,
+                  fontSize: 13,
+                ),
               ),
               const SizedBox(height: 16),
               CgpaTargetFields(
@@ -374,15 +471,40 @@ class _CgpaTargetSheetState extends State<CgpaTargetSheet> {
               if (_failure != null) ...[
                 Text(
                   _failure!,
-                  style: const TextStyle(color: Color(0xFFCF6679)),
+                  style: const TextStyle(
+                    fontFamily: 'GoogleSans',
+                    color: AppTheme.wishlist,
+                  ),
                 ),
                 const SizedBox(height: 8),
               ],
               FilledButton(
                 onPressed: _saving ? null : _save,
-                style: FilledButton.styleFrom(backgroundColor: _kPrimary),
-                child: Text(_saving ? 'Saving…' : 'Save'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.primary,
+                ),
+                child: Text(
+                  _saving ? 'Saving…' : 'Save',
+                  style: const TextStyle(fontFamily: 'GoogleSans'),
+                ),
               ),
+              if (widget.initial != null) ...[
+                const SizedBox(height: 6),
+                TextButton(
+                  key: const Key('cgpa-sheet-remove'),
+                  onPressed: _saving ? null : _remove,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppTheme.alertRed,
+                  ),
+                  child: const Text(
+                    'Remove target',
+                    style: TextStyle(
+                      fontFamily: 'GoogleSans',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

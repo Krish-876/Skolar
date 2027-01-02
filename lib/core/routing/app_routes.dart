@@ -10,6 +10,7 @@ import 'package:Skolar/features/subjects/presentation/pages/subjects_pages.dart'
 import 'package:Skolar/model_viewer.dart';
 // import 'package:Skolar/place_holder.dart';
 import 'package:Skolar/features/dev_tools/presentation/not_found_animation_page.dart';
+import 'package:Skolar/features/dev_tools/presentation/rive_preview_page.dart';
 import 'package:Skolar/features/dev_tools/presentation/streak_animation_page.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -30,6 +31,7 @@ import 'package:Skolar/features/analytics/presentation/pages/analytics_pages.dar
 import 'package:Skolar/features/splash%20screen/splash_screen.dart';
 
 import 'package:Skolar/features/profile/presentation/pages/profile_page.dart';
+import 'package:Skolar/features/profile/presentation/pages/settings_page.dart';
 import 'package:Skolar/features/nova_chat/presentation/pages/nova_chat_page.dart';
 
 import 'dart:async';
@@ -83,6 +85,7 @@ class AppRoutes {
   static const String focusSession = '/focus-session';
   static const String examPrediction = '/exam-prediction';
   static const String profile = '/profile';
+  static const String settings = '/settings';
   static const String pyqUpload = '/pyq-upload';
   static const String colleges = '/colleges';
   static const String analytics = '/analytics';
@@ -109,6 +112,9 @@ class AppRoutes {
 
   /// Debug-only, like [animationPlayground].
   static const String notFoundAnimation = '/dev/404-animation';
+
+  /// Debug-only preview of uploaded Rive animations.
+  static const String rivePreview = '/dev/rive-preview';
 }
 
 final goRouterProvider = GoRouter(
@@ -252,6 +258,7 @@ final goRouterProvider = GoRouter(
       pageBuilder: (_, state) =>
           NoTransitionPage(key: state.pageKey, child: const RoadAheadPage()),
     ),
+    GoRoute(path: AppRoutes.settings, builder: (_, _) => const SettingsPage()),
     GoRoute(
       path: AppRoutes.supportUs,
       builder: (_, _) => const SupportUsPage(),
@@ -318,6 +325,10 @@ final goRouterProvider = GoRouter(
         path: AppRoutes.notFoundAnimation,
         builder: (_, _) => const NotFoundAnimationPage(),
       ),
+      GoRoute(
+        path: AppRoutes.rivePreview,
+        builder: (_, _) => const RivePreviewPage(),
+      ),
     ],
 
     // Unimplemented skeleton routes (preserved untouched)
@@ -345,6 +356,7 @@ class _DevMenu extends StatelessWidget {
     ('Exam Prediction', AppRoutes.examPrediction),
     ('Mock Tests', AppRoutes.mockTests),
     ('Profile', AppRoutes.profile),
+    ('Settings', AppRoutes.settings),
     ('PYQ Upload', AppRoutes.pyqUpload),
     ('Subjects', AppRoutes.subjects),
     ('Syllabus', AppRoutes.syllabus),

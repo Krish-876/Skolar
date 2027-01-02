@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
 import 'package:Skolar/core/widgets/error_view.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// A stored sign-in, so the router's redirect lets the route through.
@@ -43,6 +44,10 @@ class _SignedIn extends LocalStorage {
 
 void main() {
   testWidgets('an unknown route shows the 404 page', (tester) async {
+    // Supabase keeps its PKCE state in SharedPreferences, which tests lack:
+    // the failing read used to land after the test had ended, at random,
+    // failing it (flutter_tester exit -1).
+    SharedPreferences.setMockInitialValues({});
     await tester.runAsync(
       () => Supabase.initialize(
         url: 'http://localhost',

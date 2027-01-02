@@ -404,7 +404,7 @@ def test_every_new_query_filters_by_user():
     fake = _FakeSupabase()
     fs._activity_fields(fake, ME, TODAY)
     touched = {name for name, _ in fake.queries}
-    assert touched == {"tasks", "activity_log", "nova_config"}
+    assert touched == {"tasks", "activity_log", "nova_config", "student_holidays"}
     for name, filters in fake.queries:
         by_eq = ("eq", "user_id", ME) in filters
         by_or = any(op == "or" and f"user_id.eq.{ME}" in val for op, _c, val in filters)

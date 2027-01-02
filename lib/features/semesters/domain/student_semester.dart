@@ -271,7 +271,10 @@ class ExamAhead {
   final String examType;
   final DateTime date;
 
-  const ExamAhead(this.subject, this.examType, this.date);
+  /// The `user_subject_exams` row, for holiday mode's exam choices.
+  final String? id;
+
+  const ExamAhead(this.subject, this.examType, this.date, {this.id});
 }
 
 /// A catalog subject offered for a semester, for the checklist.

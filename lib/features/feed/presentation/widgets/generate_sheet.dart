@@ -62,7 +62,7 @@ class _GenerateSheetState extends State<GenerateSheet> {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: AppTheme.onboardingButtonBorder,
+                  color: AppTheme.white.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -83,7 +83,7 @@ class _GenerateSheetState extends State<GenerateSheet> {
               style: TextStyle(
                 fontFamily: 'GoogleSans',
                 fontSize: 12,
-                color: AppTheme.onBackground2,
+                color: AppTheme.textMuted,
               ),
             ),
             const SizedBox(height: 14),
@@ -91,10 +91,6 @@ class _GenerateSheetState extends State<GenerateSheet> {
               decoration: BoxDecoration(
                 color: AppTheme.surfaceLight,
                 borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-                border: Border.all(
-                  color: AppTheme.onboardingButtonBorder,
-                  width: 1,
-                ),
               ),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               child: Row(
@@ -112,13 +108,13 @@ class _GenerateSheetState extends State<GenerateSheet> {
                       style: const TextStyle(
                         fontFamily: 'GoogleSans',
                         fontSize: 14,
-                        color: AppTheme.onBackground,
+                        color: AppTheme.textPrimary,
                       ),
                       decoration: const InputDecoration(
                         hintText: 'DSA 2022-2025 hard…',
                         hintStyle: TextStyle(
                           fontFamily: 'GoogleSans',
-                          color: AppTheme.onBackground2,
+                          color: AppTheme.textMuted,
                           fontSize: 14,
                         ),
                         border: InputBorder.none,
@@ -179,17 +175,13 @@ class _GenerateSheetState extends State<GenerateSheet> {
                     decoration: BoxDecoration(
                       color: AppTheme.surfaceLight,
                       borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                      border: Border.all(
-                        color: AppTheme.onboardingButtonBorder,
-                        width: 0.8,
-                      ),
                     ),
                     child: Text(
                       chip,
                       style: const TextStyle(
                         fontFamily: 'GoogleSans',
                         fontSize: 11,
-                        color: AppTheme.onBackground2,
+                        color: AppTheme.textMuted,
                       ),
                     ),
                   ),

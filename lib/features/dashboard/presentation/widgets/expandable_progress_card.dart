@@ -5,15 +5,18 @@ import 'package:dotlottie_loader/dotlottie_loader.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lottie/lottie.dart' as lottie;
 import 'package:go_router/go_router.dart';
 import 'package:Skolar/core/routing/app_routes.dart';
+import 'package:Skolar/core/routing/app_shell.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import 'package:Skolar/core/widgets/glass_background.dart';
 import 'package:Skolar/features/dashboard/domain/entities/dashboard_entity.dart';
 import 'package:Skolar/features/dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:Skolar/features/focus_session/data/models/focus_task_args.dart';
+import 'package:Skolar/features/holiday/presentation/widgets/holiday_badge.dart';
 import 'package:Skolar/features/focus_session/data/models/pending_completion.dart'
     show TaskProgress;
 import 'package:Skolar/features/dashboard/presentation/widgets/donut_progress_chart.dart';
@@ -205,7 +208,31 @@ class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 320),
-  )..addListener(() => widget.expansionProgress.value = _controller.value);
+  )..addListener(_onExpansionChanged);
+
+  late final StateController<bool> _overlayDockController;
+  bool _dockHidden = false;
+
+  void _onExpansionChanged() {
+    widget.expansionProgress.value = _controller.value;
+    _syncDockVisibility();
+  }
+
+  void _syncDockVisibility() {
+    final shouldHide = _controller.value > 0.0;
+    if (shouldHide == _dockHidden) return;
+    _dockHidden = shouldHide;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _overlayDockController.mounted) {
+          _overlayDockController.state = _dockHidden;
+        }
+      });
+    } else if (_overlayDockController.mounted) {
+      _overlayDockController.state = shouldHide;
+    }
+  }
 
   // The closed card's rect. A ValueNotifier so that measuring it moves the
   // overlay without rebuilding the card's content.
@@ -261,6 +288,7 @@ class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
   @override
   void initState() {
     super.initState();
+    _overlayDockController = ref.read(overlayHidesDockProvider.notifier);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _measure();
       _measureRingAnchors();
@@ -322,11 +350,24 @@ class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
 
   @override
   void dispose() {
+    if (_dockHidden) {
+      _dockHidden = false;
+      final controller = _overlayDockController;
+      Future.microtask(() {
+        if (controller.mounted) controller.state = false;
+      });
+    }
     _expandedScrollController.dispose();
     _collapsedRectNotifier.dispose();
     _ringAnchorsNotifier.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  void _editWithNova() {
+    _controller.stop();
+    _controller.value = 0.0;
+    context.go(AppRoutes.novaChat);
   }
 
   /// Call when a drag starts on the closed card.
@@ -487,6 +528,7 @@ class ExpandableProgressCardState extends ConsumerState<ExpandableProgressCard>
           onPullToCollapseUpdate: dragUpdate,
           onPullToCollapseEnd: _onDragEnd,
           onCollapseTap: _collapse,
+          onEditWithNova: _editWithNova,
           surfaceKey: _surfaceKey,
           collapsedRingAnchorKey: _collapsedRingAnchorKey,
           expandedRingAnchorKey: _expandedRingAnchorKey,
@@ -591,6 +633,7 @@ class _CardSurface extends ConsumerWidget {
   final GestureDragUpdateCallback onPullToCollapseUpdate;
   final GestureDragEndCallback onPullToCollapseEnd;
   final VoidCallback onCollapseTap;
+  final VoidCallback onEditWithNova;
   final GlobalKey surfaceKey;
   final GlobalKey collapsedRingAnchorKey;
   final GlobalKey expandedRingAnchorKey;
@@ -610,6 +653,7 @@ class _CardSurface extends ConsumerWidget {
     required this.onPullToCollapseUpdate,
     required this.onPullToCollapseEnd,
     required this.onCollapseTap,
+    required this.onEditWithNova,
     required this.surfaceKey,
     required this.collapsedRingAnchorKey,
     required this.expandedRingAnchorKey,
@@ -725,6 +769,7 @@ class _CardSurface extends ConsumerWidget {
                 onPullToCollapseUpdate: onPullToCollapseUpdate,
                 onPullToCollapseEnd: onPullToCollapseEnd,
                 onCollapseTap: onCollapseTap,
+                onEditWithNova: onEditWithNova,
               ),
             ),
             // The one true ring — floats above both variants and moves
@@ -972,6 +1017,7 @@ class _ExpandedContent extends StatefulWidget {
   // the system back gesture already cover it, but neither is discoverable
   // without trying it first; a visible arrow in the corner is.
   final VoidCallback onCollapseTap;
+  final VoidCallback onEditWithNova;
 
   const _ExpandedContent({
     required this.stats,
@@ -984,6 +1030,7 @@ class _ExpandedContent extends StatefulWidget {
     required this.onPullToCollapseUpdate,
     required this.onPullToCollapseEnd,
     required this.onCollapseTap,
+    required this.onEditWithNova,
   });
 
   @override
@@ -1250,16 +1297,28 @@ class _ExpandedContentState extends State<_ExpandedContent> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                "Today's Tasks",
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(
-                                      fontFamily: 'GoogleSans',
-                                      color: AppTheme.textPrimary,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      "Today's Tasks",
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontFamily: 'GoogleSans',
+                                            color: AppTheme.textPrimary,
+                                          ),
                                     ),
+                                  ),
+                                  // Own tasks stay listed below as usual.
+                                  const HolidayBadge(),
+                                ],
                               ),
                               const SizedBox(height: 12),
-                              const _TodaysTasks(),
+                              _TodaysTasks(
+                                onEditWithNova: widget.onEditWithNova,
+                              ),
                             ],
                           ),
                         ),
@@ -1308,7 +1367,9 @@ class _ExpandedContentState extends State<_ExpandedContent> {
 /// that animation's entire purpose is to read as "no tasks are there", not
 /// as a loading or error state.
 class _TodaysTasks extends ConsumerWidget {
-  const _TodaysTasks();
+  final VoidCallback onEditWithNova;
+
+  const _TodaysTasks({required this.onEditWithNova});
 
   /// Tapping a task starts its timer right away: the timer screen opens,
   /// loads the task's saved blocks and starts the next block on a local
@@ -1382,7 +1443,7 @@ class _TodaysTasks extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final t in unanswered) ProblemAnswerTile(task: t),
-            list,
+            if (remaining.isNotEmpty) list,
           ],
         );
       },
@@ -1427,7 +1488,7 @@ class _TodaysTasks extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: () => context.push(AppRoutes.novaChat),
+              onPressed: onEditWithNova,
               icon: const Icon(
                 Icons.auto_awesome_rounded,
                 size: 16,

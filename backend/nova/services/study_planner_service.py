@@ -352,17 +352,30 @@ class RawPlanData:
     level_check_catalog: Catalog | None = None
 
 
-_PROFILE_SELECT = (
+# The holiday tables come from the 20270104090000 migration. Where it is not applied yet the profile
+# is read again without them, and planning goes on as with no holiday (see _read_profile).
+_HOLIDAY_EMBED = (
+    "student_holidays(user_id, started_on, ended_on, keep_prep, prep_minutes_per_week, "
+    "student_holiday_exams(exam_id, keep_prep)), "
+)
+_PROFILE_SELECT_BASE = (
     "id, campus_id, "
     "student_tracks(user_id, track, started_on, paused_at), "
     "user_subjects(id, user_id, semester, subject_id, custom_subject_id, "
     "subjects(name, short_name), custom_subjects(name, course_code), "
-    "user_subject_exams(exam_type, exam_date)), "
+    "user_subject_exams(id, exam_type, exam_date)), "
     # Named by its foreign key: other tables (student_gates, staleness_tracker, nova_why_log, ...)
     # link to both users and career_units.
     "career_units!career_units_user_id_fkey(id, user_id, name, weekly_minutes, confirmed_at, paused_at, created_at), "
     "student_semesters(user_id, label, starts_on, ends_on, closed_at), "
-    + PROFILE_EMBED
+)
+_PROFILE_SELECT = _PROFILE_SELECT_BASE + _HOLIDAY_EMBED + PROFILE_EMBED
+_PROFILE_SELECT_NO_HOLIDAYS = _PROFILE_SELECT_BASE + PROFILE_EMBED
+# PostgREST's answer when an embedded table does not exist (PGRST200, "Could not find a
+# relationship between 'a' and 'b' in the schema cache"): the only error read as "no migration".
+_MISSING_HOLIDAY_RELATIONS = (
+    "between 'users' and 'student_holidays' ",
+    "between 'student_holidays' and 'student_holiday_exams' ",
 )
 _TOPIC_SELECT = (
     "id, scope, campus_id, user_id, subject_id, custom_subject_id, track, name, est_minutes, "
@@ -427,16 +440,40 @@ def _topic_filter(user_id: str, campus_id: str | None, subject_ids: list[str], c
     return ",".join(clauses)
 
 
+def _holiday_tables_missing(error: Exception) -> bool:
+    """Whether ``error`` is PostgREST saying the holiday tables are not there (migration not applied)."""
+    message = getattr(error, "message", None) or ""
+    return getattr(error, "code", None) == "PGRST200" and any(m in message for m in _MISSING_HOLIDAY_RELATIONS)
+
+
+def _read_profile(supabase: Any, uid: str) -> list[dict[str, Any]]:
+    """The profile row, with the student's holidays. Without the holiday tables it is read again
+    without them and has no ``student_holidays``: the same as a student with no holiday. Any other
+    error is raised."""
+    from postgrest.exceptions import APIError
+
+    def read(select: str) -> list[dict[str, Any]]:
+        return cast(
+            list[dict[str, Any]],
+            supabase.table("users").select(select).eq("id", uid).limit(1).execute().data or [],
+        )
+
+    try:
+        return read(_PROFILE_SELECT)
+    except APIError as e:
+        if not _holiday_tables_missing(e):
+            raise
+        logger.warning("student_holidays is not in the database yet; planning without holidays.")
+        return read(_PROFILE_SELECT_NO_HOLIDAYS)
+
+
 def load_plan_data(supabase: Any, user_id: str, today: date) -> RawPlanData:
     """All reads for one plan. See the module docstring for the query count."""
     uid = _uuid(user_id)
     if uid is None:
         raise PlanRequestError("user_id must be a uuid.")
 
-    profile_rows = cast(
-        list[dict[str, Any]],
-        supabase.table("users").select(_PROFILE_SELECT).eq("id", uid).limit(1).execute().data or [],
-    )
+    profile_rows = _read_profile(supabase, uid)
     profile = profile_rows[0] if profile_rows else None
 
     config = cast(
@@ -600,6 +637,10 @@ class TopicChoice:
     knowledge_gaps: list[dict[str, Any]] = field(default_factory=list)  # see apply_knowledge
     held_topics: set[str] = field(default_factory=set)  # interview topics left out (see build_week_plan)
     level_check: dict[str, Any] | None = None  # see level_check_state; None = not used
+    # Holiday mode (see choose_topics); all empty without a holiday.
+    holiday_exam_topics: dict[str, dict[str, Any]] = field(default_factory=dict)  # topic id -> its kept exam
+    holiday_left_out: list[dict[str, Any]] = field(default_factory=list)  # dated topics not planned
+    holiday_undecided: list[dict[str, Any]] = field(default_factory=list)  # exams with no choice saved
 
 
 def _subject_name(us: Mapping[str, Any], short: bool) -> str:
@@ -720,8 +761,13 @@ def level_check_state(raw: RawPlanData, user_id: str) -> LevelCheckState | None:
     return state if state.active else None
 
 
-def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
-    """Topics to plan, with deadlines and progress. Pure."""
+def choose_topics(raw: RawPlanData, user_id: str, today: date, holiday: Holiday | None = None) -> TopicChoice:
+    """Topics to plan, with deadlines and progress. Pure.
+
+    With a ``holiday`` only these are kept: track (placement) topics when the student keeps
+    prepping, and topics of an exam still ahead whose prep the student kept (or never decided on).
+    Every other topic is left out; those with a hard date are reported in ``holiday_left_out``.
+    Without a holiday the result is exactly what it was before holiday mode."""
     uid = _uuid(user_id) or user_id
     profile = raw.profile or {}
     if _uuid(profile.get("id")) not in (None, uid):
@@ -742,6 +788,7 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
     )
     by_subject: dict[tuple[str, str], Mapping[str, Any]] = {}  # the newest row of each subject
     exam_days: dict[tuple[str, str], dict[str, list[date]]] = {}  # every enrolled row's dates
+    exam_ids: dict[tuple[tuple[str, str], str, date], list[str | None]] = {}  # (subject, type, date) -> exam ids
     for e_us in enrolled:  # current semester first, so its row wins for a subject listed twice (a retake)
         keys = []
         if _uuid(e_us.get("subject_id")):
@@ -755,6 +802,7 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
                 kind, day = ex.get("exam_type"), _date(ex.get("exam_date"))
                 if kind in EXAM_LABELS and day is not None:
                     days_of.setdefault(kind, []).append(day)
+                    exam_ids.setdefault((key, kind, day), []).append(_uuid(ex.get("id")))
 
     def exams_of(key: tuple[str, str] | None) -> dict[str, date]:
         """Per exam type: the earliest date from today on, else the latest (passed) one."""
@@ -778,6 +826,9 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
     exam_topics: set[tuple[tuple[str, str], str]] = set()  # (subject key, exam_type) with any readable topic
     picked: list[tuple[Mapping[str, Any], Mapping[str, Any] | None, Deadline | None, str, Mapping[str, Any]]] = []
     warnings: list[dict[str, Any]] = []
+    holiday_exam_topics: dict[str, dict[str, Any]] = {}
+    holiday_left_out: list[dict[str, Any]] = []
+    holiday_undecided: dict[tuple[str, str, str], dict[str, Any]] = {}
     bad_weeks: list[str] = []  # topics whose target_week is not a real date
     seen_ids: set[str] = set()
     for row in raw.topics:
@@ -837,6 +888,26 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
                     bad_weeks.append(tid)
                 else:
                     deadline = Deadline(end, "week", track, week=week)
+
+        if holiday is not None:
+            keep = False
+            if track is not None:
+                keep = holiday.keep_prep  # placement prep
+            elif us is not None and subject_key is not None and exam_type and exam_date is not None and exam_date >= today:
+                decided = holiday_exam_choice(exam_ids.get((subject_key, exam_type, exam_date), []), holiday)
+                exam = {"user_subject_id": _uuid(us.get("id")), "subject": _subject_name(us, short=False),
+                        "exam_type": exam_type, "exam_date": exam_date.isoformat()}
+                if decided is None:
+                    holiday_undecided[(str(exam["user_subject_id"]), exam_type, exam["exam_date"])] = exam
+                if decided is not False:
+                    keep = True
+                    holiday_exam_topics[tid] = exam
+            if not keep:
+                if deadline is not None and deadline.hard and deadline.day >= today:
+                    holiday_left_out.append({"id": tid, "name": str(row.get("name") or "").strip() or "Study topic",
+                                             "deadline": deadline.day.isoformat(), "kind": deadline.kind,
+                                             "label": deadline.label})
+                continue
 
         # A track is shown by its name ("Operating Systems"), never its id; an unknown id is kept.
         group = _subject_name(us, short=False) if us is not None else (track_name(track) or track or "")
@@ -963,7 +1034,15 @@ def choose_topics(raw: RawPlanData, user_id: str, today: date) -> TopicChoice:
                     }
                 )
     exams_without.sort(key=lambda e: (e["exam_date"], e["subject"], e["exam_type"]))
-    return TopicChoice(topics, exams_without, warnings, behind_weeks, knowledge.gaps, set(knowledge.held), level_report)
+    planned_ids = {t.id for t in topics}
+    holiday_left_out.sort(key=lambda t: (t["deadline"], t["name"], t["id"]))
+    return TopicChoice(
+        topics, exams_without, warnings, behind_weeks, knowledge.gaps, set(knowledge.held), level_report,
+        holiday_exam_topics={k: v for k, v in holiday_exam_topics.items() if k in planned_ids},
+        holiday_left_out=holiday_left_out,
+        holiday_undecided=sorted(holiday_undecided.values(),
+                                 key=lambda e: (e["exam_date"], e["subject"], e["exam_type"])),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1908,6 +1987,106 @@ def goal_reason(goal: Goal) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Holiday mode
+# --------------------------------------------------------------------------- #
+
+HOLIDAY_MIN_PREP, HOLIDAY_MAX_PREP = 30, 4200  # student_holidays_prep_check
+_STATUS_RANK = {"on_track": 0, "at_risk": 1, "infeasible": 2}
+
+
+@dataclass(frozen=True)
+class Holiday:
+    """The student's open ``student_holidays`` row (see the 20270104090000 migration)."""
+
+    started_on: date
+    keep_prep: bool
+    prep_minutes_per_week: int | None
+    exam_choices: Mapping[str, bool]  # exam id -> "Still prepare for this exam"
+
+    def as_response(self) -> dict[str, Any]:
+        return {"started_on": self.started_on.isoformat(), "keep_prep": self.keep_prep,
+                "prep_minutes_per_week": self.prep_minutes_per_week}
+
+
+def active_holiday(profile: Mapping[str, Any] | None, user_id: str, today: date) -> Holiday | None:
+    """The holiday on today, from the profile read: this student's row with no ``ended_on`` that
+    started today or earlier. A row that breaks the table's checks is ignored, so the plan is the
+    normal one. None without a holiday."""
+    if not profile or _uuid(profile.get("id")) not in (None, user_id):
+        return None
+    found: list[Holiday] = []
+    for row in profile.get("student_holidays") or []:
+        if not isinstance(row, Mapping) or _uuid(row.get("user_id")) != user_id or row.get("ended_on") is not None:
+            continue
+        started, keep = _date(row.get("started_on")), row.get("keep_prep")
+        minutes = _int(row.get("prep_minutes_per_week"))
+        if started is None or started > today or not isinstance(keep, bool):
+            continue
+        if keep and (minutes is None or not HOLIDAY_MIN_PREP <= minutes <= HOLIDAY_MAX_PREP):
+            continue
+        choices: dict[str, bool] = {}
+        for e in row.get("student_holiday_exams") or []:
+            eid = _uuid(e.get("exam_id")) if isinstance(e, Mapping) else None
+            if eid and isinstance(e.get("keep_prep"), bool):
+                choices[eid] = e["keep_prep"]
+        found.append(Holiday(started, keep, minutes if keep else None, choices))
+    if not found:
+        return None
+    return max(found, key=lambda h: h.started_on)  # the table allows one; the newest if not
+
+
+def holiday_exam_choice(exam_ids: Iterable[str | None], holiday: Holiday) -> bool | None:
+    """Whether a kept exam's prep stays planned: True when any of its rows was ticked, False when
+    one was unticked and none ticked, None when no choice was saved (added after the holiday
+    started; planned, as ticked is the default, and reported)."""
+    saved = [holiday.exam_choices[e] for e in exam_ids if e and e in holiday.exam_choices]
+    if any(saved):
+        return True
+    return False if saved else None
+
+
+def holiday_capacity(weekly_minutes: int, stated: Mapping[int, int]) -> dict[int, int]:
+    """The holiday prep minutes a week spread over the student's usual study days, in proportion
+    to their usual minutes, in 15-minute steps (largest remainder first, ties to the earlier
+    weekday), at most MAX_DAY_MINUTES a day. A day whose share is above that cap gets the cap,
+    and the rest is shared the same way over the other study days. Days without usual study get
+    none. What fits on no day is left out: the total is then below the minutes asked for (see
+    plan_holiday's ``holiday_prep_over_day_cap``)."""
+    days = [d for d in range(7) if stated.get(d, 0) > 0]
+    out = {d: 0 for d in range(7)}
+    total = sum(stated.get(d, 0) for d in days)
+    if not days or total <= 0 or weekly_minutes <= 0:
+        return out
+    units = _round_down_step(weekly_minutes) // MINUTE_STEP
+    cap = MAX_DAY_MINUTES // MINUTE_STEP
+    got: dict[int, int] = {}
+    free = list(days)  # days not yet at the cap
+    share: dict[int, float] = {}
+    while free:
+        free_total = sum(stated[d] for d in free)
+        left_units = units - sum(got.values())
+        share = {d: left_units * stated[d] / free_total for d in free}
+        over = [d for d in free if share[d] >= cap]
+        if not over:
+            break
+        for d in over:
+            got[d] = cap
+        free = [d for d in free if d not in over]
+    for d in free:
+        got[d] = math.floor(share[d])
+    left = units - sum(got.values())
+    # Each free day's share is below the cap, so one more step still fits.
+    for d in sorted(free, key=lambda d: (-(share[d] - math.floor(share[d])), d)):
+        if left <= 0:
+            break
+        got[d] += 1
+        left -= 1
+    for d in days:
+        out[d] = got[d] * MINUTE_STEP
+    return out
+
+
+# --------------------------------------------------------------------------- #
 # Building the week
 # --------------------------------------------------------------------------- #
 
@@ -1936,6 +2115,9 @@ class WeekPlan:
     # What the level check and coding language changed (see level_check_state); None = not used,
     # and then the key is left out of the response.
     level_check: dict[str, Any] | None = None
+    # What holiday mode changed (see plan_holiday); None without a holiday, and then the key is left
+    # out of the response.
+    holiday: dict[str, Any] | None = None
 
     def as_response(self) -> dict[str, Any]:
         body = {
@@ -1954,6 +2136,8 @@ class WeekPlan:
         }
         if self.level_check is not None:
             body["level_check"] = self.level_check
+        if self.holiday is not None:
+            body["holiday"] = self.holiday
         return body
 
 
@@ -1997,6 +2181,92 @@ def _logged_by_task(activity: Sequence[Mapping[str, Any]], uid: str) -> dict[str
     return out
 
 
+@dataclass
+class HolidayRun:
+    planned: list[PlannedTask]
+    status: str
+    minutes_short: int
+    warnings: list[dict[str, Any]]
+
+
+def _as_fixed_pieces(tasks: Iterable[ExistingTask]) -> list[PlannedTask]:
+    return [PlannedTask(t.planned_for, t.topic_id, None, t.minutes, True, t.student_created, t.id, {"kind": "fixed"})
+            for t in tasks]
+
+
+def plan_holiday(choice: TopicChoice, setup: PlanSetup, holiday: Holiday, placement_focused_today: int) -> HolidayRun:
+    """The week during a holiday: two planner runs whose minutes never mix. Pure.
+
+    * Kept exams: their topics on the student's usual hours (``setup.stated``), with the student's
+      own tasks and every fixed task that is not placement prep, only as much as each topic still
+      needs. A piece on or after its exam's date is not planned; an exam whose prep misses its date
+      is reported (``holiday_exam_prep_short``), never dropped.
+    * Placement prep (only when the student keeps prepping): track topics on
+      :func:`holiday_capacity` of the chosen minutes a week, with today's pending prep tasks fixed.
+
+    The status is the worse of the two runs (on_track with nothing to plan)."""
+    exam_of = choice.holiday_exam_topics
+    exam_topics = [t for t in choice.topics if t.id in exam_of]
+    prep_topics = [t for t in choice.topics if t.id not in exam_of]
+    prep_ids = {t.id for t in prep_topics}
+    prep_fixed = tuple(f for f in setup.fixed if not f.student_created and f.topic_id in prep_ids)
+    prep_fixed_ids = {f.id for f in prep_fixed}
+    other_fixed = tuple(f for f in setup.fixed if f.id not in prep_fixed_ids)
+
+    planned: list[PlannedTask] = []
+    statuses: list[str] = []
+    short = 0
+    warnings: list[dict[str, Any]] = []
+
+    if exam_topics:
+        exam_setup = replace(setup, fixed=other_fixed,
+                             focused_today=max(0, setup.focused_today - placement_focused_today))
+        ev = evaluate(exam_topics, exam_setup)
+        statuses.append(ev.status)
+        short += ev.plan.minutes_short
+        late: dict[tuple[str, str, str], int] = {}
+        for piece in ev.plan.tasks:
+            exam = exam_of.get(piece.topic_id or "") if not piece.fixed else None
+            if exam is not None and piece.day.isoformat() >= exam["exam_date"]:
+                key = (str(exam["user_subject_id"]), exam["exam_type"], exam["exam_date"])
+                late[key] = late.get(key, 0) + piece.minutes
+                continue
+            planned.append(piece)
+        missed: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for tid in ev.hard_missed:
+            exam = exam_of.get(tid)
+            if exam is not None:
+                missed[(str(exam["user_subject_id"]), exam["exam_type"], exam["exam_date"])] = exam
+        for t in exam_topics:  # exams with pieces past their date, even if the projection met it
+            exam = exam_of[t.id]
+            key = (str(exam["user_subject_id"]), exam["exam_type"], exam["exam_date"])
+            if key in late:
+                missed[key] = exam
+        for key, exam in sorted(missed.items(), key=lambda kv: (kv[1]["exam_date"], kv[1]["subject"], kv[1]["exam_type"])):
+            warnings.append({"code": "holiday_exam_prep_short", **exam, "minutes_not_planned": late.get(key, 0)})
+        warnings.extend(w for w in ev.plan.warnings if w.get("code") != "above_usual_pace")
+    else:
+        planned.extend(_as_fixed_pieces(other_fixed))
+
+    if prep_topics and holiday.keep_prep and holiday.prep_minutes_per_week:
+        capacity = holiday_capacity(holiday.prep_minutes_per_week, setup.stated)
+        asked, placed = _round_down_step(holiday.prep_minutes_per_week), sum(capacity.values())
+        if placed < asked:  # more than MAX_DAY_MINUTES on every usual study day
+            warnings.append({"code": "holiday_prep_over_day_cap", "minutes_per_week": asked,
+                             "minutes_placed": placed, "minutes_not_planned": asked - placed})
+        prep_setup = PlanSetup(setup.today, capacity, prep_fixed, placement_focused_today, setup.minutes_left)
+        ev_prep = evaluate(prep_topics, prep_setup)
+        statuses.append(ev_prep.status)
+        short += ev_prep.plan.minutes_short
+        planned.extend(ev_prep.plan.tasks)
+        warnings.extend(w for w in ev_prep.plan.warnings if w.get("code") != "above_usual_pace")
+    else:
+        planned.extend(_as_fixed_pieces(prep_fixed))
+
+    status = max(statuses, key=lambda st: _STATUS_RANK.get(st, 0)) if statuses else "on_track"
+    return HolidayRun(planned, status, short, warnings)
+
+
 def build_week_plan(
     raw: RawPlanData,
     user_id: str,
@@ -2025,7 +2295,8 @@ def build_week_plan(
     focused_today_min = focused_today // 60
     logged = _logged_by_task(raw.activity, uid)
 
-    choice = choose_topics(raw, uid, today)
+    holiday = active_holiday(raw.profile, uid, today)
+    choice = choose_topics(raw, uid, today, holiday)
     by_id = {t.id: t for t in choice.topics}
     stated = _capacity(raw.config, uid)
     floor = _focus_floor(raw.config, uid)
@@ -2079,6 +2350,11 @@ def build_week_plan(
 
     # --- weekly goal minimums: reserved before topics, as fixed blocks the planner works around ---
     goals = student_goals(raw.profile, uid)
+    paused_goals: list[Goal] = []
+    if holiday is not None:
+        # No goal is marked as placement prep, so every weekly goal waits until the holiday ends.
+        # Nothing is written: the goals come back exactly as they were.
+        paused_goals, goals = goals, []
     reservation = GoalReservation()
     goal_blocks: dict[str, GoalBlock] = {}  # task id -> block
     used: set[str] = set()  # task ids already given out in this plan
@@ -2140,13 +2416,30 @@ def build_week_plan(
     )
 
     ev: Evaluation | None = None
+    holiday_run: HolidayRun | None = None
     if not choice.topics:
         plan = None
-        status = "needs_topics"
+        status = "needs_topics" if holiday is None else "on_track"
         planned: list[PlannedTask] = []
         for task in fixed:  # still show the student's own tasks
             planned.append(PlannedTask(task.planned_for, task.topic_id, None, task.minutes, True,
                                        task.student_created, task.id, {"kind": "fixed"}))
+    elif holiday is not None:
+        placement_ids = {t.id for t in choice.topics if t.id not in choice.holiday_exam_topics}
+        placement_focused = 0
+        for a in raw.activity:
+            task_row = a.get("tasks") if isinstance(a.get("tasks"), Mapping) else None
+            if (_uuid(a.get("user_id")) == uid and _date(a.get("completed_on")) == today and task_row
+                    and _uuid(task_row.get("study_topic_id")) in placement_ids):
+                placement_focused += min(86400, max(0, _int(a.get("duration_seconds")) or 0))
+        try:
+            holiday_run = plan_holiday(choice, setup, holiday, placement_focused // 60)
+        except PlannerValidationError:
+            logger.exception("Planner rejected cleaned input")
+            raise
+        plan = None
+        status = holiday_run.status
+        planned = list(holiday_run.planned)
     else:
         try:
             ev = evaluate(choice.topics, setup)
@@ -2374,6 +2667,20 @@ def build_week_plan(
         if reservation.short.get(goal.id):
             warnings.append({"code": "goal_minimum_short", "goal_id": goal.id, "goal": goal.title,
                              "minutes_short": reservation.short[goal.id]})
+    holiday_report: dict[str, Any] | None = None
+    if holiday is not None:
+        if holiday_run is not None:
+            warnings.extend(holiday_run.warnings)
+        if choice.holiday_left_out:
+            warnings.append({"code": "holiday_deadlines_affected", "topics": choice.holiday_left_out})
+        if choice.holiday_undecided:
+            warnings.append({"code": "holiday_exam_undecided", "exams": choice.holiday_undecided})
+        kept = {(str(e["user_subject_id"]), e["exam_type"], e["exam_date"]): e for e in choice.holiday_exam_topics.values()}
+        holiday_report = {
+            **holiday.as_response(),
+            "paused_goals": [{"id": g.id, "title": g.title} for g in paused_goals],
+            "exams_kept": sorted(kept.values(), key=lambda e: (e["exam_date"], e["subject"], e["exam_type"])),
+        }
     if len(payload) > MAX_PLAN_TASKS:
         warnings.append({"code": "too_many_tasks", "tasks": len(payload), "limit": MAX_PLAN_TASKS})
         should_save = False
@@ -2389,7 +2696,7 @@ def build_week_plan(
         exams_without_topics=choice.exams_without_topics,
         options=options,
         warnings=warnings,
-        minutes_short=plan.minutes_short if plan is not None else 0,
+        minutes_short=plan.minutes_short if plan is not None else (holiday_run.minutes_short if holiday_run else 0),
         stats={"topics": len(choice.topics), "generated": len(generated)},
         behind_weeks=dict(choice.behind_weeks),
         knowledge_gaps=knowledge_gaps,
@@ -2397,6 +2704,7 @@ def build_week_plan(
         # Computed on copies after everything above, so it never changes the plan, ids or payload.
         start_by=start_by_response(start_by(choice.topics, setup)) if ev is not None and status == "on_track" else None,
         level_check=choice.level_check,
+        holiday=holiday_report,
     )
 
 

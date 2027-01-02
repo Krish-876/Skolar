@@ -36,7 +36,7 @@ class FeedSortSheet extends ConsumerWidget {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: AppTheme.onboardingButtonBorder,
+                  color: AppTheme.white.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -104,24 +104,22 @@ class _SortOptionTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
           decoration: BoxDecoration(
             color: selected
-                ? AppTheme.accentPurple.withValues(alpha: 0.12)
-                : Colors.white.withValues(alpha: 0.02),
+                ? AppTheme.accent.withValues(alpha: 0.14)
+                : AppTheme.surfaceLight,
             borderRadius: BorderRadius.circular(AppTheme.radiusLg),
-            border: Border.all(
-              color: selected
-                  ? AppTheme.accentPurple
-                  : AppTheme.onboardingButtonBorder,
-              width: selected ? 1.2 : 0.8,
-            ),
+            border: selected
+                ? Border.all(
+                    color: AppTheme.accent.withValues(alpha: 0.45),
+                    width: 1,
+                  )
+                : null,
           ),
           child: Row(
             children: [
               Icon(
                 _icon,
                 size: 18,
-                color: selected
-                    ? AppTheme.accentPurple
-                    : AppTheme.onBackground2,
+                color: selected ? AppTheme.accent : AppTheme.textMuted,
               ),
               const SizedBox(width: 12),
               Text(
@@ -130,9 +128,7 @@ class _SortOptionTile extends StatelessWidget {
                   fontFamily: 'GoogleSans',
                   fontSize: 14,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected
-                      ? AppTheme.onBackground
-                      : AppTheme.onBackground2,
+                  color: selected ? AppTheme.textPrimary : AppTheme.textMuted,
                 ),
               ),
               const Spacer(),
@@ -140,7 +136,7 @@ class _SortOptionTile extends StatelessWidget {
                 const Icon(
                   Icons.check_circle_rounded,
                   size: 18,
-                  color: AppTheme.accentPurple,
+                  color: AppTheme.accent,
                 ),
             ],
           ),

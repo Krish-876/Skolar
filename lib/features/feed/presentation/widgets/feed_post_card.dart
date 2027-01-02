@@ -100,35 +100,36 @@ class _FeedPostCardState extends ConsumerState<FeedPostCard>
         );
     final upvoteCount = currentPost.upvotes;
 
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-      decoration: BoxDecoration(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Material(
         color: AppTheme.surface,
         borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-        border: Border.all(color: AppTheme.onboardingButtonBorder, width: 1),
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _CardTop(post: widget.post),
-          const SizedBox(height: 12),
-          _CardTitle(title: widget.post.title),
-          const SizedBox(height: 12),
-          _TagRow(tags: widget.post.tags, subject: widget.post.subject),
-          const SizedBox(height: 14),
-          _CardFooter(
-            post: widget.post,
-            upvoted: upvoted,
-            downvoted: downvoted,
-            upvoteCount: upvoteCount,
-            upvoteScale: _upvoteScale,
-            downvoteScale: _downvoteScale,
-            onUpvote: _handleUpvote,
-            onDownvote: _handleDownvote,
-            onAttempt: _handleAttempt,
+        child: Padding(
+          padding: const EdgeInsets.all(AppTheme.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _CardTop(post: widget.post),
+              const SizedBox(height: 12),
+              _CardTitle(title: widget.post.title),
+              const SizedBox(height: 12),
+              _TagRow(tags: widget.post.tags, subject: widget.post.subject),
+              const SizedBox(height: 14),
+              _CardFooter(
+                post: widget.post,
+                upvoted: upvoted,
+                downvoted: downvoted,
+                upvoteCount: upvoteCount,
+                upvoteScale: _upvoteScale,
+                downvoteScale: _downvoteScale,
+                onUpvote: _handleUpvote,
+                onDownvote: _handleDownvote,
+                onAttempt: _handleAttempt,
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -165,7 +166,7 @@ class _CardTop extends StatelessWidget {
                 style: const TextStyle(
                   fontFamily: 'GoogleSans',
                   fontSize: 11,
-                  color: AppTheme.onBackground2,
+                  color: AppTheme.textMuted,
                 ),
               ),
             ],
@@ -184,14 +185,14 @@ class _Avatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 32,
-      height: 32,
+      width: 34,
+      height: 34,
       decoration: BoxDecoration(
-        color: AppTheme.accentPurple.withValues(alpha: 0.15),
+        color: AppTheme.surfaceLight,
         shape: BoxShape.circle,
         border: Border.all(
-          color: AppTheme.accentPurple.withValues(alpha: 0.4),
-          width: 1,
+          color: AppTheme.accentPurple.withValues(alpha: 0.35),
+          width: 1.5,
         ),
       ),
       alignment: Alignment.center,
@@ -233,7 +234,6 @@ class _DifficultyIndicator extends StatelessWidget {
       decoration: BoxDecoration(
         color: dotColor.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: dotColor.withValues(alpha: 0.35), width: 1),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -294,15 +294,9 @@ class _TagRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
           decoration: BoxDecoration(
             color: isSubject
-                ? AppTheme.accentPurple.withValues(alpha: 0.15)
+                ? AppTheme.accent.withValues(alpha: 0.14)
                 : AppTheme.surfaceLight,
             borderRadius: BorderRadius.circular(AppTheme.radiusMd),
-            border: Border.all(
-              color: isSubject
-                  ? AppTheme.accentPurple.withValues(alpha: 0.5)
-                  : AppTheme.onboardingButtonBorder,
-              width: 0.8,
-            ),
           ),
           child: Text(
             tag,
@@ -310,7 +304,7 @@ class _TagRow extends StatelessWidget {
               fontFamily: 'GoogleSans',
               fontSize: 11,
               fontWeight: isSubject ? FontWeight.w600 : FontWeight.w500,
-              color: isSubject ? AppTheme.accentPurple : AppTheme.onBackground2,
+              color: isSubject ? AppTheme.accent : AppTheme.textMuted,
             ),
           ),
         );
@@ -362,7 +356,7 @@ class _CardFooter extends StatelessWidget {
               child: Icon(
                 Icons.arrow_upward_rounded,
                 size: 20,
-                color: upvoted ? FeedColors.upvoteOn : AppTheme.onBackground2,
+                color: upvoted ? FeedColors.upvoteOn : AppTheme.textMuted,
               ),
             ),
           ),
@@ -378,7 +372,7 @@ class _CardFooter extends StatelessWidget {
                 ? FeedColors.upvoteOn
                 : downvoted
                 ? FeedColors.downvoteOn
-                : AppTheme.onBackground2,
+                : AppTheme.textMuted,
           ),
         ),
         const SizedBox(width: 4),
@@ -398,20 +392,14 @@ class _CardFooter extends StatelessWidget {
               child: Icon(
                 Icons.arrow_downward_rounded,
                 size: 20,
-                color: downvoted
-                    ? FeedColors.downvoteOn
-                    : AppTheme.onBackground2,
+                color: downvoted ? FeedColors.downvoteOn : AppTheme.textMuted,
               ),
             ),
           ),
         ),
         const SizedBox(width: 12),
         // Attempts
-        const Icon(
-          Icons.group_outlined,
-          size: 14,
-          color: AppTheme.onBackground2,
-        ),
+        const Icon(Icons.group_outlined, size: 14, color: AppTheme.textMuted),
         const SizedBox(width: 4),
         Text(
           '${post.attempts}',
@@ -419,7 +407,7 @@ class _CardFooter extends StatelessWidget {
             fontFamily: 'GoogleSans',
             fontSize: 11,
             fontWeight: FontWeight.w500,
-            color: AppTheme.onBackground2,
+            color: AppTheme.textMuted,
           ),
         ),
         const Spacer(),

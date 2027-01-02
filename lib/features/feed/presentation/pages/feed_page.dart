@@ -2,7 +2,6 @@ import 'package:Skolar/core/loading/loading_screen.dart';
 import 'package:Skolar/shared/providers/global_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
 import '../providers/feed_provider.dart';
 import '../providers/feed_sort_option.dart';
@@ -25,11 +24,13 @@ class FeedPage extends ConsumerWidget {
     }
 
     return Scaffold(
-      backgroundColor: AppTheme.background,
+      // Transparent so AppShell's shared Profile top gradient persists smoothly
+      // across both pages during a horizontal swipe.
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: RefreshIndicator(
-          color: AppTheme.accentPurple,
+          color: AppTheme.accent,
           backgroundColor: AppTheme.surface,
           onRefresh: () => ref.read(feedProvider.notifier).refresh(),
           child: CustomScrollView(
@@ -86,34 +87,44 @@ class FeedPage extends ConsumerWidget {
 // ── Top bar ───────────────────────────────────────────────────────────────────
 
 class _TopBar extends ConsumerWidget {
+  String _formatCampus(String college) {
+    final trimmed = college.trim();
+    if (trimmed.isEmpty) return 'Peer questions & PYQ practice';
+    final lc = trimmed.toLowerCase();
+    if (lc.contains('hyderabad') || lc == 'bphc') return 'Hyderabad Campus';
+    if (lc.contains('goa') || lc == 'bpgc') return 'Goa Campus';
+    if (lc.contains('pilani')) return 'Pilani Campus';
+    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final college = ref.watch(userProvider).college;
     final canPop = Navigator.canPop(context);
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 10),
       child: Row(
         children: [
           if (canPop) ...[
             GestureDetector(
               onTap: () => Navigator.maybePop(context),
               child: Container(
-                width: 40,
-                height: 40,
-                margin: const EdgeInsets.only(right: 14),
+                width: 38,
+                height: 38,
+                margin: const EdgeInsets.only(right: 12),
                 decoration: BoxDecoration(
                   color: AppTheme.surface,
                   borderRadius: BorderRadius.circular(AppTheme.radiusLg),
                   border: Border.all(
-                    color: AppTheme.onboardingButtonBorder,
+                    color: AppTheme.white.withValues(alpha: 0.08),
                     width: 1,
                   ),
                 ),
                 alignment: Alignment.center,
                 child: const Icon(
                   Icons.arrow_back_ios_new_rounded,
-                  color: AppTheme.onBackground,
+                  color: AppTheme.textPrimary,
                   size: 16,
                 ),
               ),
@@ -123,24 +134,22 @@ class _TopBar extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                const Text(
                   'Community Feed',
-                  style: GoogleFonts.googleSansFlex(
-                    fontSize: 26,
+                  style: TextStyle(
+                    fontFamily: 'GoogleSans',
+                    fontSize: 22,
                     fontWeight: FontWeight.w700,
-                    color: AppTheme.onBackground,
-                    letterSpacing: -0.5,
+                    color: AppTheme.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  college.isNotEmpty
-                      ? college
-                      : 'Peer questions & PYQ practice',
+                  _formatCampus(college),
                   style: const TextStyle(
                     fontFamily: 'GoogleSans',
                     fontSize: 12,
-                    color: AppTheme.onBackground2,
+                    color: AppTheme.textMuted,
                     fontWeight: FontWeight.w400,
                   ),
                   overflow: TextOverflow.ellipsis,
@@ -149,13 +158,13 @@ class _TopBar extends ConsumerWidget {
             ),
           ),
           Container(
-            width: 40,
-            height: 40,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
               color: AppTheme.surface,
               borderRadius: BorderRadius.circular(AppTheme.radiusLg),
               border: Border.all(
-                color: AppTheme.onboardingButtonBorder,
+                color: AppTheme.white.withValues(alpha: 0.08),
                 width: 1,
               ),
             ),
@@ -164,7 +173,7 @@ class _TopBar extends ConsumerWidget {
               icon: const Icon(
                 Icons.refresh_rounded,
                 size: 18,
-                color: AppTheme.onBackground2,
+                color: AppTheme.textMuted,
               ),
               padding: EdgeInsets.zero,
             ),
@@ -194,8 +203,8 @@ class _SortBar extends StatelessWidget {
               fontFamily: 'GoogleSans',
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
-              color: AppTheme.onBackground2.withValues(alpha: 0.7),
+              letterSpacing: 1.1,
+              color: AppTheme.white.withValues(alpha: 0.40),
             ),
           ),
           GestureDetector(
@@ -205,10 +214,6 @@ class _SortBar extends StatelessWidget {
               decoration: BoxDecoration(
                 color: AppTheme.surface,
                 borderRadius: BorderRadius.circular(AppTheme.radiusXl),
-                border: Border.all(
-                  color: AppTheme.onboardingButtonBorder,
-                  width: 1,
-                ),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -225,14 +230,14 @@ class _SortBar extends StatelessWidget {
                       fontFamily: 'GoogleSans',
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: AppTheme.onBackground,
+                      color: AppTheme.textPrimary,
                     ),
                   ),
                   const SizedBox(width: 4),
                   const Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 16,
-                    color: AppTheme.onBackground2,
+                    color: AppTheme.textMuted,
                   ),
                 ],
               ),
@@ -325,13 +330,9 @@ class _EmptyFeedState extends StatelessWidget {
             Container(
               width: 64,
               height: 64,
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: AppTheme.surface,
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: AppTheme.onboardingButtonBorder,
-                  width: 1.2,
-                ),
               ),
               child: const Icon(
                 Icons.dynamic_feed_rounded,
@@ -344,7 +345,7 @@ class _EmptyFeedState extends StatelessWidget {
               'No posts yet',
               style: TextStyle(
                 fontFamily: 'GoogleSans',
-                color: AppTheme.onBackground,
+                color: AppTheme.textPrimary,
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
               ),
@@ -355,7 +356,7 @@ class _EmptyFeedState extends StatelessWidget {
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: 'GoogleSans',
-                color: AppTheme.onBackground2,
+                color: AppTheme.textMuted,
                 fontSize: 13,
               ),
             ),
@@ -412,7 +413,7 @@ class _ErrorState extends StatelessWidget {
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontFamily: 'GoogleSans',
-                color: AppTheme.onBackground2,
+                color: AppTheme.textMuted,
                 fontSize: 13,
               ),
             ),
@@ -421,14 +422,14 @@ class _ErrorState extends StatelessWidget {
               onPressed: onRetry,
               icon: const Icon(
                 Icons.refresh_rounded,
-                color: AppTheme.accentPurple,
+                color: AppTheme.accent,
                 size: 18,
               ),
               label: const Text(
                 'Retry',
                 style: TextStyle(
                   fontFamily: 'GoogleSans',
-                  color: AppTheme.accentPurple,
+                  color: AppTheme.accent,
                   fontWeight: FontWeight.w600,
                 ),
               ),

@@ -499,7 +499,7 @@ def _parse_day(value: Any) -> date | None:
     return None
 
 
-_ActivityRows = tuple[list[dict[str, Any]], list[dict[str, Any]]]
+_ActivityRows = tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]
 
 
 def _fetch_activity_rows_safe(supabase: Client, user_id: str, today: date) -> _ActivityRows | None:
@@ -516,11 +516,12 @@ def _activity_from_rows(rows: _ActivityRows | None, today: date, week_start_day:
     so an empty history (or a failed fetch) reads as "no activity data", not as a week of zeros."""
     if rows is None:
         return {}
-    tasks_rows, activity_rows = rows
+    tasks_rows, activity_rows, holiday_rows = rows
     if not tasks_rows and not activity_rows:
         return {}
     try:
-        return build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=week_start_day)
+        return build_activity_facts(tasks_rows, activity_rows, today=today, week_start_day=week_start_day,
+                                    holiday_rows=holiday_rows)
     except Exception:
         logger.warning("Could not build activity facts for Nova.", exc_info=True)
         return {}

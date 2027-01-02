@@ -82,12 +82,12 @@ class RoadAheadPage extends ConsumerWidget {
           RoadAheadNoSemester() => _Message(
             key: const Key('road-ahead-no-semester'),
             text:
-                'Set up your current semester on Profile to see what '
+                'Set up your current semester in Settings to see what '
                 'comes next.',
             action: TextButton(
-              key: const Key('road-ahead-open-profile'),
-              onPressed: () => context.go(AppRoutes.profile),
-              child: const Text('Open Profile'),
+              key: const Key('road-ahead-open-settings'),
+              onPressed: () => context.push(AppRoutes.settings),
+              child: const Text('Open Settings'),
             ),
           ),
           final RoadAheadPlaced placed => _Placed(

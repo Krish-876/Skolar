@@ -208,6 +208,77 @@ def test_rows_from_different_week_ignored() -> None:
     assert facts["active_days_last_30"] == 1
 
 
+def _active(*days: str) -> list[dict[str, Any]]:
+    return [{"completed_on": d, "duration_seconds": 600} for d in days]
+
+
+def test_holiday_days_neither_grow_nor_break_the_streak() -> None:
+    today = date(2026, 10, 10)
+    # Active Oct 1-3, on holiday Oct 4-7 (turned off on Oct 8), active Oct 8-10.
+    ended = [{"started_on": "2026-10-04", "ended_on": "2026-10-08"}]
+    activity = _active("2026-10-01", "2026-10-02", "2026-10-03", "2026-10-08", "2026-10-09", "2026-10-10")
+    facts = build_activity_facts([], activity, today=today, week_start_day=7, holiday_rows=ended)
+    assert facts["current_streak_days"] == 6  # the four holiday days are skipped, not counted
+    assert build_activity_facts([], activity, today=today, week_start_day=7)["current_streak_days"] == 3
+
+    # Study on a holiday day does not grow it either.
+    busy_holiday = activity + _active("2026-10-05")
+    facts = build_activity_facts([], busy_holiday, today=today, week_start_day=7, holiday_rows=ended)
+    assert facts["current_streak_days"] == 6
+
+
+def test_the_day_a_holiday_is_turned_off_is_a_normal_day() -> None:
+    today = date(2026, 10, 10)
+    # Turned off today with nothing done yet today: today breaks the streak, as any normal day.
+    ended_today = [{"started_on": "2026-10-06", "ended_on": "2026-10-10"}]
+    facts = build_activity_facts([], _active("2026-10-05"), today=today, week_start_day=7, holiday_rows=ended_today)
+    assert facts["current_streak_days"] == 0
+    # Active today: today counts, the holiday days are skipped, and Oct 5 joins on.
+    facts = build_activity_facts([], _active("2026-10-05", "2026-10-10"), today=today, week_start_day=7,
+                                 holiday_rows=ended_today)
+    assert facts["current_streak_days"] == 2
+
+
+def test_an_open_holiday_keeps_the_streak_from_before() -> None:
+    today = date(2026, 10, 10)
+    on = [{"started_on": "2026-10-08", "ended_on": None}]
+    facts = build_activity_facts([], _active("2026-10-06", "2026-10-07"), today=today, week_start_day=7,
+                                 holiday_rows=on)
+    assert facts["current_streak_days"] == 2
+    # A row that cannot be read is ignored, not a holiday.
+    facts = build_activity_facts([], _active("2026-10-06", "2026-10-07"), today=today, week_start_day=7,
+                                 holiday_rows=[{"started_on": None, "ended_on": None}])
+    assert facts["current_streak_days"] == 0
+
+
+def test_fetch_activity_rows_reads_this_students_recent_holidays() -> None:
+    today = date(2026, 10, 10)
+
+    class Query(_FakeQuery):
+        def or_(self, expr: str) -> _FakeQuery:
+            # ended_on.is.null,ended_on.gt.<since>
+            since = expr.rsplit(".", 1)[1]
+            self._rows = [r for r in self._rows if r["ended_on"] is None or r["ended_on"] > since]
+            return self
+
+    fake = _FakeSupabase({"student_holidays": [
+        {"user_id": "u1", "started_on": "2026-10-04", "ended_on": "2026-10-08"},
+        {"user_id": "u1", "started_on": "2026-06-01", "ended_on": "2026-06-20"},  # long before the window
+        {"user_id": "u1", "started_on": "2026-10-09", "ended_on": None},
+        {"user_id": "u2", "started_on": "2026-10-01", "ended_on": None},
+    ]})
+    fake.table = lambda name: Query(fake._tables.get(name, []))  # type: ignore[method-assign]
+    _tasks, _activity, holidays = fetch_activity_rows(fake, "u1", today)  # type: ignore[arg-type]
+    assert [h["started_on"] for h in holidays] == ["2026-10-04", "2026-10-09"]
+
+
+def test_fetch_activity_rows_without_holidays_still_works() -> None:
+    # The holiday read failing (here: the fake has no or_) leaves the other rows as they were.
+    fake = _FakeSupabase({"activity_log": [{"user_id": "u1", "completed_on": "2026-10-09", "duration_seconds": 60}]})
+    _tasks, activity, holidays = fetch_activity_rows(fake, "u1", date(2026, 10, 10))  # type: ignore[arg-type]
+    assert len(activity) == 1 and holidays == []
+
+
 def test_fetch_activity_rows_uses_fake_supabase() -> None:
     today = date(2026, 10, 10)
     fake = _FakeSupabase(
@@ -246,7 +317,7 @@ def test_fetch_activity_rows_uses_fake_supabase() -> None:
         }
     )
 
-    tasks_rows, activity_rows = fetch_activity_rows(fake, "u1", today)  # type: ignore[arg-type]
+    tasks_rows, activity_rows, _holidays = fetch_activity_rows(fake, "u1", today)  # type: ignore[arg-type]
 
     assert len(tasks_rows) == 1
     assert tasks_rows[0]["topic"] == "DBMS"

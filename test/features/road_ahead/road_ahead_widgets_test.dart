@@ -43,8 +43,8 @@ Future<void> _pump(
         builder: (_, _) => const RoadAheadPage(),
       ),
       GoRoute(
-        path: AppRoutes.profile,
-        builder: (_, _) => const Text('profile page'),
+        path: AppRoutes.settings,
+        builder: (_, _) => const Text('settings page'),
       ),
     ],
   );
@@ -195,17 +195,17 @@ void main() {
       expect(find.text('NOW'), findsNothing);
     });
 
-    testWidgets('no open semester: set it up on Profile', (tester) async {
+    testWidgets('no open semester: set it up in Settings', (tester) async {
       await _pump(tester, noSemester: true);
       expect(
         find.text(
-          'Set up your current semester on Profile to see what comes next.',
+          'Set up your current semester in Settings to see what comes next.',
         ),
         findsOneWidget,
       );
-      await tester.tap(find.byKey(const Key('road-ahead-open-profile')));
+      await tester.tap(find.byKey(const Key('road-ahead-open-settings')));
       await tester.pumpAndSettle();
-      expect(find.text('profile page'), findsOneWidget);
+      expect(find.text('settings page'), findsOneWidget);
     });
   });
 

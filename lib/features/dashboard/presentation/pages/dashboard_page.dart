@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:Skolar/core/theme/app_theme.dart';
@@ -10,6 +11,7 @@ import 'package:Skolar/features/dashboard/presentation/widgets/expandable_progre
 import 'package:Skolar/features/dashboard/presentation/widgets/finished_topic_listener.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/problem_answer_widgets.dart';
 import 'package:Skolar/features/dashboard/presentation/widgets/weekly_analysis_card.dart';
+import 'package:Skolar/features/holiday/presentation/providers/holiday_providers.dart';
 import 'package:Skolar/features/placement/presentation/providers/placement_provider.dart';
 import 'package:Skolar/features/placement/presentation/widgets/placement_check_card.dart';
 import 'package:Skolar/features/placement_warnings/placement_warnings.dart';
@@ -36,6 +38,17 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   static const double _collapsedCardHeight = 116;
 
   @override
+  void initState() {
+    super.initState();
+    // A replan after a holiday change that did not get through is tried again.
+    if (kDebugMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(holidayReplanRetryProvider)();
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _expansionProgress.dispose();
     _scrollController.dispose();
@@ -55,6 +68,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     ref.invalidate(semesterStatusProvider);
     ref.invalidate(openSemesterExamsAheadProvider);
     ref.invalidate(placementForecastProvider);
+    ref.invalidate(currentHolidayProvider);
+    if (kDebugMode) ref.read(holidayReplanRetryProvider)();
     await Future.wait([
       ref.read(dashboardPlanProvider.notifier).refresh(),
       ref.read(progressStatsProvider.future),

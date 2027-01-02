@@ -3,23 +3,23 @@ import 'package:Skolar/core/theme/app_theme.dart';
 
 abstract class FeedColors {
   // Backgrounds
-  static const scaffold = AppTheme.background;
-  static const topBar = AppTheme.background;
+  static const scaffold = AppTheme.pureBlack;
+  static const topBar = AppTheme.pureBlack;
   static const surface = AppTheme.surface;
   static const surfaceLight = AppTheme.surfaceLight;
   static const inputBg = AppTheme.surface;
 
   // Borders
-  static const border = AppTheme.onboardingButtonBorder;
-  static const borderSoft = Color(0x1FFFFFFF);
-  static const borderTag = Color(0x1FFFFFFF);
+  static const border = Color(0x14FFFFFF);
+  static const borderSoft = Color(0x14FFFFFF);
+  static const borderTag = Color(0x14FFFFFF);
   static const borderSubj = Color(0x33B388FF);
 
   // Text
-  static const textPrimary = AppTheme.onBackground;
-  static const textSecondary = AppTheme.onBackground2;
-  static const textMuted = Color(0xFF8E8E96);
-  static const textHint = Color(0xFF6B6675);
+  static const textPrimary = AppTheme.textPrimary;
+  static const textSecondary = AppTheme.textMuted;
+  static const textMuted = AppTheme.textMuted;
+  static const textHint = AppTheme.textMuted;
 
   // Accent
   static const purple = AppTheme.accentPurple;
@@ -28,10 +28,10 @@ abstract class FeedColors {
   static const downvoteOn = Color(0xFF5B6EF5);
 
   // Tags
-  static const tagSubjBg = Color(0x1EB388FF);
-  static const tagSubjText = AppTheme.accentPurple;
+  static const tagSubjBg = Color(0x24B388FF);
+  static const tagSubjText = AppTheme.accent;
   static const tagBg = AppTheme.surfaceLight;
-  static const tagText = AppTheme.onBackground2;
+  static const tagText = AppTheme.textMuted;
 
   // Difficulty dots & text
   static const dotEasy = Color(0xFF4CAF50);
